@@ -3,51 +3,123 @@
 > 让每位车友都能自己开 ADB、自己装 App。
 > 从零编写的原生 Android App，Apple 风格 UI，开源。
 
-## 状态
+当前版本：**v0.4.2**
 
-**框架阶段（v0.1.0）** — 项目骨架已建立，核心 ADB 开关逻辑已实现，其余模块为占位。
+![主界面](docs/screenshots/main_car_v0.4.2.png)
 
-## 背景
+## 这是什么
 
-21 款埃安 S Plus 车机默认关闭 ADB，官方开启需要"授权文件"（德赛西威工程模式二维码验证），广大车友拿不到。本项目通过 platform 签名的 system app 直接调用 Android 系统标准开关打开 ADB，不依赖授权文件、不依赖服务器、不依赖 root。
+21 款埃安 S Plus 车机（G6SA_r8a7796 / Android 8.1）默认关闭 ADB，官方开启需要「授权文件」，普通车友拿不到。
+本项目是一个 **platform 签名的系统应用（uid 1000）**，直接调用 Android 标准系统 API 打开 ADB、管理应用与系统设置，
+**不依赖授权文件、不依赖服务器、不依赖 root**。
 
-## 核心机制（已实测研判）
+## 功能（v0.4.2）
 
-- **开 ADB**：platform 签 system app（uid1000）写 `Settings.Global.ADB_ENABLED=1`。不需 root/授权文件/服务器。
-- **昼夜跟随**：读车灯状态 → 发高德标准广播 `AUTONAVI_STANDARD_BROADCAST_RECV`（KEY_TYPE=10048，0自动/1日间/2夜间）。
-- **本地商店**：内置 159 条 URL + PackageInstaller 会话安装，免劫持。
+### 系统控制
+
+| 功能 | 说明 |
+|---|---|
+| **ADB 开关** | 写 `Settings.Global.ADB_ENABLED=1` 打开/关闭 ADB（免授权文件）；首次打开 App 自动开一次 |
+| **系统工具** | 内存快照、清后台、动画速度三档、自动旋转、屏幕信息 |
+| **系统信息** | 设备/系统/ABI/存储等概览 |
+| **媒体监听** | 读取当前正在播放（歌名/歌手/进度），NotificationListenerService + MediaSession |
+| **悬浮返回键** | 屏幕右侧半透明玻璃悬浮球，点击注入 BACK 键；主界面可开关 |
+| **显示调优** | 沉浸模式（`policy_control`，备份/恢复原值）、旋转锁定、亮度、熄屏时间五档 |
+
+### 应用
+
+| 功能 | 说明 |
+|---|---|
+| **应用管理** | 已装应用列表/详情、强制停止、清除数据、停用/启用、卸载；关键系统应用禁止操作 |
+| **本地商店** | 内置应用清单（159 条 URL），PackageInstaller 会话静默安装，不走第三方服务器 |
+| **权限管理** | 运行时权限授予/撤销 + AppOps（悬浮窗、安装未知来源等）；每项权限带白话解释；116 条 App 中文说明 |
+| **自启管理** | 枚举 BOOT_COMPLETED 等 receiver，精确禁用单个组件（`setComponentEnabledSetting`）；原始状态快照 + 一键恢复；94 条 App 中文说明 |
+
+### 任务与终端
+
+| 功能 | 说明 |
+|---|---|
+| **开机任务** | 开机（BOOT_COMPLETED）执行自定义 Shell 命令；SharedPreferences JSON 存储；总时长预算保护 |
+| **Shell 终端** | 直接执行 Shell 命令并显示输出 |
+
+### 后台
+
+| 功能 | 说明 |
+|---|---|
+| **昼夜跟随** | 读系统昼夜状态（`ui_night_mode`），发高德标准广播 `AUTONAVI_STANDARD_BROADCAST_RECV`（`KEY_TYPE=10048`，`EXTRA_DAY_NIGHT_MODE` 0 自动 / 1 日间 / 2 夜间）；默认开启，无 UI 入口 |
+
+![自启管理](docs/screenshots/autostart_v0.4.2.png)
+![权限管理](docs/screenshots/permissions_v0.4.2.png)
+![显示调优](docs/screenshots/display_v0.4.0.png)
+
+## 工作原理（摘要）
+
+- **开 ADB**：platform 签名 + `sharedUserId=android.uid.system`（uid 1000）+ `WRITE_SECURE_SETTINGS`，写
+  `Settings.Global.ADB_ENABLED=1`；AOSP 的 `UsbDeviceManager` 监听该设置项并启动 adbd。无需 root / 授权文件 / 服务器。
+- **安装 APK**：`INSTALL_PACKAGES` + `PackageInstaller` 会话。
+- **权限管理**：`grantRuntimePermission` / `revokeRuntimePermission` + `AppOpsManager.setMode`（隐藏 API 走反射）。
+- **自启管理**：`queryBroadcastReceivers(MATCH_DISABLED_COMPONENTS)` 枚举 + `setComponentEnabledSetting` 精准禁用 receiver。
+- **显示调优**：`Settings.Global/Secure/System` 标准键（`policy_control`、`user_rotation`、`screen_brightness`、`screen_off_timeout`）。
+- **昼夜跟随**：`Configuration.uiMode` / `Settings.Secure.ui_night_mode` → 高德广播。
 
 ## 技术栈
 
-- 原生 Android（**选型：Kotlin**；当前骨架的少量类先用 Java 占位以便快速验证 ADB 核心逻辑，Gradle 已支持 Kotlin 混编，后续模块迁 Kotlin），minSdk 24（车机 8.1/API 27 兼容）
-- 编译：Gradle 7.6.4 + AGP 7.4.2（JDK 17）
+- 原生 Android（Java），无第三方依赖（仅 androidx.appcompat + material）
+- minSdk 24 / targetSdk 28 / compileSdk 31（车机 8.1 / API 27）
+- Gradle 7.6.4 + AGP 7.4.2（JDK 17）
 - 签名：AOSP platform testkey（**密钥不入库**）
 
 ## 目录结构
 
 ```
 app/src/main/java/com/aion/assistant/
-├── core/       权限、ADB 开关、开机保活
-├── daynight/   昼夜跟随（占位）
-├── store/      本地商店（占位）
-├── ui/         界面
-└── settings/   偏好设置
+├── core/       AdbController, BootReceiver
+├── daynight/   DayNightController, LampObserverService, LampBootReceiver
+├── store/      StoreRepository, AppInstaller, AppInfo
+├── apps/       AppManager, InstalledApp
+├── boottask/   BootTask, BootTaskStore, BootTaskExecutor, BootTaskReceiver
+├── tools/      SystemTools
+├── media/      MediaMonitor, MediaMonitorService, MediaInfo
+├── backkey/    BackKey, BackKeyService, BackKeyPrefs
+├── display/    DisplayController
+├── perms/      PermController
+├── autostart/  AutoStartManager
+└── ui/         MainActivity, ImmersiveBaseActivity, AppsActivity, ToolsActivity,
+                BootTaskActivity, ShellActivity, StoreActivity, MediaActivity,
+                DisplayActivity, PermissionsActivity, AutoStartActivity
 ```
 
 ## 构建
 
-签名密钥不随仓库分发。构建需自备与车机 ROM 匹配的 platform key：
-
 ```bash
 ./gradlew assembleRelease
-# 用 apksigner 以 platform.pk8 / platform.x509.pem 签名
+# 未签名产物：app/build/outputs/apk/release/app-release-unsigned.apk
+
+apksigner sign \
+  --key platform.pk8 --cert platform.x509.pem \
+  --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled false \
+  --out app-release-signed.apk app-release-unsigned.apk
 ```
 
-详见 `docs/BUILD.md`（待补）。
+详见 [docs/BUILD.md](docs/BUILD.md)。
+
+> ⚠️ 需要与你车机 ROM 匹配的 platform key（车机为 `test-keys` 且信任该证书），否则 `sharedUserId=android.uid.system`
+> 会安装失败（`INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`）。密钥绝不入库。
+
+## 安装
+
+```bash
+adb install -r app-release-signed.apk
+```
+
+装好后确认是系统 uid：`dumpsys package com.aion.assistant | grep userId` → 应为 `userId=1000`。
 
 ## 开源边界
 
-本仓库只包含本项目原创代码与通用机制知识，**不含**任何清风助手的反编译代码、so、资源或私有密钥。
+- 本仓库只包含本项目原创代码、公开 Android API 用法与通用机制知识。
+- **不含**任何第三方 App（含清风助手）的反编译代码、so、资源、私有密钥或服务器端点。
+- 不做 root / 系统组件替换 / 无鉴权网络服务。
+- `app/src/main/res/raw/apps.json` 是内置的应用下载链接清单（公开 URL 备份），仅作离线商店数据使用。
 
 ## License
 
