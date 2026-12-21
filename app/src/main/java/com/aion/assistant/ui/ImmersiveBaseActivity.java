@@ -3,7 +3,13 @@ package com.aion.assistant.ui;
 import android.os.Bundle;
 import android.os.Handler;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.AbsListView;
+
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -75,8 +81,48 @@ public class ImmersiveBaseActivity extends AppCompatActivity {
             return;
         }
         // 其他页面只跟随配色换肤（背景/卡片/文字），布局不动
-        getWindow().getDecorView().post(() ->
-                ThemeManager.recolor(this, findViewById(android.R.id.content)));
+        getWindow().getDecorView().post(() -> {
+            View content = findViewById(android.R.id.content);
+            ThemeManager.recolor(this, content);
+            hookListViews(content);
+        });
+    }
+
+    /** 已挂滚动补换肤的列表，避免 onResume 重复挂。 */
+    private final Set<AbsListView> hookedLists =
+            Collections.newSetFromMap(new IdentityHashMap<>());
+
+    /**
+     * 列表滚动/数据变化后新绑定、回收的行不在 onResume 换肤范围内（深色下会露浅色文字），
+     * 给页面内所有 AbsListView 挂滚动监听：AbsListView 每次 layoutChildren 后都会回调
+     * onScroll，此时可见行已绑定完，逐行补套当前配色。一处覆盖全部列表页。
+     * 现有列表页均未自设 OnScrollListener，不会覆盖其逻辑。
+     */
+    private void hookListViews(View v) {
+        if (v instanceof AbsListView) {
+            AbsListView list = (AbsListView) v;
+            if (hookedLists.add(list)) {
+                list.setOnScrollListener(new AbsListView.OnScrollListener() {
+                    @Override
+                    public void onScrollStateChanged(AbsListView view, int scrollState) {}
+
+                    @Override
+                    public void onScroll(AbsListView view, int firstVisibleItem,
+                                         int visibleItemCount, int totalItemCount) {
+                        for (int i = 0; i < view.getChildCount(); i++) {
+                            ThemeManager.recolorRow(ImmersiveBaseActivity.this,
+                                    view.getChildAt(i));
+                        }
+                    }
+                });
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                hookListViews(g.getChildAt(i));
+            }
+        }
     }
 
     @Override

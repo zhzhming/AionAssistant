@@ -102,6 +102,15 @@ public final class ThemeManager {
                 ContextCompat.getColor(c, R.color.ios_blue));
     }
 
+    /** 单行补换肤：列表滚动新绑定/回收的行用，不动行自身背景色设定之外的东西。 */
+    public static void recolorRow(Context c, View row) {
+        if (row == null) return;
+        recolorInner(c, row, palette(c),
+                ContextCompat.getColor(c, R.color.ios_text),
+                ContextCompat.getColor(c, R.color.ios_subtext),
+                ContextCompat.getColor(c, R.color.ios_blue));
+    }
+
     private static void recolorInner(Context c, View v, Palette p, int cText, int cSub, int cBlue) {
         if (v instanceof TextView) {
             int cur = ((TextView) v).getCurrentTextColor();
