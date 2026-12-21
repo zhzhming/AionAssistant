@@ -369,6 +369,9 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         sb.append('\n');
 
         // ---- 基本信息 ----
+        // 这个 App 是干什么的（和列表行第二行同一份文案，词典查不到就按系统/用户 App 兜底）
+        sb.append("这个 App：").append(AutoStartManager.noteFor(group.packageName, group.systemApp))
+                .append('\n');
         sb.append("包名：").append(group.packageName).append('\n');
         sb.append("类别：").append(boot ? "开机自启（开机启动项）" : "桌面图标").append('\n');
         sb.append("来源：").append(group.systemApp ? "车机自带 App（系统应用）" : "你自己装的 App（用户应用）").append('\n');
@@ -406,7 +409,8 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
                 : "【开关怎么用】 打开 = 桌面重新显示图标；关闭 = 把图标从桌面藏起来（不卸载 App）。");
 
         appCompatImmersiveBuilder()
-                .setTitle(group.label + (group.modified() ? "（已被本页改过）" : ""))
+                .setTitle(AutoStartManager.titleWithZhName(group.label, group.packageName)
+                        + (group.modified() ? "（已被本页改过）" : ""))
                 .setMessage(sb.toString().trim())
                 .setNegativeButton("关闭", null)
                 .show();
@@ -482,21 +486,28 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
             final AutoStartManager.Group group = currentGroups().get(position);
 
             final TextView tvTitle = row.findViewById(R.id.tv_item_title);
+            final TextView tvNote = row.findViewById(R.id.tv_item_note);
             final TextView tvSubtitle = row.findViewById(R.id.tv_item_subtitle);
             final TextView tvDetail = row.findViewById(R.id.tv_item_detail);
             final TextView tvBadge = row.findViewById(R.id.tv_item_badge);
             final SwitchCompat swToggle = row.findViewById(R.id.sw_item_toggle);
 
-            // 1) 应用名
-            tvTitle.setText(group.label);
+            // 1) 应用名：命中「常见 App 词典」时带上中文名，例如 Clock → Clock（时钟）
+            tvTitle.setText(AutoStartManager.titleWithZhName(group.label, group.packageName));
 
-            // 2) 小字状态：组件数 + 当前状态
+            // 2) 「这是什么」：词典里的白话说明（深色，最显眼）；查不到就按系统/用户 App 兜底（灰色）
+            final boolean known = AutoStartManager.lookupAppNote(group.packageName) != null;
+            tvNote.setText(AutoStartManager.noteFor(group.packageName, group.systemApp));
+            tvNote.setTextColor(ContextCompat.getColor(AutoStartActivity.this,
+                    known ? R.color.ios_text : R.color.ios_subtext));
+
+            // 3) 小字状态：组件数 + 当前状态
             tvSubtitle.setText(buildSubtitle(group));
 
-            // 3) 包名（被本页改过的后面加个标记）
+            // 4) 包名（被本页改过的后面加个标记）
             tvDetail.setText(group.modified() ? (group.packageName + " · 已改动") : group.packageName);
 
-            // 4) 徽标：已改动（紫）> 系统（橙）> 用户（绿）
+            // 5) 徽标：已改动（紫）> 系统（橙）> 用户（绿）
             if (group.modified()) {
                 tvBadge.setText("已改");
                 tvBadge.setTextColor(ContextCompat.getColor(AutoStartActivity.this, R.color.ios_purple));
@@ -508,7 +519,7 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
                 tvBadge.setTextColor(ContextCompat.getColor(AutoStartActivity.this, R.color.ios_green));
             }
 
-            // 5) 开关：先清监听再 setChecked（否则复用行时会误触发上一行的回调），最后挂监听
+            // 6) 开关：先清监听再 setChecked（否则复用行时会误触发上一行的回调），最后挂监听
             swToggle.setOnCheckedChangeListener(null);
             swToggle.setChecked(group.allEnabled());
             swToggle.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {

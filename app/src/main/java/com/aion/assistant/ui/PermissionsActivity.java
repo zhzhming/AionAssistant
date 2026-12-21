@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -252,17 +253,17 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         current = app;
         showingDetail = true;
 
-        // 顶部标题换成应用名 + 包名
-        tvTitle.setText(app.label);
-        tvSubtitle.setText(app.packageName);
-        tvDetailLabel.setText(app.label);
+        // 顶部标题换成应用名（带中文名，如「Clock（时钟）」）+ 白话说明 + 包名
+        tvTitle.setText(app.getDisplayName());
+        tvSubtitle.setText(app.explain + " · " + app.packageName);
+        tvDetailLabel.setText(app.getDisplayName());
         tvDetailPkg.setText(app.packageName);
         updateBadge(app);
 
         cardList.setVisibility(View.GONE);
         detailRoot.setVisibility(View.VISIBLE);
         tvFilter.setVisibility(View.GONE);
-        setDetailIntro(app.label);
+        setDetailIntro(app);
 
         // 先按快照渲染
         renderPermRows(app);
@@ -285,19 +286,22 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
                     return;
                 }
                 current = fresh;
-                tvDetailLabel.setText(fresh.label);
+                tvTitle.setText(fresh.getDisplayName());
+                tvSubtitle.setText(fresh.explain + " · " + fresh.packageName);
+                tvDetailLabel.setText(fresh.getDisplayName());
                 tvDetailPkg.setText(fresh.packageName);
-                setDetailIntro(fresh.label);
+                setDetailIntro(fresh);
                 updateBadge(fresh);
                 renderPermRows(fresh);
             });
         }, "perms-detail").start();
     }
 
-    /** 详情页顶部那句白话说明：正在看哪个 App、开关怎么用、每行写了什么 */
-    private void setDetailIntro(String label) {
-        tvDetailIntro.setText("下面就是「" + label + "」的权限清单：开关打开 = 允许它用，"
-                + "关闭 = 禁止它用，点一下马上生效，不用重启。每项下面都写了「这是干嘛的、禁了会怎样」。");
+    /** 详情页顶部那句白话说明：这个 App 是干嘛的 + 开关怎么用 + 每行写了什么 */
+    private void setDetailIntro(PermController.AppPerms app) {
+        tvDetailIntro.setText("「" + app.getDisplayName() + "」是" + app.explain + "。"
+                + "下面就是它的权限清单：开关打开 = 允许它用，关闭 = 禁止它用，点一下马上生效，不用重启。"
+                + "每项下面都写了「这是干嘛的、禁了会怎样」。");
     }
 
     /** 应用信息卡右侧的 系统 / 用户 / 关键 标记 */
@@ -602,7 +606,11 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
                 holder.badge.setTextColor(ContextCompat.getColor(context, R.color.ios_green));
             }
             // 包名
-            holder.pkg.setText(app.packageName);
+            // 第二行：中文名 + 这个 App 是干嘛的 + 包名
+            // 例：Clock（时钟）· 车机自带闹钟 / 时钟 · com.android.deskclock
+            // 字典里没有的：车机自带应用 / 你自己装的 App
+            holder.pkg.setEllipsize(TextUtils.TruncateAt.END);   // item_app.xml 原来是 middle，会把中间的说明切掉
+            holder.pkg.setText(app.getDisplayName() + " · " + app.explain + " · " + app.packageName);
             // 权限数量 / 已授予数
             holder.version.setText("危险权限 " + app.runtimeTotal + " 项 · 已允许 " + app.runtimeGranted);
             // 特殊权限（AppOps）数量 / 已允许数

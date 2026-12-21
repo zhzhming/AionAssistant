@@ -259,6 +259,183 @@ public final class PermController {
     private static final String GENERIC_EXPLAIN_SUFFIX =
             " 这是系统标为「危险」的权限：允许后该 App 才能用这项能力；禁止后，它里面用到这项能力的功能会打不开或直接失败。";
 
+    /**
+     * 常见 App 的「中文名 + 一句话说明」字典（按包名）。
+     *
+     * <p>解决「列表里只看到 Clock，不知道它是干什么的」：列表行显示成
+     * {@code Clock（时钟）· 车机自带闹钟 / 时钟}。value = [0] 中文名，[1] 是干嘛的。
+     * 字典查不到的走 {@link #appExplain} 的前缀兜底 / 系统-用户通用说明。</p>
+     */
+    private static final Map<String, String[]> KNOWN_APPS = new HashMap<>(256);
+
+    private static void putApp(String packageName, String chineseName, String explain) {
+        KNOWN_APPS.put(packageName, new String[]{chineseName, explain});
+    }
+
+    static {
+        // ---- 安卓系统本体 ----
+        putApp("android", "Android 系统", "安卓系统本体（所有 App 的运行基础）");
+        putApp("com.android.systemui", "系统界面", "状态栏、导航栏、通知栏和锁屏");
+        putApp("com.android.settings", "设置", "车机的系统设置入口");
+        putApp("com.android.settings.intelligence", "设置建议", "给设置页提供搜索建议的后台组件");
+        putApp("com.android.providers.settings", "系统设置存储", "后台存系统设置项，没有界面");
+        putApp("com.android.keyguard", "锁屏", "锁屏界面");
+        putApp("com.android.shell", "Shell 工具", "调试用的命令行工具");
+        putApp("com.android.webview", "系统 WebView", "给其他 App 显示网页的组件");
+        putApp("com.android.defcontainer", "安装服务", "装 App 时解包的后台服务");
+        putApp("com.android.certinstaller", "证书安装", "安装安全证书的界面");
+        putApp("com.android.networkstack", "网络服务", "管网络连接的后台组件");
+        putApp("com.android.location.fused", "融合定位服务", "把 GPS / 网络定位合起来的后台服务");
+        putApp("com.android.phone", "电话", "打电话 / 接电话的核心组件");
+        putApp("com.android.server.telecom", "通话服务", "通话后台服务");
+        putApp("com.android.dialer", "拨号", "拨号盘和通话记录界面");
+        putApp("com.android.ons", "网络切换服务", "多 SIM 卡之间的网络切换");
+        putApp("com.android.stk", "SIM 卡工具", "运营商 SIM 卡自带的小应用");
+        putApp("com.android.emergency", "紧急信息", "紧急呼叫 / 紧急联系人信息");
+        putApp("com.android.cellbroadcastreceiver", "小区广播", "接收运营商发的紧急广播 / 提醒");
+        putApp("com.android.cellbroadcastservice", "小区广播服务", "小区广播的后台服务");
+        putApp("com.android.bluetooth", "蓝牙", "蓝牙连接与传输");
+        putApp("com.android.nfc", "NFC", "近场通信（刷卡 / 贴一贴）");
+        putApp("com.android.se", "安全元件", "NFC 用的加密芯片服务");
+        putApp("com.android.inputmethod.latin", "安卓键盘", "系统自带输入法（打字的键盘）");
+        putApp("com.android.inputdevices", "输入设备管理", "管键盘、遥控器这类输入设备");
+        // ---- 时钟 / 日历 / 相机 / 联系人 / 存储 ----
+        putApp("com.android.deskclock", "时钟", "车机自带闹钟 / 时钟");
+        putApp("com.android.calendar", "日历", "看日期、记日程");
+        putApp("com.android.providers.calendar", "日历存储", "后台存日历数据，没有界面");
+        putApp("com.android.camera2", "相机", "车机自带相机");
+        putApp("com.android.camera", "相机", "车机自带相机（旧版）");
+        putApp("com.android.gallery3d", "图库", "看照片 / 视频");
+        putApp("com.android.gallery", "图库", "看照片 / 视频");
+        putApp("com.android.contacts", "联系人", "通讯录（存姓名、电话）");
+        putApp("com.android.providers.contacts", "联系人存储", "后台存通讯录数据，没有界面");
+        putApp("com.android.providers.telephony", "短信/通话存储", "后台存短信和通话记录，没有界面");
+        putApp("com.android.providers.media", "媒体数据存储", "后台存照片 / 音乐索引，没有界面");
+        putApp("com.android.providers.userdictionary", "用户词典存储", "输入法记的自造词存这里");
+        putApp("com.android.providers.blockednumber", "拦截号码存储", "存黑名单号码");
+        putApp("com.android.providers.partnerbookmarks", "书签存储", "浏览器预置书签数据");
+        putApp("com.android.providers.applications", "应用索引存储", "给搜索用的应用索引");
+        putApp("com.android.providers.downloads", "下载管理", "系统下载服务的后台部分");
+        putApp("com.android.providers.downloads.ui", "下载内容", "查看已下载的文件");
+        putApp("com.android.documentsui", "文件管理", "选文件 / 看文件的系统界面");
+        putApp("com.android.externalstorage", "外部存储", "管理 U 盘 / SD 卡这类外部存储");
+        putApp("com.android.mtp", "MTP 传输", "连电脑传文件的协议支持");
+        putApp("com.android.storagemanager", "存储管理", "看存储空间都用在哪了");
+        putApp("com.android.documentsui.roots", "存储入口", "文件管理里的存储入口");
+        // ---- 短信 / 邮件 / 音乐 / 其他自带 ----
+        putApp("com.android.mms", "短信", "发短信 / 看短信");
+        putApp("com.android.messaging", "短信", "发短信 / 看短信");
+        putApp("com.android.mms.service", "彩信服务", "收发彩信的组件");
+        putApp("com.android.email", "邮件", "系统自带邮件客户端");
+        putApp("com.android.music", "音乐", "系统自带音乐播放器");
+        putApp("com.android.musicfx", "音效", "系统音效调节");
+        putApp("com.android.musicvis", "音乐可视化", "放音乐时的动态效果");
+        putApp("com.android.soundrecorder", "录音机", "录声音");
+        putApp("com.android.calculator2", "计算器", "算数用的计算器");
+        putApp("com.android.browser", "浏览器", "网页浏览器");
+        putApp("com.android.chrome", "Chrome 浏览器", "网页浏览器");
+        putApp("com.android.htmlviewer", "HTML 查看器", "查看本地网页文件");
+        putApp("com.android.printspooler", "打印服务", "系统打印的后台组件");
+        putApp("com.android.wallpaper", "壁纸", "系统壁纸服务");
+        putApp("com.android.wallpaperpicker", "壁纸选择", "换壁纸的界面");
+        putApp("com.android.wallpapercropper", "壁纸裁剪", "设置壁纸时裁剪图片");
+        putApp("com.android.wallpaper.livepicker", "动态壁纸", "选动态壁纸");
+        putApp("com.android.dreams.basic", "屏保", "闲置时显示的屏保");
+        putApp("com.android.bookmarkprovider", "书签存储", "浏览器书签数据");
+        putApp("com.android.vpndialogs", "VPN 确认框", "连 VPN 时弹确认的界面");
+        putApp("com.android.captiveportallogin", "公共 Wi-Fi 登录", "连商场 / 酒店 Wi-Fi 时的登录页");
+        putApp("com.android.localtransport", "本地备份", "系统备份的本地传输");
+        putApp("com.android.sharedstoragebackup", "共享存储备份", "备份共享存储里的数据");
+        putApp("com.android.backupconfirm", "备份确认", "恢复备份时弹确认");
+        putApp("com.android.managedprovisioning", "设备管理配置", "企业 / 单位统一管理设备时用");
+        putApp("com.android.traceur", "系统跟踪", "抓系统运行轨迹的调试工具");
+        putApp("com.android.dynsystem", "动态系统更新", "系统分区的在线更新");
+        putApp("com.android.development", "开发者工具", "开发调试用的小工具");
+        putApp("com.android.egg", "安卓彩蛋", "系统里藏着的彩蛋小游戏");
+        putApp("com.android.terminal", "终端", "命令行终端");
+        putApp("com.android.vending", "Google Play 商店", "谷歌应用商店");
+        putApp("com.android.cts.priv.ctsshim", "CTS 测试组件", "谷歌兼容性测试用的组件");
+        putApp("com.android.smoketest", "冒烟测试", "出厂测试用的组件");
+        putApp("com.android.launcher3", "桌面", "车机主屏幕（桌面）");
+        putApp("com.android.launcher2", "桌面", "车机主屏幕（桌面）");
+        putApp("com.android.launcher", "桌面", "车机主屏幕（桌面）");
+        // ---- 车机常见第三方 / 原厂应用 ----
+        putApp("com.autonavi.amapauto", "高德地图", "车机版高德导航地图");
+        putApp("com.baidu.naviauto", "百度地图", "车机版百度导航地图");
+        putApp("com.baidu.carlife", "百度 CarLife", "把手机画面投到车机上");
+        putApp("com.tencent.qqmusic", "QQ 音乐", "在线音乐播放");
+        putApp("com.tencent.qqmusiccar", "QQ 音乐车机版", "车机版在线音乐");
+        putApp("com.kugou.android", "酷狗音乐", "在线音乐播放");
+        putApp("com.kugou.android.auto", "酷狗音乐车机版", "车机版在线音乐");
+        putApp("cn.kuwo.player", "酷我音乐", "在线音乐播放");
+        putApp("com.netease.cloudmusic", "网易云音乐", "在线音乐播放");
+        putApp("com.ximalaya.ting.android", "喜马拉雅", "听书 / 听电台");
+        putApp("com.ximalaya.ting.android.car", "喜马拉雅车机版", "车机版听书 / 电台");
+        putApp("com.tencent.mm", "微信", "微信聊天");
+        putApp("com.tencent.mobileqq", "QQ", "QQ 聊天");
+        putApp("com.ss.android.ugc.aweme", "抖音", "短视频");
+        putApp("com.sina.weibo", "微博", "刷微博");
+        putApp("com.eg.android.AlipayGphone", "支付宝", "支付宝扫码 / 付款");
+        putApp("com.taobao.taobao", "淘宝", "网购");
+        putApp("com.jingdong.app.mall", "京东", "网购");
+        putApp("com.bilibili.app.in", "哔哩哔哩", "看视频");
+        putApp("com.zhihu.android", "知乎", "看问答");
+        putApp("com.xiaomi.smarthome", "米家", "控制小米智能家居");
+        putApp("com.spotify.music", "Spotify", "在线音乐播放");
+        putApp("com.google.android.youtube", "YouTube", "看视频");
+        putApp("com.google.android.apps.youtube.music", "YouTube Music", "在线音乐播放");
+        putApp("com.google.android.gms", "Google 服务框架", "谷歌账号 / 定位等基础服务");
+        putApp("com.google.android.gm", "Gmail", "谷歌邮件");
+        putApp("com.google.android.apps.maps", "谷歌地图", "谷歌导航地图");
+        putApp("com.google.android.googlequicksearchbox", "Google", "谷歌搜索 / 语音助手");
+        putApp("com.iflytek.xiri", "讯飞语音", "语音助手");
+        putApp("com.iflytek.autofly", "讯飞车机语音", "车机语音助手");
+        putApp("com.rightware.kanzi.androiddatafeeder", "原车桌面", "车机原厂桌面界面（Kanzi）");
+        putApp("com.aion.assistant", "AionAssistant 车机助手", "本 App（你现在正在用的这个）");
+    }
+
+    /** 字典查不到时按包名前缀给一句大致说明：偶数位 = 前缀，奇数位 = 说明 */
+    private static final String[] APP_PREFIXES = {
+            "com.android.providers.", "系统数据存储服务（后台存数据，没有界面）",
+            "com.android.", "安卓系统自带组件",
+            "com.google.", "谷歌系应用 / 服务",
+            "com.autonavi.", "高德系车机应用",
+            "com.baidu.", "百度系应用",
+            "com.tencent.", "腾讯系应用",
+            "com.aion.", "埃安车机相关应用",
+            "com.hsae.", "车机厂商（华阳）组件",
+            "com.desay", "车机厂商（德赛西威）组件",
+            "com.iflytek.", "科大讯飞（语音）相关应用",
+    };
+
+    /** 应用的中文名（字典里没有就返回 ""，调用方决定怎么显示） */
+    public static String appChineseName(String packageName) {
+        if (packageName == null) {
+            return "";
+        }
+        String[] v = KNOWN_APPS.get(packageName);
+        return v == null ? "" : v[0];
+    }
+
+    /**
+     * 应用的白话说明：这个 App 是干嘛的。
+     * 顺序：内置字典 → 包名前缀兜底 → 系统应用「车机自带应用」/ 用户应用「你自己装的 App」。
+     */
+    public static String appExplain(String packageName, boolean systemApp) {
+        if (packageName != null && !packageName.isEmpty()) {
+            String[] v = KNOWN_APPS.get(packageName);
+            if (v != null) {
+                return v[1];
+            }
+            for (int i = 0; i + 1 < APP_PREFIXES.length; i += 2) {
+                if (packageName.startsWith(APP_PREFIXES[i])) {
+                    return APP_PREFIXES[i + 1];
+                }
+            }
+        }
+        return systemApp ? "车机自带应用" : "你自己装的 App";
+    }
+
     /** 纯静态工具类，禁止实例化 */
     private PermController() {
     }
@@ -335,6 +512,10 @@ public final class PermController {
         public final boolean systemApp;
         /** 是否关键系统应用（禁止改权限） */
         public final boolean critical;
+        /** 这个 App 是干嘛的（字典查不到时按 系统 / 用户 给通用说明） */
+        public final String explain;
+        /** 字典里的中文名；查不到是 "" */
+        public final String chineseName;
         /** 运行时危险权限（按清单声明顺序） */
         public final List<PermItem> runtime;
         /** AppOps 特殊权限开关（按 {@link #OP_SPECS} 顺序） */
@@ -352,6 +533,8 @@ public final class PermController {
             this.label = label == null ? "" : label;
             this.systemApp = systemApp;
             this.critical = critical;
+            this.chineseName = appChineseName(this.packageName);
+            this.explain = appExplain(this.packageName, systemApp);
             this.runtime = Collections.unmodifiableList(
                     runtime == null ? new ArrayList<PermItem>() : runtime);
             this.ops = Collections.unmodifiableList(
@@ -377,6 +560,11 @@ public final class PermController {
             this.runtimeGranted = rtOn;
             this.opTotal = oTotal;
             this.opAllowed = oOn;
+        }
+
+        /** 列表 / 标题里用的名字：有中文名就拼成「Clock（时钟）」，没有就用原来的 label */
+        public String getDisplayName() {
+            return chineseName.isEmpty() ? label : label + "（" + chineseName + "）";
         }
 
         /** 可管理项总数（运行时 + AppOps） */

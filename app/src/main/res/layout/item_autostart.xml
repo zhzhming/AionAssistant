@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   开机自启 / 桌面图标 列表单项布局：
-  左侧三行：应用名（加粗）/ 小字状态（组件数 + 当前状态）/ 包名；
+  左侧四行：应用名（加粗，命中词典时带中文名，如 Clock（时钟））/「这是什么」白话说明
+            / 小字状态（开机启动项 ×N · 已启用…）/ 包名；
   右侧：类型徽标（用户 / 系统 / 已改）+ 开关。
   开关 android:focusable="false" 是为了不抢焦点，让整行仍可点击（点一行看组件详情）。
+  v0.4.0 用户反馈「不进去不知道哪一项是干什么的」→ 新增 tv_item_note 这一行说明。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -11,9 +13,9 @@
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingStart="20dp"
-    android:paddingTop="14dp"
+    android:paddingTop="11dp"
     android:paddingEnd="20dp"
-    android:paddingBottom="14dp">
+    android:paddingBottom="11dp">
 
     <LinearLayout
         android:layout_width="0dp"
@@ -30,6 +32,17 @@
             android:textColor="@color/ios_text"
             android:textSize="17sp"
             android:textStyle="bold" />
+
+        <!-- 「这是什么」：词典命中 = 白话说明（深色，最显眼）；没命中 = 车机自带应用 / 你自己装的 App（灰色） -->
+        <TextView
+            android:id="@+id/tv_item_note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="@color/ios_text"
+            android:textSize="12sp" />
 
         <TextView
             android:id="@+id/tv_item_subtitle"

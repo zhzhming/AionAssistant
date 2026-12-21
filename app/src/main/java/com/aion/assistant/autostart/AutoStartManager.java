@@ -309,6 +309,189 @@ public final class AutoStartManager {
     }
 
     // ------------------------------------------------------------------
+    // 「这个 App 是干什么的」词典
+    //
+    // 用户反馈（v0.4.0）：「不进去的时候不知道哪一项是干什么的，比如 Clock，他是干什么的」
+    // —— 列表里只有英文应用名 + 「开机启动项 ×1」，看不懂。所以这里按包名手写一份
+    // 中文名 + 一句白话说明的词典，列表行直接显示；查不到的再用「车机自带应用 / 你自己装的 App」兜底。
+    // 纯静态数据，不联网、不依赖任何库、不读系统资源（拿不到应用名时也能解释清楚）。
+    // ------------------------------------------------------------------
+
+    /** 词典条目：中文名 + 一句白话说明。 */
+    public static final class AppNote {
+        /** 中文名，例如 Clock → 「时钟」 */
+        public final String zhName;
+        /** 一句白话：这个 App 是干什么的 / 为什么要开机自启 */
+        public final String note;
+
+        private AppNote(String zhName, String note) {
+            this.zhName = zhName;
+            this.note = note;
+        }
+    }
+
+    /** 包名 → 说明（LinkedHashMap 只是为了以后要按顺序展示时方便，查表本身与顺序无关）。 */
+    private static final Map<String, AppNote> APP_NOTES = buildAppNotes();
+
+    /**
+     * 词典内容：常见 AOSP / 谷歌 / 国产 App（重点覆盖车机上真会出现的那些）。
+     * 说明文字尽量一句话讲清「是什么 + 为什么会有开机启动项」。
+     */
+    private static Map<String, AppNote> buildAppNotes() {
+        final Map<String, AppNote> m = new LinkedHashMap<>();
+
+        // ---------- AOSP / 车机自带的常见系统 App ----------
+        put(m, "com.android.deskclock", "时钟", "车机自带闹钟/时钟，开机启动是为了让设的闹钟能按时响");
+        put(m, "com.android.calendar", "日历", "车机自带日历，开机启动用于日程和到点提醒");
+        put(m, "com.android.providers.calendar", "日历存储", "存日历数据的后台服务（没有界面），日历 App 靠它读写日程");
+        put(m, "com.android.camera2", "相机", "车机自带相机（倒车/行车记录之类可能也用它）");
+        put(m, "com.android.contacts", "联系人", "电话本：存联系人、来电能显示名字都靠它");
+        put(m, "com.android.providers.contacts", "联系人存储", "存联系人数据的后台服务（没有界面）");
+        put(m, "com.android.providers.telephony", "短信/通话数据库", "存短信和通话记录的后台服务（没有界面）");
+        put(m, "com.android.providers.settings", "系统设置存储", "存车机全部系统设置项的后台服务（没有界面）");
+        put(m, "com.android.providers.media", "媒体存储", "管理本地图片/音乐/视频索引的后台服务（没有界面）");
+        put(m, "com.android.providers.downloads", "下载管理", "系统下载服务，应用商店下载安装包都走它");
+        put(m, "com.android.providers.downloads.ui", "下载内容", "系统「下载」列表界面");
+        put(m, "com.android.providers.userdictionary", "用户词典", "输入法记住的自定义词");
+        put(m, "com.android.providers.blockednumber", "拦截号码", "存黑名单/骚扰拦截号码");
+        put(m, "com.android.cellbroadcastreceiver", "小区广播", "接收运营商/政府的应急广播消息（地震、天气预警之类）");
+        put(m, "com.android.email", "邮件", "系统自带邮件客户端");
+        put(m, "com.android.documentsui", "文件", "系统自带「文件/文档」管理界面");
+        put(m, "com.android.bluetooth", "蓝牙", "蓝牙服务，连手机、耳机、车载蓝牙都靠它");
+        put(m, "com.android.systemui", "系统界面", "状态栏、导航栏、通知栏（核心组件，本页已禁止修改）");
+        put(m, "com.android.settings", "设置", "系统设置（核心组件，本页已禁止修改）");
+        put(m, "com.android.phone", "电话", "打电话与来电界面");
+        put(m, "com.android.server.telecom", "通话服务", "系统通话服务，打电话的底层支持");
+        put(m, "com.android.dialer", "拨号", "电话拨号盘");
+        put(m, "com.android.mms", "短信", "系统自带短信");
+        put(m, "com.android.messaging", "短信", "系统自带短信");
+        put(m, "com.android.music", "音乐", "系统自带音乐播放器");
+        put(m, "com.android.gallery3d", "图库", "系统自带相册");
+        put(m, "com.android.soundrecorder", "录音机", "系统自带录音");
+        put(m, "com.android.calculator2", "计算器", "系统自带计算器");
+        put(m, "com.android.quicksearchbox", "搜索", "系统全局搜索");
+        put(m, "com.android.fmradio", "收音机", "车机自带 FM 收音机");
+        put(m, "com.android.htmlviewer", "HTML 查看器", "查看本地或网页的 HTML 文件");
+        put(m, "com.android.webview", "系统 WebView", "网页内核，很多 App 里的内嵌网页靠它显示");
+        put(m, "com.google.android.webview", "系统 WebView", "网页内核（Google 版），很多 App 的内嵌网页靠它显示");
+        put(m, "com.android.keychain", "证书管理", "管理 Wi-Fi / VPN 等证书");
+        put(m, "com.android.certinstaller", "证书安装", "安装证书用");
+        put(m, "com.android.sharedstoragebackup", "共享存储备份", "系统备份用（一般不会自己弹出来）");
+        put(m, "com.android.stk", "SIM 卡工具", "SIM 卡自带的应用菜单");
+        put(m, "com.android.captiveportallogin", "公共 WiFi 登录", "连商场/酒店 WiFi 时弹的登录认证页");
+        put(m, "com.android.onetimeinitializer", "一次性初始化", "新系统第一次开机跑一次的初始化，跑完就没事了");
+        put(m, "com.android.defcontainer", "安装容器", "安装 App 时用来解包、优化的系统服务");
+        put(m, "com.android.externalstorage", "外部存储", "U 盘 / SD 卡的挂载服务");
+        put(m, "com.android.mtp", "MTP 传输", "连电脑时当 U 盘拷文件用");
+        put(m, "com.android.printspooler", "打印服务", "系统打印");
+        put(m, "com.android.wallpapercropper", "壁纸裁剪", "设置壁纸时裁剪图片");
+        put(m, "com.android.wallpaperpicker", "壁纸选择", "挑选系统壁纸");
+        put(m, "com.android.wallpaper.livepicker", "动态壁纸", "挑选动态壁纸");
+        put(m, "com.android.launcher3", "桌面", "车机桌面主界面（核心组件，本页已禁止修改）");
+        put(m, "com.android.inputmethod.latin", "输入法", "系统英文输入法（核心组件，本页已禁止修改）");
+        put(m, "com.android.shell", "Shell", "系统 adb 调试用的命令行");
+        put(m, "com.android.development", "开发工具", "开发者选项里的调试工具");
+        put(m, "com.android.managedprovisioning", "企业设备管理", "单位统一管理设备时用");
+        put(m, "com.android.dreams.basic", "屏保", "闲置时的屏保");
+        put(m, "com.android.pacprocessor", "代理配置", "解析代理自动配置脚本");
+        put(m, "com.android.proxyhandler", "代理处理", "系统网络代理");
+        put(m, "com.android.vending", "Google Play 商店", "谷歌应用商店");
+        put(m, "com.android.chrome", "Chrome", "谷歌浏览器");
+
+        // ---------- 谷歌系 ----------
+        put(m, "com.google.android.gms", "Google Play 服务", "谷歌服务框架，很多谷歌系 App 依赖它");
+        put(m, "com.google.android.gsf", "Google 服务框架", "谷歌账号、推送的基础服务");
+        put(m, "com.google.android.googlequicksearchbox", "Google", "谷歌搜索/语音助手");
+        put(m, "com.google.android.gm", "Gmail", "谷歌邮箱");
+        put(m, "com.google.android.youtube", "YouTube", "谷歌视频");
+        put(m, "com.google.android.apps.maps", "谷歌地图", "谷歌地图导航");
+        put(m, "com.google.android.apps.photos", "Google 相册", "谷歌相册");
+        put(m, "com.google.android.calendar", "谷歌日历", "谷歌日历");
+        put(m, "com.google.android.deskclock", "谷歌时钟", "谷歌时钟/闹钟");
+        put(m, "com.google.android.inputmethod.latin", "Gboard", "谷歌输入法");
+
+        // ---------- 国产 / 车机上常见的第三方 App ----------
+        put(m, "com.autonavi.amapauto", "高德地图车机版", "车机导航，开机自启是为了随时能直接导航");
+        put(m, "com.autonavi.minimap", "高德地图", "高德地图手机版");
+        put(m, "com.baidu.BaiduMap", "百度地图", "百度地图导航");
+        put(m, "com.baidu.navi", "百度导航", "百度导航");
+        put(m, "com.baidu.carlife", "百度 CarLife", "手机连车机（投屏互联）");
+        put(m, "com.tencent.map", "腾讯地图", "腾讯地图导航");
+        put(m, "com.tencent.mm", "微信", "手机微信，开机自启是为了能及时收到消息");
+        put(m, "com.tencent.mobileqq", "QQ", "手机 QQ");
+        put(m, "com.tencent.qqmusic", "QQ 音乐", "在线音乐播放");
+        put(m, "com.netease.cloudmusic", "网易云音乐", "在线音乐播放");
+        put(m, "com.kugou.android", "酷狗音乐", "在线音乐播放");
+        put(m, "com.ximalaya.ting.android", "喜马拉雅", "听书 / 播客");
+        put(m, "com.ss.android.ugc.aweme", "抖音", "短视频");
+        put(m, "com.sina.weibo", "微博", "微博");
+        put(m, "com.eg.android.AlipayGphone", "支付宝", "支付宝");
+        put(m, "com.taobao.taobao", "淘宝", "淘宝");
+        put(m, "com.jingdong.app.mall", "京东", "京东");
+        put(m, "com.sdu.didi.psnger", "滴滴出行", "打车");
+        put(m, "com.MobileTicket", "铁路 12306", "火车票");
+        put(m, "com.tencent.wework", "企业微信", "企业微信");
+        put(m, "com.spotify.music", "Spotify", "在线音乐");
+        put(m, "com.iflytek.speechcloud", "讯飞语音", "语音识别 / 语音助手");
+        put(m, "com.iflytek.inputmethod", "讯飞输入法", "输入法");
+        put(m, "com.sohu.inputmethod.sogou", "搜狗输入法", "输入法");
+        put(m, "com.baidu.input", "百度输入法", "输入法");
+        put(m, "com.estrongs.android.pop", "ES 文件浏览器", "文件管理");
+        put(m, "com.baidu.netdisk", "百度网盘", "网盘");
+
+        // ---------- 车机原厂组件（这个项目里实测遇到过的） ----------
+        put(m, "com.rightware.kanzi.androiddatafeeder", "原车桌面",
+                "车机自带的原厂桌面（Kanzi 界面），开机自启是为了让车机一启动就进桌面");
+
+        return Collections.unmodifiableMap(m);
+    }
+
+    /** 往词典里放一条（小工具，省得每行都写 new AppNote(...)）。 */
+    private static void put(Map<String, AppNote> map, String pkg, String zhName, String note) {
+        map.put(pkg, new AppNote(zhName, note));
+    }
+
+    /**
+     * 查词典。
+     *
+     * @return 命中的条目；没命中返回 null（调用方用 {@link #noteFor} 的兜底文案）
+     */
+    public static AppNote lookupAppNote(String packageName) {
+        if (packageName == null || packageName.isEmpty()) {
+            return null;
+        }
+        return APP_NOTES.get(packageName);
+    }
+
+    /**
+     * 列表行标题：命中词典且原应用名里没有这个中文名时，追加「（中文名）」。
+     *
+     * <p>例：label=Clock → {@code Clock（时钟）}；label 本来就是「时钟」/「高德地图」→ 不重复追加。</p>
+     */
+    public static String titleWithZhName(String label, String packageName) {
+        final String safeLabel = label == null ? "" : label;
+        final AppNote note = lookupAppNote(packageName);
+        if (note == null || safeLabel.isEmpty() || safeLabel.contains(note.zhName)) {
+            return safeLabel;
+        }
+        return safeLabel + "（" + note.zhName + "）";
+    }
+
+    /**
+     * 列表行「这是什么」文案：命中词典 → 词典里的白话说明；
+     * 没命中 → 系统应用给「车机自带应用…」，用户应用给「你自己装的 App」。
+     */
+    public static String noteFor(String packageName, boolean systemApp) {
+        final AppNote note = lookupAppNote(packageName);
+        if (note != null) {
+            return note.note;
+        }
+        return systemApp
+                ? "车机自带应用（系统 App）"
+                : "你自己装的 App（第三方应用）";
+    }
+
+    // ------------------------------------------------------------------
     // 枚举：开机自启接收器
     // ------------------------------------------------------------------
 
