@@ -56,9 +56,16 @@ public class ImmersiveBaseActivity extends AppCompatActivity {
         window.getDecorView().setSystemUiVisibility(IMMERSIVE_FLAGS);
     }
 
-    /** 弹窗也全屏的 android.app.AlertDialog.Builder（show() 后自动套 flags）。 */
+    /** 弹窗也全屏的 android.app.AlertDialog.Builder（create() 时先套 flags，避免弹窗瞬间闪出系统栏）。 */
     protected android.app.AlertDialog.Builder immersiveBuilder() {
         return new android.app.AlertDialog.Builder(this) {
+            @Override
+            public android.app.AlertDialog create() {
+                android.app.AlertDialog dialog = super.create();
+                applyImmersiveToWindow(dialog.getWindow());
+                return dialog;
+            }
+
             @Override
             public android.app.AlertDialog show() {
                 android.app.AlertDialog dialog = super.show();
@@ -68,9 +75,16 @@ public class ImmersiveBaseActivity extends AppCompatActivity {
         };
     }
 
-    /** 弹窗也全屏的 androidx.appcompat.app.AlertDialog.Builder（show() 后自动套 flags）。 */
+    /** 弹窗也全屏的 androidx.appcompat.app.AlertDialog.Builder（create() 时先套 flags，避免弹窗瞬间闪出系统栏）。 */
     protected androidx.appcompat.app.AlertDialog.Builder appCompatImmersiveBuilder() {
         return new androidx.appcompat.app.AlertDialog.Builder(this) {
+            @Override
+            public androidx.appcompat.app.AlertDialog create() {
+                androidx.appcompat.app.AlertDialog dialog = super.create();
+                applyImmersiveToWindow(dialog.getWindow());
+                return dialog;
+            }
+
             @Override
             public androidx.appcompat.app.AlertDialog show() {
                 androidx.appcompat.app.AlertDialog dialog = super.show();
