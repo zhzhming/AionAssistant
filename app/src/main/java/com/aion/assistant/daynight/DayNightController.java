@@ -95,13 +95,13 @@ public final class DayNightController {
 
     /**
      * 查询昼夜自动跟随开关是否开启。
-     * 默认关闭（opt-in），只有显式 setAutoFollowEnabled(context, true) 后守护服务才随开机启动。
+     * 2026-12-21 用户要求：昼夜广播做成「后台隐藏」功能 —— 默认开启，无需用户手动设置。
      */
     public static boolean isAutoFollowEnabled(Context context) {
         if (context == null) {
             return false;
         }
-        return getPrefs(context).getBoolean(PREF_AUTO_FOLLOW, false);
+        return getPrefs(context).getBoolean(PREF_AUTO_FOLLOW, true);
     }
 
     /**

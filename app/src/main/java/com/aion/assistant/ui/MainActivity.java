@@ -2,7 +2,8 @@ package com.aion.assistant.ui;
 
 import android.app.AlertDialog;
 import android.content.Context;
-import android.content.SharedPreferences;
+import android.content.Intent;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -20,40 +21,40 @@ import androidx.core.content.ContextCompat;
 
 import com.aion.assistant.R;
 import com.aion.assistant.core.AdbController;
+import com.aion.assistant.daynight.DayNightController;
+import com.aion.assistant.daynight.LampObserverService;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * iOS / Apple 风格主界面 —— 横屏车机首页。
- * 纯代码构建网格图标，渐变/圆角/阴影统一由 material 与 resource 提供。
+ * iOS / Apple 风格主界面 —— 横屏车机首页（分类排版）。
+ *
+ * 三个分类：
+ *  - 系统控制：ADB 开关 / 系统工具 / 系统信息
+ *  - 应用：应用管理 / 本地商店
+ *  - 任务与终端：开机任务 / Shell 终端
+ *
+ * 注意：昼夜自动跟随已改为「后台隐藏」功能（默认开启、无 UI 入口），
+ * 由 onCreate 自动拉起 LampObserverService。
  */
 public class MainActivity extends AppCompatActivity {
 
-    private static final String PREFS_NAME = "aion_assistant_prefs";
-    private static final String KEY_DAY_NIGHT_FOLLOW = "day_night_follow";
-
-    private static final int TYPE_ADB = 0;
-    private static final int TYPE_DAY_NIGHT = 1;
-    private static final int TYPE_STORE = 2;
-    private static final int TYPE_SYSTEM = 3;
-
     private TextView tvHeaderStatus;
     private TextView tvAdbSummary;
-    private FeatureAdapter adapter;
-    private final List<Feature> features = new ArrayList<>();
 
+    /** 一个功能入口 */
     private static class Feature {
-        final int type;
         final String symbol;
         final String title;
         final int colorRes;
+        final Runnable action;
 
-        Feature(int type, String symbol, String title, int colorRes) {
-            this.type = type;
+        Feature(String symbol, String title, int colorRes, Runnable action) {
             this.symbol = symbol;
             this.title = title;
             this.colorRes = colorRes;
+            this.action = action;
         }
     }
 
@@ -65,35 +66,12 @@ public class MainActivity extends AppCompatActivity {
         tvHeaderStatus = findViewById(R.id.tv_header_status);
         tvAdbSummary = findViewById(R.id.tv_adb_summary);
 
-        features.clear();
-        features.add(new Feature(TYPE_ADB, "⚙", "ADB 开关", R.color.ios_blue));
-        features.add(new Feature(TYPE_DAY_NIGHT, "☀", "昼夜跟随", R.color.ios_orange));
-        features.add(new Feature(TYPE_STORE, "▣", "本地商店", R.color.ios_green));
-        features.add(new Feature(TYPE_SYSTEM, "ⓘ", "系统信息", R.color.ios_purple));
+        // 昼夜自动跟随：后台隐藏服务，无 UI 入口；App 启动时自动拉起（默认开启）
+        if (DayNightController.isAutoFollowEnabled(this)) {
+            LampObserverService.start(this);
+        }
 
-        adapter = new FeatureAdapter(this, features);
-        GridView gridView = findViewById(R.id.gv_features);
-        gridView.setAdapter(adapter);
-        gridView.setOnItemClickListener((parent, view, position, id) -> {
-            Feature f = features.get(position);
-            switch (f.type) {
-                case TYPE_ADB:
-                    showAdbDialog();
-                    break;
-                case TYPE_DAY_NIGHT:
-                    showDayNightDialog();
-                    break;
-                case TYPE_STORE:
-                    Toast.makeText(this, "本地商店：内置159款应用（开发中）", Toast.LENGTH_SHORT).show();
-                    break;
-                case TYPE_SYSTEM:
-                    showSystemInfoDialog();
-                    break;
-                default:
-                    break;
-            }
-        });
-
+        buildSections();
         refreshAdbStatus();
     }
 
@@ -101,6 +79,83 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         refreshAdbStatus();
+    }
+
+    /** 按分类构建首页功能块。 */
+    private void buildSections() {
+        LinearLayout container = findViewById(R.id.ll_sections);
+        container.removeAllViews();
+
+        List<Feature> sys = new ArrayList<>();
+        sys.add(new Feature("⚙", "ADB 开关", R.color.ios_blue, this::showAdbDialog));
+        sys.add(new Feature("⚒", "系统工具", R.color.ios_teal, this::openTools));
+        sys.add(new Feature("ⓘ", "系统信息", R.color.ios_purple, this::showSystemInfoDialog));
+        addSection(container, "系统控制", sys);
+
+        List<Feature> apps = new ArrayList<>();
+        apps.add(new Feature("▤", "应用管理", R.color.ios_indigo, this::openApps));
+        apps.add(new Feature("▣", "本地商店", R.color.ios_green, this::openStorePlaceholder));
+        addSection(container, "应用", apps);
+
+        List<Feature> tasks = new ArrayList<>();
+        tasks.add(new Feature("↻", "开机任务", R.color.ios_orange, this::openBootTask));
+        tasks.add(new Feature(">_", "Shell 终端", R.color.ios_gray, this::openShell));
+        addSection(container, "任务与终端", tasks);
+    }
+
+    /** 添加一个分类卡片（标题 + 4 列 GridView）。 */
+    private void addSection(LinearLayout container, String title, List<Feature> features) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.bg_card);
+        card.setPadding(dp(20), dp(16), dp(20), dp(12));
+        card.setElevation(dp(4));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.bottomMargin = dp(16);
+        card.setLayoutParams(clp);
+
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextSize(17f);
+        tv.setTextColor(ContextCompat.getColor(this, R.color.ios_text));
+        tv.setTypeface(null, Typeface.BOLD);
+        card.addView(tv);
+
+        GridView gv = new GridView(this);
+        gv.setNumColumns(4);
+        gv.setHorizontalSpacing(dp(16));
+        gv.setVerticalSpacing(dp(16));
+        gv.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        gv.setVerticalScrollBarEnabled(false);
+        gv.setAdapter(new FeatureAdapter(this, features));
+        gv.setOnItemClickListener((parent, view, position, id) -> features.get(position).action.run());
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        glp.topMargin = dp(12);
+        card.addView(gv, glp);
+
+        container.addView(card);
+    }
+
+    private void openTools() {
+        startActivity(new Intent(this, ToolsActivity.class));
+    }
+
+    private void openApps() {
+        startActivity(new Intent(this, AppsActivity.class));
+    }
+
+    private void openBootTask() {
+        startActivity(new Intent(this, BootTaskActivity.class));
+    }
+
+    private void openShell() {
+        startActivity(new Intent(this, ShellActivity.class));
+    }
+
+    private void openStorePlaceholder() {
+        Toast.makeText(this, "本地商店：内置159款应用（开发中）", Toast.LENGTH_SHORT).show();
     }
 
     /** 读回真实 ADB 状态并刷新顶部/底部摘要。 */
@@ -142,34 +197,7 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    /** 昼夜跟随：用 SharedPreferences 保存开关，简单 Switch 提示。 */
-    private void showDayNightDialog() {
-        SharedPreferences sp = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        boolean followed = sp.getBoolean(KEY_DAY_NIGHT_FOLLOW, false);
-        android.widget.Switch switcher = new android.widget.Switch(this);
-        switcher.setChecked(followed);
-        switcher.setText(followed ? "已开启昼夜跟随" : "已关闭昼夜跟随");
-        switcher.setTextSize(15f);
-        switcher.setPadding(48, 24, 48, 8);
-        switcher.setOnCheckedChangeListener((button, isChecked) -> {
-            sp.edit().putBoolean(KEY_DAY_NIGHT_FOLLOW, isChecked).apply();
-            switcher.setText(isChecked ? "已开启昼夜跟随" : "已关闭昼夜跟随");
-            Toast.makeText(this, isChecked ? "昼夜跟随已开启（开发中）" : "昼夜跟随已关闭（开发中）",
-                    Toast.LENGTH_SHORT).show();
-        });
-
-
-        new AlertDialog.Builder(this)
-                .setTitle("昼夜跟随")
-                .setMessage("根据车灯状态自动切换导航昼夜模式（开发中）")
-                .setView(switcher)
-                .setPositiveButton("完成", (dialog, which) ->
-                        Toast.makeText(this, "设置已保存（开发中）", Toast.LENGTH_SHORT).show())
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    /** 系统信息：只读，使用 Build 类，不引用并行编写的类。 */
+    /** 系统信息：只读，使用 Build 类。 */
     private void showSystemInfoDialog() {
         String info = "设备：" + Build.DEVICE
                 + "\n型号：" + Build.MODEL
@@ -182,6 +210,10 @@ public class MainActivity extends AppCompatActivity {
                 .setMessage(info)
                 .setPositiveButton("知道了", null)
                 .show();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     /** 网格适配器：彩色圆角图标块 + 白色符号 + 标题文字。 */

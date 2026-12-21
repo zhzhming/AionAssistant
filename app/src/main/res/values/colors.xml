@@ -9,4 +9,8 @@
     <color name="ios_text">#1C1C1E</color>
     <color name="ios_subtext">#8E8E93</color>
     <color name="ios_divider">#E5E5EA</color>
+    <!-- 分类新功能图标色 -->
+    <color name="ios_teal">#30B0C7</color>
+    <color name="ios_indigo">#5856D6</color>
+    <color name="ios_gray">#8E8E93</color>
 </resources>

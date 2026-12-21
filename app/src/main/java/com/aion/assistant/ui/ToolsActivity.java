@@ -1,0 +1,252 @@
+package com.aion.assistant.ui;
+
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.aion.assistant.R;
+import com.aion.assistant.tools.SystemTools;
+
+/**
+ * 「系统工具」页面 —— 车机调优用的工具集合。
+ *
+ * 四张核心卡片（外加一张只读的设备信息卡片）：
+ * 1. 内存：实时显示已用 / 总量 / 使用率 + 「清理后台」按钮（统计清理了几个进程）
+ * 2. 动画速度：显示系统三档动画倍率，一键设为 0x / 0.5x / 1x / 1.5x
+ * 3. 自动旋转：显示当前开关状态，按钮切换
+ * 4. 屏幕信息：分辨率 / 密度 / 逻辑尺寸
+ * 5. 设备信息：Build 字段（只读）
+ *
+ * 所有业务逻辑都在 {@link SystemTools} 里，本类只负责「读 → 显示 → 响应点击」。
+ */
+public class ToolsActivity extends AppCompatActivity {
+
+    /** 内存 / 进程数的自动刷新周期（毫秒） */
+    private static final long REFRESH_INTERVAL_MS = 2000L;
+    /** 清理后台后延迟再刷一次（killBackgroundProcesses 是异步的，立刻读可能还没回收完） */
+    private static final long CLEAN_REFRESH_DELAY_MS = 800L;
+
+    // ---- 内存卡片 ----
+    private TextView tvMemoryPercent;
+    private TextView tvMemoryDetail;
+    private TextView tvProcessCount;
+    private ProgressBar pbMemory;
+
+    // ---- 动画速度卡片 ----
+    private TextView tvScaleWindow;
+    private TextView tvScaleTransition;
+    private TextView tvScaleAnimator;
+
+    // ---- 旋转卡片 ----
+    private TextView tvRotateState;
+    private TextView btnRotateToggle;
+
+    // ---- 屏幕 / 设备信息卡片 ----
+    private TextView tvScreenInfo;
+    private TextView tvDeviceInfo;
+
+    /** 主线程 Handler：用于周期性刷新内存 */
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    /** 周期刷新任务：每 2 秒重读一次内存与进程数（只在页面可见时运行） */
+    private final Runnable periodicRefresh = new Runnable() {
+        @Override
+        public void run() {
+            refreshMemory();
+            handler.postDelayed(this, REFRESH_INTERVAL_MS);
+        }
+    };
+
+    /** 清理后台后的一次性延迟刷新 */
+    private final Runnable delayedMemoryRefresh = new Runnable() {
+        @Override
+        public void run() {
+            refreshMemory();
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_tools);
+
+        bindViews();
+        bindListeners();
+
+        // 首帧先把静态信息（屏幕 / 设备 / 动画 / 旋转）填上，内存交给 onResume 的刷新
+        refreshAnimationScales();
+        refreshRotation();
+        refreshScreenInfo();
+        refreshDeviceInfo();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 回到页面时全量刷新一次（用户在别处改了动画/旋转也能立刻反映出来）
+        refreshAll();
+        // 启动周期刷新
+        handler.removeCallbacks(periodicRefresh);
+        handler.postDelayed(periodicRefresh, REFRESH_INTERVAL_MS);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // 页面不可见时停掉所有回调，避免后台空转和内存泄漏
+        handler.removeCallbacksAndMessages(null);
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+
+    // =====================================================================
+    // 初始化
+    // =====================================================================
+
+    private void bindViews() {
+        tvMemoryPercent = findViewById(R.id.tv_memory_percent);
+        tvMemoryDetail = findViewById(R.id.tv_memory_detail);
+        tvProcessCount = findViewById(R.id.tv_process_count);
+        pbMemory = findViewById(R.id.pb_memory);
+
+        tvScaleWindow = findViewById(R.id.tv_scale_window);
+        tvScaleTransition = findViewById(R.id.tv_scale_transition);
+        tvScaleAnimator = findViewById(R.id.tv_scale_animator);
+
+        tvRotateState = findViewById(R.id.tv_rotate_state);
+        btnRotateToggle = findViewById(R.id.btn_rotate_toggle);
+
+        tvScreenInfo = findViewById(R.id.tv_screen_info);
+        tvDeviceInfo = findViewById(R.id.tv_device_info);
+    }
+
+    private void bindListeners() {
+        // 返回
+        findViewById(R.id.tv_back).setOnClickListener(v -> finish());
+
+        // 清理后台
+        findViewById(R.id.btn_clean).setOnClickListener(v -> onCleanClicked());
+
+        // 动画倍率：0x / 0.5x / 1x / 1.5x（三档一起改）
+        findViewById(R.id.btn_anim_off).setOnClickListener(v -> applyAnimationScale(0f));
+        findViewById(R.id.btn_anim_05).setOnClickListener(v -> applyAnimationScale(0.5f));
+        findViewById(R.id.btn_anim_1).setOnClickListener(v -> applyAnimationScale(1.0f));
+        findViewById(R.id.btn_anim_15).setOnClickListener(v -> applyAnimationScale(1.5f));
+
+        // 自动旋转开关切换
+        btnRotateToggle.setOnClickListener(v -> onRotateToggleClicked());
+    }
+
+    // =====================================================================
+    // 刷新逻辑
+    // =====================================================================
+
+    /** 全量刷新。 */
+    private void refreshAll() {
+        refreshMemory();
+        refreshAnimationScales();
+        refreshRotation();
+        refreshScreenInfo();
+        refreshDeviceInfo();
+    }
+
+    /** 内存 + 运行进程数：每次都实时向系统查询。 */
+    private void refreshMemory() {
+        SystemTools.MemorySnapshot memory = SystemTools.readMemory(this);
+
+        tvMemoryPercent.setText(memory.usedPercent + "%");
+        pbMemory.setProgress(memory.usedPercent);
+        tvMemoryDetail.setText("已用 " + SystemTools.formatBytes(memory.usedMem)
+                + " / 总量 " + SystemTools.formatBytes(memory.totalMem)
+                + "，可用 " + SystemTools.formatBytes(memory.availMem)
+                + (memory.lowMemory ? "（系统低内存）" : ""));
+
+        int processCount = SystemTools.countRunningProcesses(this);
+        tvProcessCount.setText("运行进程：" + processCount + " 个");
+    }
+
+    /** 三档系统动画倍率：读回真实值显示，避免「看着改了其实没改」。 */
+    private void refreshAnimationScales() {
+        tvScaleWindow.setText(SystemTools.formatScale(SystemTools.readWindowAnimationScale(this)));
+        tvScaleTransition.setText(SystemTools.formatScale(SystemTools.readTransitionAnimationScale(this)));
+        tvScaleAnimator.setText(SystemTools.formatScale(SystemTools.readAnimatorDurationScale(this)));
+    }
+
+    /** 自动旋转开关状态 + 按钮文案。 */
+    private void refreshRotation() {
+        boolean enabled = SystemTools.isAutoRotateEnabled(this);
+        tvRotateState.setText(enabled ? "自动旋转：已开启" : "自动旋转：已关闭（锁定当前方向）");
+        btnRotateToggle.setText(enabled ? "关闭自动旋转" : "开启自动旋转");
+    }
+
+    /** 屏幕分辨率 / 密度 / 逻辑尺寸。 */
+    private void refreshScreenInfo() {
+        SystemTools.ScreenInfo screen = SystemTools.readScreenInfo(this);
+        tvScreenInfo.setText("分辨率：" + screen.widthPx + " × " + screen.heightPx + " px"
+                + "\n密度：" + screen.densityDpi + " dpi（缩放 " + SystemTools.formatNumber(screen.density) + "x）"
+                + "\n逻辑尺寸：" + screen.widthDp + " × " + screen.heightDp + " dp"
+                + "\n字体缩放：" + SystemTools.formatNumber(screen.scaledDensity) + "x");
+    }
+
+    /** 设备信息（Build 字段，只读）。 */
+    private void refreshDeviceInfo() {
+        SystemTools.DeviceInfo device = SystemTools.readDeviceInfo();
+        tvDeviceInfo.setText("厂商 / 型号：" + device.manufacturer + " " + device.model
+                + "\n品牌：" + device.brand + "　设备代号：" + device.device
+                + "\nAndroid 版本：" + device.androidVersion + "（SDK " + device.sdkInt + "）"
+                + "\nCPU 架构：" + device.abi);
+    }
+
+    // =====================================================================
+    // 点击处理
+    // =====================================================================
+
+    /** 「清理后台」：遍历非系统进程逐个 killBackgroundProcesses，并 Toast 清理数量。 */
+    private void onCleanClicked() {
+        int killed = SystemTools.cleanBackgroundProcesses(this);
+        if (killed > 0) {
+            Toast.makeText(this, "已清理 " + killed + " 个后台进程", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "没有可清理的第三方后台进程", Toast.LENGTH_SHORT).show();
+        }
+        // 先刷一次，再延迟刷一次（系统杀进程是异步的，内存回收需要一点时间）
+        refreshMemory();
+        handler.removeCallbacks(delayedMemoryRefresh);
+        handler.postDelayed(delayedMemoryRefresh, CLEAN_REFRESH_DELAY_MS);
+    }
+
+    /** 把三档动画倍率统一设为 scale，然后读回刷新显示。 */
+    private void applyAnimationScale(float scale) {
+        boolean ok = SystemTools.setAllAnimationScales(this, scale);
+        if (ok) {
+            Toast.makeText(this, "系统动画已设为 " + SystemTools.formatScale(scale),
+                    Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "设置失败（缺少 WRITE_SECURE_SETTINGS 权限？）",
+                    Toast.LENGTH_SHORT).show();
+        }
+        refreshAnimationScales();
+    }
+
+    /** 切换自动旋转开关，然后读回刷新显示。 */
+    private void onRotateToggleClicked() {
+        boolean current = SystemTools.isAutoRotateEnabled(this);
+        boolean ok = SystemTools.setAutoRotateEnabled(this, !current);
+        if (ok) {
+            Toast.makeText(this, !current ? "已开启自动旋转" : "已关闭自动旋转",
+                    Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "设置失败（权限不足？）", Toast.LENGTH_SHORT).show();
+        }
+        refreshRotation();
+    }
+}

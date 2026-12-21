@@ -22,6 +22,18 @@
     <!-- 网络（下载应用） -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 系统工具：清理后台进程 -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <!-- 系统工具：写 Settings.System（自动旋转等） -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <!-- 应用管理：强制停止 -->
+    <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" />
+    <!-- 应用管理：停用/启用 -->
+    <uses-permission android:name="android.permission.CHANGE_COMPONENT_ENABLED_STATE" />
+    <!-- 应用管理：卸载 -->
+    <uses-permission android:name="android.permission.DELETE_PACKAGES" />
+    <!-- 应用管理：清除数据 -->
+    <uses-permission android:name="android.permission.CLEAR_APP_USER_DATA" />
 
     <!--
       sharedUserId 使本 App 以 system uid 运行；
@@ -70,6 +82,42 @@
         <service
             android:name=".daynight.LampObserverService"
             android:exported="false" />
+
+        <!-- 系统工具：内存/动画速度/旋转/屏幕信息 -->
+        <activity
+            android:name=".ui.ToolsActivity"
+            android:exported="false"
+            android:label="系统工具" />
+
+        <!-- 应用管理：已装应用列表/详情/操作 -->
+        <activity
+            android:name=".ui.AppsActivity"
+            android:exported="false"
+            android:label="应用管理" />
+
+        <!-- 开机任务 -->
+        <activity
+            android:name=".ui.BootTaskActivity"
+            android:exported="false"
+            android:label="开机任务" />
+
+        <!-- Shell 终端 -->
+        <activity
+            android:name=".ui.ShellActivity"
+            android:exported="false"
+            android:label="Shell 终端"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 开机任务：开机后自动执行已启用的 Shell 命令 -->
+        <receiver
+            android:name=".boottask.BootTaskReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+            </intent-filter>
+        </receiver>
 
     </application>
 </manifest>
