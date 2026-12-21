@@ -1,0 +1,75 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform & build-tools
+        run: |
+          sdkmanager "platforms;android-31" "build-tools;30.0.3" > /dev/null
+          echo "ANDROID_HOME=$ANDROID_HOME"
+
+      - name: Build release APK (unsigned)
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Sign APK with platform key
+        env:
+          PLATFORM_PK8_B64: ${{ secrets.PLATFORM_PK8_B64 }}
+          PLATFORM_CERT_B64: ${{ secrets.PLATFORM_CERT_B64 }}
+        run: |
+          set -e
+          if [ -z "$PLATFORM_PK8_B64" ] || [ -z "$PLATFORM_CERT_B64" ]; then
+            echo "::warning::PLATFORM_PK8_B64 / PLATFORM_CERT_B64 secrets not set — skipping signing"
+            cp app/build/outputs/apk/release/app-release-unsigned.apk AionAssistant-unsigned.apk
+            exit 0
+          fi
+          echo "$PLATFORM_PK8_B64" | base64 -d > /tmp/platform.pk8
+          echo "$PLATFORM_CERT_B64" | base64 -d > /tmp/platform.x509.pem
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          NAME="AionAssistant-${GITHUB_REF_NAME}.apk"
+          "$BT/apksigner" sign \
+            --key /tmp/platform.pk8 \
+            --cert /tmp/platform.x509.pem \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled false \
+            --out "$NAME" \
+            app/build/outputs/apk/release/app-release-unsigned.apk
+          rm -f /tmp/platform.pk8 /tmp/platform.x509.pem
+          ls -la "$NAME"
+          sha256sum "$NAME"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: AionAssistant-*.apk
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: AionAssistant-*.apk
+          generate_release_notes: true
