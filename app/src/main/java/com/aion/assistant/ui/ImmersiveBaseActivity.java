@@ -2,6 +2,7 @@ package com.aion.assistant.ui;
 
 import android.os.Bundle;
 import android.view.View;
+import android.view.Window;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -31,14 +32,51 @@ public class ImmersiveBaseActivity extends AppCompatActivity {
     }
 
     /** 全部页面统一用的沉浸全屏 flags。 */
+    private static final int IMMERSIVE_FLAGS = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+
     protected void applyImmersiveFullscreen() {
         View decor = getWindow().getDecorView();
-        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
-        decor.setSystemUiVisibility(flags);
+        decor.setSystemUiVisibility(IMMERSIVE_FLAGS);
+    }
+
+    /**
+     * 给任意 Window（尤其是 Dialog 的独立窗口）也套上沉浸 flags。
+     * AlertDialog 弹出的窗口是独立 Window，不会继承 Activity 的 flags →
+     * 弹窗一出现系统状态栏/导航栏就会冒出来（v0.3.6 用户反馈「全屏不稳定」）。
+     */
+    protected static void applyImmersiveToWindow(Window window) {
+        if (window == null) {
+            return;
+        }
+        window.getDecorView().setSystemUiVisibility(IMMERSIVE_FLAGS);
+    }
+
+    /** 弹窗也全屏的 android.app.AlertDialog.Builder（show() 后自动套 flags）。 */
+    protected android.app.AlertDialog.Builder immersiveBuilder() {
+        return new android.app.AlertDialog.Builder(this) {
+            @Override
+            public android.app.AlertDialog show() {
+                android.app.AlertDialog dialog = super.show();
+                applyImmersiveToWindow(dialog.getWindow());
+                return dialog;
+            }
+        };
+    }
+
+    /** 弹窗也全屏的 androidx.appcompat.app.AlertDialog.Builder（show() 后自动套 flags）。 */
+    protected androidx.appcompat.app.AlertDialog.Builder appCompatImmersiveBuilder() {
+        return new androidx.appcompat.app.AlertDialog.Builder(this) {
+            @Override
+            public androidx.appcompat.app.AlertDialog show() {
+                androidx.appcompat.app.AlertDialog dialog = super.show();
+                applyImmersiveToWindow(dialog.getWindow());
+                return dialog;
+            }
+        };
     }
 }

@@ -299,7 +299,7 @@ public class StoreActivity extends ImmersiveBaseActivity {
         if (app == null) {
             return;
         }
-        new AlertDialog.Builder(this)
+        appCompatImmersiveBuilder()
                 .setTitle(app.getName() == null || app.getName().isEmpty() ? "应用详情" : app.getName())
                 .setMessage(buildDetailText(app))
                 .setPositiveButton("下载安装", (dialog, which) -> startInstall(app))
@@ -424,7 +424,7 @@ public class StoreActivity extends ImmersiveBaseActivity {
 
     /** 未知来源授权引导：点「去设置」调 AppInstaller.openUnknownSourcesSettings。 */
     private void promptUnknownSourcesSettings() {
-        new AlertDialog.Builder(this)
+        appCompatImmersiveBuilder()
                 .setTitle("需要允许安装未知来源应用")
                 .setMessage("系统要求先允许本应用安装未知来源应用，是否前往设置页开启？")
                 .setPositiveButton("去设置", (dialog, which) -> {

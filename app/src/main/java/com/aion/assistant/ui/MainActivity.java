@@ -310,7 +310,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         String message = "adb_enabled = " + enabled + (enabled == 1 ? "（开启）" : "（关闭）")
                 + "\nTCP 端口 = " + portText;
 
-        new AlertDialog.Builder(this)
+        immersiveBuilder()
                 .setTitle("ADB 开关")
                 .setMessage(message)
                 .setNeutralButton("刷新状态", null)
@@ -347,7 +347,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                 + "\nAndroid 版本：" + Build.VERSION.RELEASE
                 + "\nSDK 等级：" + Build.VERSION.SDK_INT
                 + "\nCPU 架构：" + abi;
-        new AlertDialog.Builder(this)
+        immersiveBuilder()
                 .setTitle("系统信息")
                 .setMessage(info)
                 .setPositiveButton("知道了", null)
@@ -359,7 +359,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         boolean on = BackKeyPrefs.isEnabled(this);
         String message = "屏幕边缘显示一个悬浮返回按钮，点一下返回上一级（可拖动）。\n\n当前："
                 + (on ? "已开启" : "已关闭");
-        new AlertDialog.Builder(this)
+        immersiveBuilder()
                 .setTitle("悬浮返回键")
                 .setMessage(message)
                 .setPositiveButton(on ? "关闭" : "开启", (dialog, which) -> {

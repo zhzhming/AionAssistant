@@ -292,7 +292,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         container.addView(buildDialogLabel("命令（由 /system/bin/sh -c 执行，多条命令可用 ; 或 && 连接）"));
         container.addView(etCommand);
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+        AlertDialog.Builder builder = appCompatImmersiveBuilder()
                 .setTitle(isEdit ? "编辑开机任务" : "添加开机任务")
                 .setView(container)
                 // 先传 null，show() 之后自己接管点击事件，这样才能做「命令不能为空」的校验（不通过就不关闭对话框）
@@ -303,6 +303,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         }
         final AlertDialog dialog = builder.create();
         dialog.show();
+        applyImmersiveToWindow(dialog.getWindow());
 
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
             @Override
@@ -341,7 +342,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
 
     /** 删除前的二次确认。 */
     private void confirmDelete(final BootTask task) {
-        new AlertDialog.Builder(this)
+        appCompatImmersiveBuilder()
                 .setTitle("删除任务")
                 .setMessage("确定要删除「" + task.getName() + "」吗？")
                 .setPositiveButton("删除", new android.content.DialogInterface.OnClickListener() {
@@ -434,7 +435,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         ScrollView scrollView = new ScrollView(this);
         scrollView.addView(tv);
 
-        new AlertDialog.Builder(this)
+        appCompatImmersiveBuilder()
                 .setTitle(title)
                 .setView(scrollView)
                 .setPositiveButton("关闭", null)

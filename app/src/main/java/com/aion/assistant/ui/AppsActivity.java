@@ -165,7 +165,7 @@ public class AppsActivity extends ImmersiveBaseActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // ---- 对话框主体：标题 / 内容 / 关闭 ----
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = appCompatImmersiveBuilder()
                 .setTitle(app.getLabel() + "（" + app.getTypeText() + "）")
                 .setView(scroll)
                 .setNegativeButton("关闭", null)
@@ -239,6 +239,7 @@ public class AppsActivity extends ImmersiveBaseActivity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         dialog.show();
+        applyImmersiveToWindow(dialog.getWindow());
     }
 
     /**
@@ -323,7 +324,7 @@ public class AppsActivity extends ImmersiveBaseActivity {
 
     /** 不可撤销操作的二次确认对话框。 */
     private void confirmDialog(String title, String message, final Runnable onConfirm) {
-        new AlertDialog.Builder(this)
+        appCompatImmersiveBuilder()
                 .setTitle(title)
                 .setMessage(message)
                 .setPositiveButton("确定", (dialog, which) -> onConfirm.run())

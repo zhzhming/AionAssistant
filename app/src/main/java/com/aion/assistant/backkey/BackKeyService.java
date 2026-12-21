@@ -73,8 +73,8 @@ public class BackKeyService extends Service {
     private static final int BUTTON_COLOR = 0xF2FFFFFF;
     /** 悬浮球描边：淡灰，让白球在浅色底上也看得清 */
     private static final int BUTTON_STROKE_COLOR = 0x33000000;
-    /** 按钮文字颜色：白色（在彩色玻璃球上） */
-    private static final int BUTTON_TEXT_COLOR = 0xFFFFFFFF;
+    /** 按钮文字颜色：iOS 蓝 #007AFF（在玻璃球上） */
+    private static final int BUTTON_TEXT_COLOR = 0xFF007AFF;
     /** 按钮符号：‹（U+2039，iOS 风格 chevron），用 Unicode 转义避免源文件编码问题 */
     private static final String BACK_SYMBOL = "\u2039";
     /** 符号字号（sp，v0.3.5 加大） */
@@ -481,7 +481,7 @@ public class BackKeyService extends Service {
         viewAdded = false;
     }
 
-    /** 立体悬浮按钮：玻璃渐变球背景 + 白色 ‹ 符号（v0.3.6 美化） */
+    /** 玻璃悬浮按钮：半透明白色玻璃球 + iOS 蓝 ‹ 符号（v0.3.7 按 Minis 风格改玻璃质感） */
     private View buildButtonView() {
         TextView view = new TextView(this);
         view.setBackground(buildOrbBackground());
@@ -491,49 +491,37 @@ public class BackKeyService extends Service {
         view.setGravity(Gravity.CENTER);
         view.setIncludeFontPadding(false);
         view.setTypeface(Typeface.DEFAULT_BOLD);
-        // 文字阴影让白 ‹ 在渐变球上更立体
-        view.setShadowLayer(Math.max(1, dp(2)), 0, dp(1), 0x55000000);
         // 阴影（API 21+；overlay 窗口上可能不显示，无副作用）
-        view.setElevation(dp(4));
+        view.setElevation(dp(6));
         view.setContentDescription("悬浮返回键");
         return view;
     }
 
     /**
-     * 立体玻璃球背景（参考车机语音助手唤醒按钮的球体风格）：
-     *  ① 外发光：淡蓝径向渐变 → 透明
-     *  ② 球体：白高光 → 青蓝 → 紫 的径向渐变 + 银白描边
-     *  ③ 左上角白色高光斑
+     * 玻璃质感球背景（v0.3.7，按用户要求「玻璃效果、稍微带点透明」）：
+     *  ① 球体：半透明白色线性渐变（左上 70% 白 → 右下 30% 白）+ 半透明白描边
+     *  ② 左上角高光斑（半透明白）
+     * 叠在任意底色上都有玻璃/毛玻璃的感觉，不再是纯白实心球。
      */
     private Drawable buildOrbBackground() {
         final int size = dp(BUTTON_SIZE_DP);
 
-        GradientDrawable halo = new GradientDrawable();
-        halo.setShape(GradientDrawable.OVAL);
-        halo.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        halo.setColors(new int[]{0x558FC8FF, 0x008FC8FF});
-        halo.setGradientRadius(size * 0.5f);
-
-        GradientDrawable orb = new GradientDrawable();
+        GradientDrawable orb = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xB8FFFFFF, 0x4DFFFFFF});
         orb.setShape(GradientDrawable.OVAL);
-        orb.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        orb.setColors(new int[]{0xFFFFFFFF, 0xFFA9DCFF, 0xFF4E8DFF, 0xFF6B50FF, 0xFFB25CFF});
-        orb.setGradientCenter(0.34f, 0.30f);
-        orb.setGradientRadius(size * 0.72f);
         orb.setStroke(Math.max(1, dp(1)), 0x99FFFFFF);
 
         GradientDrawable gloss = new GradientDrawable();
         gloss.setShape(GradientDrawable.OVAL);
-        gloss.setColor(0x99FFFFFF);
+        gloss.setColor(0x66FFFFFF);
 
-        LayerDrawable layers = new LayerDrawable(new Drawable[]{halo, orb, gloss});
-        int inset = dp(3);
-        layers.setLayerInset(1, inset, inset, inset, inset);
+        LayerDrawable layers = new LayerDrawable(new Drawable[]{orb, gloss});
         int gw = Math.round(size * 0.36f);
         int gh = Math.round(size * 0.22f);
         int gx = Math.round(size * 0.22f);
         int gy = Math.round(size * 0.16f);
-        layers.setLayerInset(2, gx, gy, size - gx - gw, size - gy - gh);
+        layers.setLayerInset(1, gx, gy, size - gx - gw, size - gy - gh);
         return layers;
     }
 
