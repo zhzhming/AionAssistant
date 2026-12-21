@@ -3,6 +3,7 @@ package com.aion.assistant.daynight;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.provider.Settings;
 import android.util.Log;
 
@@ -61,8 +62,11 @@ public final class DayNightController {
     /** 飞音协议模式 extra 名（仅作文档保留，当前不发送） */
     private static final String FLY_KEY_VALUE = "FLY_KEY_VALUE";
 
-    /** Settings.System 中车灯状态键（实测 0/1） */
+    /** Settings.System 中车灯状态键（实测 0/1）——旧信号源，v0.3.5 起不再作为主信号 */
     private static final String KEY_LAMP_STATUS = "key_lamp_status";
+
+    /** Settings.Secure 中车机昼夜设置键（1=日间 NO, 2=夜间 YES, 0=自动）——v0.3.5 起主信号 */
+    private static final String KEY_UI_NIGHT_MODE = "ui_night_mode";
 
     /** SharedPreferences 文件名与开关键 */
     private static final String PREFS_NAME = "daynight_prefs";
@@ -140,9 +144,69 @@ public final class DayNightController {
     /**
      * 根据车灯状态换算高德昼夜模式。
      * 实测语义：1=开灯=夜间=2；0=关灯=日间=1。非 0/1 值按关灯处理。
+     * @deprecated v0.3.5 起改用 {@link #isSystemNight(Context)} / {@link #applyBySystem(Context)}
+     *             （车灯与车机昼夜并不一致，用户要求跟车机设置走）。
      */
+    @Deprecated
     public static int modeForLampStatus(int lampStatus) {
         return lampStatus == 1 ? MODE_NIGHT : MODE_DAY;
+    }
+
+    // ------------------------------------------------------------------
+    // v0.3.5：跟车机昼夜设置走（不看车灯）
+    //   - 主：Configuration.uiMode 的 UI_MODE_NIGHT_YES / NO（系统当前生效状态）
+    //   - 兜底：Settings.Secure "ui_night_mode"（2=夜间, 1=日间, 0=自动）
+    //   - 夜间 → MODE_NIGHT(2)；日间 → MODE_DAY(1)
+    // ------------------------------------------------------------------
+
+    /**
+     * 读取车机当前是否处于夜间模式（跟车机设置走，不看车灯）。
+     * 优先 Configuration.uiMode（系统实际生效的昼夜）；读不到再回退 Settings.Secure ui_night_mode。
+     */
+    public static boolean isSystemNight(Context context) {
+        if (context == null) {
+            return false;
+        }
+        try {
+            int uiMode = context.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK;
+            if (uiMode == Configuration.UI_MODE_NIGHT_YES) {
+                Log.d(TAG, "isSystemNight: uiMode=UI_MODE_NIGHT_YES");
+                return true;
+            }
+            if (uiMode == Configuration.UI_MODE_NIGHT_NO) {
+                Log.d(TAG, "isSystemNight: uiMode=UI_MODE_NIGHT_NO");
+                return false;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "isSystemNight uiMode read failed: " + t);
+        }
+        try {
+            int v = Settings.Secure.getInt(context.getContentResolver(), KEY_UI_NIGHT_MODE, -1);
+            Log.d(TAG, "isSystemNight: ui_night_mode=" + v);
+            return v == 2;
+        } catch (Throwable t) {
+            Log.w(TAG, "isSystemNight ui_night_mode fallback failed: " + t);
+            return false;
+        }
+    }
+
+    /** 车机昼夜 → 高德模式：夜间 → MODE_NIGHT(2)，日间 → MODE_DAY(1)。 */
+    public static int modeForSystemNight(boolean isNight) {
+        return isNight ? MODE_NIGHT : MODE_DAY;
+    }
+
+    /**
+     * 读车机昼夜状态 → 换算模式 → 发高德广播（v0.3.5 主路径，替代 applyByLamp）。
+     *
+     * @return 本次实际发送的模式（1 或 2）
+     */
+    public static int applyBySystem(Context context) {
+        boolean night = isSystemNight(context);
+        int mode = modeForSystemNight(night);
+        Log.i(TAG, "applyBySystem: isSystemNight=" + night + " -> mode=" + mode);
+        sendDayNightMode(context, mode);
+        return mode;
     }
 
     /**

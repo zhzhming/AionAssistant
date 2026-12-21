@@ -42,16 +42,16 @@ public class LampObserverService extends Service {
     private static final CharSequence CHANNEL_NAME = "昼夜自动跟随";
     private static final int NOTIFICATION_ID = 20261221;
 
-    /** Settings.System 中车灯状态键（与 DayNightController 保持一致，实测 0/1） */
-    private static final String KEY_LAMP_STATUS = "key_lamp_status";
+    /** Settings.Secure 中车机昼夜设置键（v0.3.5：跟随车机昼夜设置，不再看车灯） */
+    private static final String KEY_UI_NIGHT_MODE = "ui_night_mode";
 
     /** 兜底轮询间隔：亮屏 30 秒（ContentObserver 正常工作时几乎用不到） */
     private static final long POLL_INTERVAL_SCREEN_ON_MS = 30_000L;
     /** 兜底轮询间隔：灭屏 60 秒，进一步降低空转 */
     private static final long POLL_INTERVAL_SCREEN_OFF_MS = 60_000L;
 
-    /** 上一次已处理的车灯状态；-1 表示尚未初始化，首次检查必然应用一次 */
-    private int lastLampStatus = -1;
+    /** 上一次已处理的车机昼夜状态（1=夜间, 0=日间）；-1 表示尚未初始化，首次检查必然应用一次 */
+    private int lastNight = -1;
     private boolean observerRegistered = false;
     private boolean screenReceiverRegistered = false;
 
@@ -140,7 +140,18 @@ public class LampObserverService extends Service {
         return START_STICKY;
     }
 
-    /** 核心检查逻辑：开关判断 → 读灯 → 变化才发广播 → 排下一次兜底轮询 */
+    /**
+     * 系统配置变化（昼夜切换会改 uiMode）时立即检查——车机切「白天/夜晚」立即跟随。
+     */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        Log.d(TAG, "onConfigurationChanged: uiMode=" + Integer.toHexString(newConfig.uiMode));
+        handler.removeCallbacks(checkRunnable);
+        handler.post(checkRunnable);
+    }
+
+    /** 核心检查逻辑：开关判断 → 读车机昼夜 → 变化才发广播 → 排下一次兜底轮询 */
     private void checkNow() {
         handler.removeCallbacks(pollRunnable);
         if (!DayNightController.isAutoFollowEnabled(this)) {
@@ -149,11 +160,12 @@ public class LampObserverService extends Service {
             return;
         }
 
-        int current = DayNightController.readLampStatus(this);
-        if (current != lastLampStatus) {
-            Log.i(TAG, "lamp status changed: " + lastLampStatus + " -> " + current);
-            lastLampStatus = current;
-            DayNightController.applyByLamp(this);
+        // v0.3.5：跟随车机昼夜设置（Configuration.uiMode / ui_night_mode），不看车灯
+        int current = DayNightController.isSystemNight(this) ? 1 : 0;
+        if (current != lastNight) {
+            Log.i(TAG, "system night changed: " + lastNight + " -> " + current);
+            lastNight = current;
+            DayNightController.applyBySystem(this);
         }
         scheduleNextPoll();
     }
@@ -175,7 +187,7 @@ public class LampObserverService extends Service {
             return;
         }
         try {
-            Uri uri = Settings.System.getUriFor(KEY_LAMP_STATUS);
+            Uri uri = Settings.Secure.getUriFor(KEY_UI_NIGHT_MODE);
             getContentResolver().registerContentObserver(uri, false, lampObserver);
             observerRegistered = true;
             Log.i(TAG, "ContentObserver registered: " + uri);
@@ -228,7 +240,7 @@ public class LampObserverService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW);
-            channel.setDescription("监听车灯状态并自动切换导航昼夜模式");
+            channel.setDescription("跟随车机昼夜设置并自动切换导航昼夜模式");
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {
                 manager.createNotificationChannel(channel);
@@ -242,7 +254,7 @@ public class LampObserverService extends Service {
             return new Notification.Builder(this, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_menu_day)
                     .setContentTitle("昼夜自动跟随")
-                    .setContentText("正在监听车灯状态")
+                    .setContentText("跟随车机昼夜模式")
                     .setOngoing(true)
                     .setCategory(Notification.CATEGORY_SERVICE)
                     .build();
@@ -251,7 +263,7 @@ public class LampObserverService extends Service {
         return new Notification.Builder(this)
                 .setSmallIcon(android.R.drawable.ic_menu_day)
                 .setContentTitle("昼夜自动跟随")
-                .setContentText("正在监听车灯状态")
+                .setContentText("跟随车机昼夜模式")
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .build();

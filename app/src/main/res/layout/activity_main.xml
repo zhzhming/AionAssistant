@@ -91,5 +91,44 @@
                 android:textColor="@color/ios_subtext"
                 android:textSize="13sp" />
         </LinearLayout>
+
+        <!-- 底部导航栏：返回键 + Home 键（像正常 App 的导航栏） -->
+        <LinearLayout
+            android:id="@+id/nav_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_card"
+            android:elevation="6dp"
+            android:orientation="horizontal"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+
+            <TextView
+                android:id="@+id/btn_nav_back"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="?android:attr/selectableItemBackground"
+                android:gravity="center"
+                android:paddingTop="10dp"
+                android:paddingBottom="10dp"
+                android:text="‹ 返回"
+                android:textColor="@color/ios_blue"
+                android:textSize="20sp" />
+
+            <TextView
+                android:id="@+id/btn_nav_home"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="?android:attr/selectableItemBackground"
+                android:gravity="center"
+                android:paddingTop="10dp"
+                android:paddingBottom="10dp"
+                android:text="⌂ 主页"
+                android:textColor="@color/ios_text"
+                android:textSize="20sp" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

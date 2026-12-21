@@ -75,6 +75,16 @@ public class MainActivity extends AppCompatActivity {
         tvHeaderStatus = findViewById(R.id.tv_header_status);
         tvAdbSummary = findViewById(R.id.tv_adb_summary);
 
+        // 底部导航栏：返回键 / Home 键（像正常 App 的导航栏）
+        View btnNavBack = findViewById(R.id.btn_nav_back);
+        if (btnNavBack != null) {
+            btnNavBack.setOnClickListener(v -> onBackPressed());
+        }
+        View btnNavHome = findViewById(R.id.btn_nav_home);
+        if (btnNavHome != null) {
+            btnNavHome.setOnClickListener(v -> goHome());
+        }
+
         // B-004：首次安装后第一次打开 App → 自动打开 ADB +「已打开 ADB」Toast（约 2 秒）
         autoEnableAdbOnFirstRun();
 
@@ -169,8 +179,7 @@ public class MainActivity extends AppCompatActivity {
         sys.add(new Feature("⚒", "系统工具", R.color.ios_teal, this::openTools));
         sys.add(new Feature("ⓘ", "系统信息", R.color.ios_purple, this::showSystemInfoDialog));
         sys.add(new Feature("♪", "媒体监听", R.color.ios_orange, this::openMedia));
-        sys.add(new Feature("←", "返回键", R.color.ios_red, this::showBackKeyDialog));
-        sys.add(new Feature("⌂", "回主页", R.color.ios_indigo, this::goHome));
+        sys.add(new Feature("←", "悬浮返回键", R.color.ios_red, this::showBackKeyDialog));
         addSection(container, "系统控制", sys);
 
         List<Feature> apps = new ArrayList<>();

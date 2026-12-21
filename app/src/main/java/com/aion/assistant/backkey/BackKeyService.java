@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -59,22 +60,22 @@ public class BackKeyService extends Service {
     private static final CharSequence CHANNEL_NAME = "悬浮返回键";
     private static final int NOTIFICATION_ID = 20261222;
 
-    /** 悬浮球直径：56dp */
-    private static final int BUTTON_SIZE_DP = 56;
+    /** 悬浮球直径：52dp（v0.3.5 美化：白底 iOS 风） */
+    private static final int BUTTON_SIZE_DP = 52;
     /** 默认纵向位置（px）：配置值 y=600 */
     private static final int DEFAULT_Y = 600;
     /** 贴右侧时离屏幕边缘的留白：8dp */
     private static final int EDGE_MARGIN_DP = 8;
-    /** 悬浮球背景：半透明蓝 #CC007AFF */
-    private static final int BUTTON_COLOR = 0xCC007AFF;
-    /** 悬浮球描边：淡白，让球在任何底色上都看得清 */
-    private static final int BUTTON_STROKE_COLOR = 0x66FFFFFF;
-    /** 按钮文字颜色：白色 */
-    private static final int BUTTON_TEXT_COLOR = Color.WHITE;
-    /** 按钮符号：←（U+2190），用 Unicode 转义避免源文件编码问题 */
-    private static final String BACK_SYMBOL = "\u2190";
-    /** 符号字号（sp） */
-    private static final float SYMBOL_TEXT_SIZE_SP = 26f;
+    /** 悬浮球背景：白色 95% 不透明（iOS 风白圆钮） */
+    private static final int BUTTON_COLOR = 0xF2FFFFFF;
+    /** 悬浮球描边：淡灰，让白球在浅色底上也看得清 */
+    private static final int BUTTON_STROKE_COLOR = 0x33000000;
+    /** 按钮文字颜色：iOS 蓝 #007AFF */
+    private static final int BUTTON_TEXT_COLOR = 0xFF007AFF;
+    /** 按钮符号：‹（U+2039，iOS 风格 chevron），用 Unicode 转义避免源文件编码问题 */
+    private static final String BACK_SYMBOL = "\u2039";
+    /** 符号字号（sp，v0.3.5 加大） */
+    private static final float SYMBOL_TEXT_SIZE_SP = 38f;
     /** 按下时的透明度（触摸反馈） */
     private static final float PRESSED_ALPHA = 0.5f;
     /** appops 自动授权命令的最长等待时间（ms） */
@@ -486,6 +487,9 @@ public class BackKeyService extends Service {
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, SYMBOL_TEXT_SIZE_SP);
         view.setGravity(Gravity.CENTER);
         view.setIncludeFontPadding(false);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        // 阴影（API 21+；overlay 窗口上可能不显示，无副作用）
+        view.setElevation(dp(4));
         view.setContentDescription("悬浮返回键");
         return view;
     }
