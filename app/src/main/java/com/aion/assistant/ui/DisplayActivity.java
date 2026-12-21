@@ -27,7 +27,10 @@ import com.aion.assistant.display.DisplayController;
  *      - 关闭 → 清标记，Activity 恢复 SYSTEM_UI_FLAG_VISIBLE，系统栏立刻回来；
  *        同时兼容清理历史版本遗留的全局 policy_control 沉浸值。
  * 2. 屏幕旋转：accelerometer_rotation（自动旋转开关）+ user_rotation（0/90/180/270 四档锁定）
- * 3. 亮度：screen_brightness_mode（自动亮度开关）+ screen_brightness（0-255 滑条，松手才写）
+ * 3. 亮度：screen_brightness_mode（自动亮度开关）+ screen_brightness（滑条，松手才写）
+ *      v0.5.2 / B-005：滑条上限跟着「本机真实档位上限」走 ——
+ *      车机（德赛 sv 亮度服务，persist.sv.brightness.*）是 0-15 级，标准 AOSP 是 0-255。
+ *      以前固定 0-255，车机上写进去的值远超档位被裁剪 / 覆盖 → 用户拖滑条「不生效」。
  * 4. 熄屏时间：screen_off_timeout 五档预设（30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟）
  *
  * 两条硬规矩（本页所有写入都遵守）：
@@ -209,8 +212,8 @@ public class DisplayActivity extends ImmersiveBaseActivity {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 if (fromUser) {
-                    // 拖动时实时显示，让手指和数字对得上
-                    tvBrightnessValue.setText(progress + " / " + DisplayController.BRIGHTNESS_MAX);
+                    // 拖动时实时显示，让手指和数字对得上（上限用滑条自己的 max：车机 15 / 标准 255）
+                    tvBrightnessValue.setText(progress + " / " + seekBar.getMax());
                 }
             }
 
@@ -302,23 +305,36 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         final int mode = DisplayController.readBrightnessMode(this);
         final int value = DisplayController.readBrightness(this);
         final boolean auto = (mode == DisplayController.BRIGHTNESS_MODE_AUTO);
-        final int max = DisplayController.readBrightnessMax();
+        // v0.5.2 / B-005：用「本机真实档位上限」—— 车机（sv 亮度服务）0-15 级，标准 AOSP 0-255
+        final int max = DisplayController.getBrightnessMax(this);
+        final boolean vendorScale = DisplayController.isVendorBrightnessScale();
+        // 系统里存的值可能超出档位（别处写进来的 / 厂商服务写的），滑条最多顶到 max
+        final int shown = Math.max(DisplayController.BRIGHTNESS_MIN, Math.min(value, max));
 
         updatingUi = true;
         swAutoBrightness.setChecked(auto);
+        // 滑条上限必须先设好，再 setProgress（否则进度会被旧的 255 上限收敛）
+        sbBrightness.setMax(max);
+        sbBrightness.setProgress(shown);
         updatingUi = false;
 
         // 滑条位置用读回来的真实值（写后被覆盖也会立刻反映出来）
-        sbBrightness.setProgress(value);
-        tvBrightnessValue.setText(value + " / " + DisplayController.BRIGHTNESS_MAX);
+        tvBrightnessValue.setText(shown + " / " + max
+                + (value > max ? "（系统值 " + value + " 超出档位）" : ""));
 
         tvBrightnessMode.setText("当前模式：" + (auto ? "自动亮度" : "手动")
                 + "（screen_brightness_mode = " + mode + "）");
 
-        tvBrightnessScale.setText("设备亮度档位上限 " + max
-                + (max != DisplayController.BRIGHTNESS_MAX ? "（车机自定义档位，滑条按 0-255 写入后由系统裁剪）" : "")
-                + "\n车机亮度由厂商 sv 亮度服务按昼夜回写（日 12 / 夜 9）：写后读回若被改，"
-                + "会如实显示读回值并提示「已被系统覆盖」");
+        if (vendorScale) {
+            tvBrightnessScale.setText("亮度档位：0–" + max + " 级（车机厂商档位，读自 persist.sv.brightness.day/night.last.value = "
+                    + DisplayController.readVendorBrightnessLevel() + "）"
+                    + "\n滑条已按 0–" + max + " 级写入 screen_brightness；车机亮度由厂商 sv 亮度服务按昼夜回写"
+                    + "（日 12 / 夜 9）：写后读回若被改，会如实显示读回值并提示「已被系统覆盖」");
+        } else {
+            tvBrightnessScale.setText("亮度档位：0–" + max + "（AOSP config_screenBrightnessSettingMaximum）"
+                    + "\n拖动滑条松手后写入 screen_brightness（0–" + max + "）；写后读回若被系统改动，"
+                    + "会如实显示读回值并提示「已被系统覆盖」");
+        }
     }
 
     /** ④ 熄屏时间：当前值 + 五档按钮高亮。 */
@@ -483,24 +499,31 @@ public class DisplayActivity extends ImmersiveBaseActivity {
      * - 读回值 == 目标值 → 再挂一个延迟复核（厂商服务可能晚一点回写）。
      */
     private void applyBrightness(final int value) {
+        // v0.5.2 / B-005：按「本机真实档位上限」clamp（车机 0-15 / 标准 0-255），
+        // 写进去的值一定落在车机认得的档位里，不会再被裁剪成「没反应」。
+        final int max = DisplayController.getBrightnessMax(this);
+        final boolean vendorScale = DisplayController.isVendorBrightnessScale();
+        final int target = Math.max(DisplayController.BRIGHTNESS_MIN, Math.min(value, max));
         final boolean wasAuto = DisplayController.isAutoBrightnessEnabled(this);
-        DisplayController.setManualBrightness(this, value, success -> {
+        DisplayController.setManualBrightness(this, target, success -> {
             if (!success) {
                 toast("亮度写入失败（权限不足？）");
                 refreshBrightness();
                 return;
             }
             final int actual = DisplayController.readBrightness(this);
-            if (actual != value) {
+            if (actual != target) {
                 // 立刻就被覆盖了：如实显示读回值
-                toastLong("亮度已被系统覆盖：写入 " + value + "，读回 " + actual);
+                toastLong("亮度已被系统覆盖：写入 " + target + " / " + max + "，读回 " + actual
+                        + (vendorScale ? "（厂商 sv 亮度服务按昼夜回写日 12 / 夜 9）" : ""));
                 refreshBrightness();
                 return;
             }
-            toast("亮度已设为 " + value + (wasAuto ? "（已同时关闭自动亮度）" : ""));
+            toast("亮度已设为 " + target + " / " + max
+                    + (wasAuto ? "（已同时关闭自动亮度）" : ""));
             refreshBrightness();
             // 再延迟复核一次：厂商 sv 亮度服务可能过一会儿才回写
-            pendingBrightnessValue = value;
+            pendingBrightnessValue = target;
             handler.removeCallbacks(brightnessRecheck);
             handler.postDelayed(brightnessRecheck, BRIGHTNESS_RECHECK_DELAY_MS);
         });

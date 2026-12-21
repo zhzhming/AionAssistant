@@ -137,6 +137,12 @@
             android:exported="false"
             android:label="显示调优" />
 
+        <!-- 日行灯：通过车机 svcarinfo 服务开关日行灯（仅部分车型支持） -->
+        <activity
+            android:name=".ui.DrlActivity"
+            android:exported="false"
+            android:label="日行灯" />
+
         <!-- 权限管理：按应用查看/修改运行时危险权限 + AppOps 特殊权限 -->
         <activity
             android:name=".ui.PermissionsActivity"

@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 
+import java.lang.reflect.Method;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -32,9 +33,14 @@ import java.util.concurrent.Executors;
  *
  * 3. 亮度
  *      Settings.System "screen_brightness_mode"（1 = 自动亮度，0 = 手动）
- *      Settings.System "screen_brightness"（0-255）
+ *      Settings.System "screen_brightness"（标准 AOSP 0-255；车机厂商档位 0-15）
  *      ⚠️ 车机亮度由厂商 sv 亮度服务按昼夜回写（日 12 / 夜 9），写后可能被立刻覆盖 ——
  *         本模块所有写入都要「写后读回」，读回不一致就如实显示读回值，由界面提示「已被系统覆盖」。
+ *      ⚠️ v0.5.2 / B-005：埃安 S Plus（德赛 sv 亮度服务）真实档位只有 0-15，
+ *         但 config_screenBrightnessSettingMaximum 仍是 255。滑条按 0-255 写 → 值远超车机档位
+ *         → 被裁剪 / 被厂商服务覆盖，用户拖滑条「不生效」。
+ *         现在统一用 {@link #getBrightnessMax(Context)} 取「本机真实档位上限」：
+ *         persist.sv.brightness.day/night.last.value 存在且能解析成 1-100 → 15，否则回退 255。
  *
  * 4. 熄屏时间
  *      Settings.System "screen_off_timeout"（毫秒）
@@ -66,9 +72,24 @@ public final class DisplayController {
     /** 用户手动旋转方向在 Settings.System 里的键名：0=0° 1=90° 2=180° 3=270° */
     public static final String KEY_USER_ROTATION = "user_rotation";
 
-    /** 亮度取值范围（0-255） */
+    /** 亮度取值范围（AOSP 标准 0-255） */
     public static final int BRIGHTNESS_MIN = 0;
     public static final int BRIGHTNESS_MAX = 255;
+    /**
+     * 车机厂商亮度档位上限（0-15 级）—— v0.5.2 / B-005。
+     *
+     * 埃安 S Plus 车机（德赛 sv 亮度服务）真实亮度档位是 0-15（原车日 12 / 夜 9），
+     * 但系统资源 config_screenBrightnessSettingMaximum 仍报 255。
+     * 详见 {@link #getBrightnessMax(Context)}。
+     */
+    public static final int VENDOR_BRIGHTNESS_MAX = 15;
+    /** 厂商亮度属性（德赛 sv 亮度服务）：白天最后一次下发的档位（实测 12） */
+    public static final String PROP_BRIGHTNESS_DAY = "persist.sv.brightness.day.last.value";
+    /** 厂商亮度属性（德赛 sv 亮度服务）：夜间最后一次下发的档位（实测 9） */
+    public static final String PROP_BRIGHTNESS_NIGHT = "persist.sv.brightness.night.last.value";
+    /** 厂商档位属性的合法区间：1-100（0 / 越界 / 非数字一律视为「不是亮度档位」） */
+    private static final int VENDOR_PROP_MIN = 1;
+    private static final int VENDOR_PROP_MAX = 100;
     /** 亮度模式：手动 */
     public static final int BRIGHTNESS_MODE_MANUAL = 0;
     /** 亮度模式：自动 */
@@ -369,11 +390,17 @@ public final class DisplayController {
     }
 
     /**
-     * 读当前亮度（screen_brightness，0-255）。
+     * 读当前亮度（screen_brightness 原始值，0-255）。
      * 车机上这个值常被厂商 sv 亮度服务按昼夜回写（日 12 / 夜 9），所以只信「读回来的值」。
+     *
+     * 注意：这里返回的是系统里真实存着的原始值（只按 AOSP 的 0-255 收敛），
+     * 不会按厂商档位（0-15）裁剪 —— 写后读回校验要用原始值才看得出「被覆盖 / 越界」。
+     * 界面展示 / 滑条范围请用 {@link #getBrightnessMax(Context)}。
      */
     public static int readBrightness(Context context) {
-        int value = readSystemInt(context, Settings.System.SCREEN_BRIGHTNESS, 128);
+        // 键不存在时的默认值：标准设备 128（半亮），车机 7（0-15 的中间档）
+        final int fallback = Math.min(128, getBrightnessMax(context));
+        int value = readSystemInt(context, Settings.System.SCREEN_BRIGHTNESS, fallback);
         return clamp(value, BRIGHTNESS_MIN, BRIGHTNESS_MAX);
     }
 
@@ -382,7 +409,8 @@ public final class DisplayController {
      *
      * 标准 AOSP 是 0-255，但车机常改小（例如 0-15）。这里读系统资源
      * config_screenBrightnessSettingMaximum，读不到就返回 255。
-     * 注意：本模块 SeekBar 仍按需求用 0-255，写进去的值由系统自行裁剪。
+     * 注意：这个值在埃安 S Plus 上仍是 255（不可信），实际生效的档位上限请用
+     * {@link #getBrightnessMax(Context)}。
      */
     public static int readBrightnessMax() {
         try {
@@ -399,6 +427,89 @@ public final class DisplayController {
             Log.w(TAG, "readBrightnessMax 失败: " + e.getMessage());
         }
         return BRIGHTNESS_MAX;
+    }
+
+    /**
+     * 反射读系统属性（android.os.SystemProperties.get）。
+     *
+     * SystemProperties 是 @hide API，编译期拿不到，只能反射；
+     * 属性不存在时 SystemProperties.get 返回空串。任何异常都吞掉返回 null。
+     */
+    private static String readSystemProperty(String key) {
+        try {
+            Class<?> systemProperties = Class.forName("android.os.SystemProperties");
+            Method get = systemProperties.getMethod("get", String.class);
+            Object value = get.invoke(null, key);
+            return value == null ? null : String.valueOf(value).trim();
+        } catch (Throwable t) {
+            // NoSuchMethodException / InvocationTargetException / ClassNotFound / 安全异常……
+            Log.w(TAG, "readSystemProperty(" + key + ") 失败: " + t.getMessage());
+            return null;
+        }
+    }
+
+    /** 把厂商亮度属性解析成 1..100 的整数；空串 / 0 / 越界 / 非数字一律返回 -1。 */
+    private static int parseVendorBrightnessLevel(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return -1;
+        }
+        try {
+            int value = Integer.parseInt(raw.trim());
+            if (value >= VENDOR_PROP_MIN && value <= VENDOR_PROP_MAX) {
+                return value;
+            }
+        } catch (NumberFormatException ignored) {
+            // 非数字：当作没有这个属性
+        }
+        return -1;
+    }
+
+    /**
+     * 读车机厂商亮度档位（德赛 sv 亮度服务写在 persist.sv.brightness.* 里的值）。
+     *
+     * 真车实测：persist.sv.brightness.day.last.value = 12，night.last.value = 9，
+     * 说明这台车机的亮度档位是 0-15（日 12 / 夜 9 都在 0-15 内）。
+     *
+     * @return 白天 / 夜间两个属性里任一个能解析成 1..100 的整数时返回该值（白天优先）；
+     *         两个属性都不存在 / 不合法时返回 -1 —— 说明不是这台车机，走 AOSP 0-255 逻辑。
+     */
+    public static int readVendorBrightnessLevel() {
+        int day = parseVendorBrightnessLevel(readSystemProperty(PROP_BRIGHTNESS_DAY));
+        int night = parseVendorBrightnessLevel(readSystemProperty(PROP_BRIGHTNESS_NIGHT));
+        if (day > 0) {
+            return day;
+        }
+        if (night > 0) {
+            return night;
+        }
+        return -1;
+    }
+
+    /** 本机是否是「车机厂商档位」设备（有 persist.sv.brightness.* 且取值合法）。 */
+    public static boolean isVendorBrightnessScale() {
+        return readVendorBrightnessLevel() >= 0;
+    }
+
+    /**
+     * 取「本机实际生效的亮度档位上限」—— v0.5.2 / B-005 的修复核心。
+     *
+     * 埃安 S Plus 车机（德赛 sv 亮度服务）真实亮度档位是 0-15（原车日 12 / 夜 9），
+     * 但系统资源 config_screenBrightnessSettingMaximum 仍报 255。
+     * 之前滑条按 0-255 写 screen_brightness，写进去的值远超车机档位 → 被裁剪 / 被厂商服务覆盖，
+     * 用户拖滑条「不生效」。所以这里先认厂商档位：
+     *
+     * 1) persist.sv.brightness.day.last.value / persist.sv.brightness.night.last.value
+     *    存在且能解析成 1..100 的整数 → 认为车机用厂商档位，返回 {@link #VENDOR_BRIGHTNESS_MAX}（15）；
+     * 2) 否则回退到 AOSP 的 {@link #readBrightnessMax()}（config_screenBrightnessSettingMaximum，通常 255）。
+     *
+     * 没有 sv 属性的设备（redroid 模拟器 / 普通 AOSP）保持原行为 0-255。
+     * 每次实时读属性（不缓存）：属性被改掉（setprop 清掉 / 重启）后立刻回到 255。
+     */
+    public static int getBrightnessMax(Context context) {
+        if (readVendorBrightnessLevel() >= 0) {
+            return VENDOR_BRIGHTNESS_MAX;
+        }
+        return readBrightnessMax();
     }
 
     /**
@@ -423,7 +534,7 @@ public final class DisplayController {
     }
 
     /**
-     * 手动设置亮度（0-255）。
+     * 手动设置亮度（按本机真实档位上限 clamp）。
      *
      * AOSP 标准做法：
      * 1) 若当前是自动亮度，先把 screen_brightness_mode 关成 0（否则写的亮度不生效）；
@@ -434,7 +545,11 @@ public final class DisplayController {
      * ⚠️ 车机的厂商亮度服务可能在这之后立刻回写（日 12 / 夜 9），
      *    所以调用方必须「写后读回」校验，不一致就提示「已被系统覆盖」。
      *
-     * @param value    目标亮度，越界会被收敛到 0-255
+     * v0.5.2 / B-005：clamp 上界从固定 255 改成 {@link #getBrightnessMax(Context)}
+     * —— 车机是 0-15 级（写 0-255 会被裁剪 / 覆盖，表现为「拖滑条不生效」），
+     * 没有 sv 属性的设备仍是 0-255。
+     *
+     * @param value    目标亮度，越界会被收敛到 0..getBrightnessMax(context)
      * @param callback 结果回调（主线程），可为 null
      */
     public static void setManualBrightness(Context context, int value, final ResultCallback callback) {
@@ -442,7 +557,9 @@ public final class DisplayController {
             notifyResult(callback, false);
             return;
         }
-        final int target = clamp(value, BRIGHTNESS_MIN, BRIGHTNESS_MAX);
+        // 上界用「本机真实档位上限」：车机 15，标准 AOSP 255
+        final int max = getBrightnessMax(context);
+        final int target = clamp(value, BRIGHTNESS_MIN, max);
 
         // 只有当前不是手动模式时才需要动 screen_brightness_mode，少写一次少一次风险
         boolean modeOk = true;
@@ -815,7 +932,7 @@ public final class DisplayController {
                 readUserRotation(context),
                 readBrightnessMode(context),
                 readBrightness(context),
-                readBrightnessMax(),
+                getBrightnessMax(context),
                 readScreenOffTimeout(context));
     }
 

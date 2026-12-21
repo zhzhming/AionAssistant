@@ -406,7 +406,8 @@
                     android:checked="false" />
             </LinearLayout>
 
-            <!-- 手动亮度滑条：0-255，拖动松手才写入 -->
+            <!-- 手动亮度滑条：上限由 DisplayActivity 按 DisplayController.getBrightnessMax() 动态设置
+                 （车机厂商档位 0-15 级 / 标准 AOSP 0-255），这里 255 只是布局默认值；拖动松手才写入 -->
             <SeekBar
                 android:id="@+id/sb_brightness"
                 android:layout_width="match_parent"
@@ -433,7 +434,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="3dp"
-                android:text="拖动滑条松手后写入 screen_brightness（0-255）；车机亮度由厂商 sv 亮度服务按昼夜回写（日 12 / 夜 9），写后读回若被改会如实显示读回值"
+                android:text="拖动滑条松手后写入 screen_brightness（档位上限自动识别：车机厂商档位 0–15 级 / 标准 AOSP 0–255）；车机亮度由厂商 sv 亮度服务按昼夜回写（日 12 / 夜 9），写后读回若被改会如实显示读回值"
                 android:textColor="@color/ios_subtext"
                 android:textSize="13sp" />
         </LinearLayout>

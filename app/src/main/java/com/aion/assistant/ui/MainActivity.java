@@ -169,6 +169,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         sys.add(new Feature("←", "悬浮返回键", "屏幕边缘悬浮返回按钮", R.color.ios_red, this::showBackKeyDialog));
         sys.add(new Feature("☀", "显示调优", "沉浸、旋转、亮度、熄屏", R.color.ios_teal, this::openDisplay));
         sys.add(new Feature("▧", "车机壁纸", "更换桌面壁纸与主题背景", R.color.ios_purple, this::openWallpaper));
+        sys.add(new Feature("☼", "日行灯", "通过车机服务开关日行灯", R.color.ios_orange, this::openDrl));
         return sys;
     }
 
@@ -486,6 +487,10 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     private void openDisplay() {
         startActivity(new Intent(this, DisplayActivity.class));
+    }
+
+    private void openDrl() {
+        startActivity(new Intent(this, DrlActivity.class));
     }
 
     private void openWallpaper() {
