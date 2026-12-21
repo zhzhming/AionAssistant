@@ -53,16 +53,21 @@ public class MainActivity extends ImmersiveBaseActivity {
     private static class Feature {
         final String symbol;
         final String title;
+        final String desc;
         final int colorRes;
         final Runnable action;
 
-        Feature(String symbol, String title, int colorRes, Runnable action) {
+        Feature(String symbol, String title, String desc, int colorRes, Runnable action) {
             this.symbol = symbol;
             this.title = title;
+            this.desc = desc;
             this.colorRes = colorRes;
             this.action = action;
         }
     }
+
+    private ThemeManager.Palette palette;
+    private int sidebarFilter = 0; // 主题 C 左导航：0=全部 1=系统 2=应用 3=终端
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -96,6 +101,12 @@ public class MainActivity extends ImmersiveBaseActivity {
         // 悬浮返回键：按上次开关状态恢复（默认关闭，首次需在「返回键」里手动开）
         BackKeyService.startIfEnabled(this);
 
+        palette = ThemeManager.palette(this);
+        View btnTheme = findViewById(R.id.btn_theme);
+        if (btnTheme != null) {
+            btnTheme.setOnClickListener(v -> showThemeDialog());
+        }
+        buildHero();
         buildSections();
         refreshAdbStatus();
     }
@@ -149,65 +160,235 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
     }
 
-    /** 按分类构建首页功能块。 */
+    private List<Feature> sysFeatures() {
+        List<Feature> sys = new ArrayList<>();
+        sys.add(new Feature("⚙", "ADB 开关", "开启或关闭 ADB 调试连接", R.color.ios_blue, this::showAdbDialog));
+        sys.add(new Feature("⚒", "系统工具", "内存、清后台、动画速度", R.color.ios_teal, this::openTools));
+        sys.add(new Feature("ⓘ", "系统信息", "设备与系统版本概览", R.color.ios_purple, this::showSystemInfoDialog));
+        sys.add(new Feature("♪", "媒体监听", "正在播放的歌名与进度", R.color.ios_orange, this::openMedia));
+        sys.add(new Feature("←", "悬浮返回键", "屏幕边缘悬浮返回按钮", R.color.ios_red, this::showBackKeyDialog));
+        sys.add(new Feature("☀", "显示调优", "沉浸、旋转、亮度、熄屏", R.color.ios_teal, this::openDisplay));
+        sys.add(new Feature("▧", "车机壁纸", "更换桌面壁纸与主题背景", R.color.ios_purple, this::openWallpaper));
+        return sys;
+    }
+
+    private List<Feature> appFeatures() {
+        List<Feature> apps = new ArrayList<>();
+        apps.add(new Feature("▤", "应用管理", "安装、卸载与管理车机应用", R.color.ios_indigo, this::openApps));
+        apps.add(new Feature("▣", "本地商店", "浏览本地应用包并安装", R.color.ios_green, this::openStore));
+        apps.add(new Feature("✔", "权限管理", "管理应用的系统权限", R.color.ios_indigo, this::openPermissions));
+        apps.add(new Feature("⟳", "自启管理", "设置应用开机自启动", R.color.ios_orange, this::openAutoStart));
+        apps.add(new Feature("✕", "后台管理", "查看与清理后台进程", R.color.ios_teal, this::openTaskMgr));
+        return apps;
+    }
+
+    private List<Feature> taskFeatures() {
+        List<Feature> tasks = new ArrayList<>();
+        tasks.add(new Feature("↻", "开机任务", "自定义开机自动执行任务", R.color.ios_orange, this::openBootTask));
+        tasks.add(new Feature(">_", "Shell 终端", "进入系统 Shell 命令终端", R.color.ios_gray, this::openShell));
+        return tasks;
+    }
+
+    /** ADB 状态大卡（主题 A/C）；主题 B 用顶部状态胶囊，不显示大卡。 */
+    private void buildHero() {
+        LinearLayout hero = findViewById(R.id.ll_hero);
+        if (hero == null) return;
+        hero.removeAllViews();
+        if (ThemeManager.getStyle(this) == ThemeManager.STYLE_NIGHT) {
+            hero.setVisibility(View.GONE);
+            return;
+        }
+        hero.setVisibility(View.VISIBLE);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(cardBg());
+        card.setPadding(dp(24), dp(16), dp(24), dp(16));
+        card.setElevation(dp(4));
+
+        TextView dot = new TextView(this);
+        dot.setText("●");
+        dot.setTextSize(20f);
+        dot.setTextColor(0xFF34C759);
+        card.addView(dot);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = dp(14);
+        texts.setLayoutParams(tlp);
+        TextView title = new TextView(this);
+        title.setId(R.id.tv_hero_adb);
+        title.setTextSize(22f);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(palette.text);
+        texts.addView(title);
+        TextView sub = new TextView(this);
+        sub.setId(R.id.tv_hero_sub);
+        sub.setTextSize(13f);
+        sub.setTextColor(palette.sub);
+        texts.addView(sub);
+        card.addView(texts);
+
+        TextView toggle = new TextView(this);
+        toggle.setText("开关 ›");
+        toggle.setTextSize(16f);
+        toggle.setTextColor(palette.accent);
+        card.addView(toggle);
+
+        card.setOnClickListener(v -> showAdbDialog());
+        hero.addView(card);
+    }
+
+    private GradientDrawable cardBg() {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(palette.card);
+        gd.setCornerRadius(dp(20));
+        gd.setStroke(Math.max(1, dp(1) / 2), palette.divider);
+        return gd;
+    }
+
+    /** 按主题构建首页：A 三组并排卡片 / B 纵向发光卡片 / C 左导航+列表。 */
     private void buildSections() {
         LinearLayout container = findViewById(R.id.ll_sections);
         container.removeAllViews();
+        int style = ThemeManager.getStyle(this);
+        if (style == ThemeManager.STYLE_SIDEBAR) {
+            buildSidebar(container);
+        } else if (style == ThemeManager.STYLE_CARD) {
+            container.setOrientation(LinearLayout.HORIZONTAL);
+            addSection(container, "系统控制", sysFeatures(), 4, 4f);
+            addSection(container, "应用", appFeatures(), 3, 3f);
+            addSection(container, "任务与终端", taskFeatures(), 2, 2f);
+        } else {
+            container.setOrientation(LinearLayout.VERTICAL);
+            addSection(container, "系统控制", sysFeatures(), 7, 0f);
+            addSection(container, "应用", appFeatures(), 5, 0f);
+            addSection(container, "任务与终端", taskFeatures(), 2, 0f);
+        }
+    }
 
-        List<Feature> sys = new ArrayList<>();
-        sys.add(new Feature("⚙", "ADB 开关", R.color.ios_blue, this::showAdbDialog));
-        sys.add(new Feature("⚒", "系统工具", R.color.ios_teal, this::openTools));
-        sys.add(new Feature("ⓘ", "系统信息", R.color.ios_purple, this::showSystemInfoDialog));
-        sys.add(new Feature("♪", "媒体监听", R.color.ios_orange, this::openMedia));
-        sys.add(new Feature("←", "悬浮返回键", R.color.ios_red, this::showBackKeyDialog));
-        sys.add(new Feature("☀", "显示调优", R.color.ios_teal, this::openDisplay));
-        sys.add(new Feature("▧", "车机壁纸", R.color.ios_purple, this::openWallpaper));
-        addSection(container, "系统控制", sys);
+    /** 主题 C：左导航筛选 + 右侧带说明的列表行。 */
+    private void buildSidebar(LinearLayout container) {
+        container.setOrientation(LinearLayout.HORIZONTAL);
 
-        List<Feature> apps = new ArrayList<>();
-        apps.add(new Feature("▤", "应用管理", R.color.ios_indigo, this::openApps));
-        apps.add(new Feature("▣", "本地商店", R.color.ios_green, this::openStore));
-        apps.add(new Feature("✔", "权限管理", R.color.ios_indigo, this::openPermissions));
-        apps.add(new Feature("⟳", "自启管理", R.color.ios_orange, this::openAutoStart));
-        apps.add(new Feature("✕", "后台管理", R.color.ios_teal, this::openTaskMgr));
-        addSection(container, "应用", apps);
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.VERTICAL);
+        nav.setBackground(cardBg());
+        nav.setPadding(dp(12), dp(16), dp(12), dp(16));
+        nav.setElevation(dp(4));
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(190), LinearLayout.LayoutParams.WRAP_CONTENT);
+        nlp.rightMargin = dp(14);
+        nav.setLayoutParams(nlp);
+        String[] navTitles = {"⌂ 主页", "⚙ 系统", "▤ 应用", ">_ 终端"};
+        for (int i = 0; i < navTitles.length; i++) {
+            final int idx = i;
+            TextView item = new TextView(this);
+            item.setText(navTitles[i]);
+            item.setTextSize(17f);
+            item.setPadding(dp(16), dp(14), dp(16), dp(14));
+            if (idx == sidebarFilter) {
+                GradientDrawable gd = new GradientDrawable();
+                gd.setColor(palette.accent);
+                gd.setCornerRadius(dp(14));
+                item.setBackground(gd);
+                item.setTextColor(0xFFFFFFFF);
+                item.setTypeface(null, Typeface.BOLD);
+            } else {
+                item.setTextColor(palette.text);
+            }
+            item.setOnClickListener(v -> {
+                sidebarFilter = idx;
+                buildSections();
+            });
+            nav.addView(item);
+        }
+        container.addView(nav);
 
-        List<Feature> tasks = new ArrayList<>();
-        tasks.add(new Feature("↻", "开机任务", R.color.ios_orange, this::openBootTask));
-        tasks.add(new Feature(">_", "Shell 终端", R.color.ios_gray, this::openShell));
-        addSection(container, "任务与终端", tasks);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        if (sidebarFilter == 0 || sidebarFilter == 1) addListRows(list, sysFeatures());
+        if (sidebarFilter == 0 || sidebarFilter == 2) addListRows(list, appFeatures());
+        if (sidebarFilter == 0 || sidebarFilter == 3) addListRows(list, taskFeatures());
+        container.addView(list);
+    }
+
+    private void addListRows(LinearLayout list, List<Feature> features) {
+        for (Feature f : features) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(cardBg());
+            row.setPadding(dp(18), dp(12), dp(18), dp(12));
+            row.setElevation(dp(2));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(8);
+            row.setLayoutParams(rlp);
+
+            TextView icon = buildIcon(f, 52, 22f);
+            row.addView(icon);
+
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            tlp.leftMargin = dp(16);
+            texts.setLayoutParams(tlp);
+            TextView title = new TextView(this);
+            title.setText(f.title);
+            title.setTextSize(17f);
+            title.setTypeface(null, Typeface.BOLD);
+            title.setTextColor(palette.text);
+            texts.addView(title);
+            TextView desc = new TextView(this);
+            desc.setText(f.desc);
+            desc.setTextSize(13f);
+            desc.setTextColor(palette.sub);
+            texts.addView(desc);
+            row.addView(texts);
+
+            TextView arrow = new TextView(this);
+            arrow.setText("›");
+            arrow.setTextSize(22f);
+            arrow.setTextColor(palette.sub);
+            row.addView(arrow);
+
+            row.setOnClickListener(v -> f.action.run());
+            list.addView(row);
+        }
     }
 
     /**
-     * 添加一个分类卡片（标题 + 4 列图标行）。
-     * v0.3.4：不再用 GridView（它在 ScrollView 里 wrap_content 测量不稳，真车上第 5 项被裁掉 = B-003），
-     * 改成按行 LinearLayout 拼，每行最多 4 个格子（weight 均分）。
+     * 添加一个分类卡片（标题 + 图标行）。weight>0 时为并排卡片（主题 A），否则整行（主题 B）。
+     * 按行 LinearLayout 拼（修 B-003：GridView 套 ScrollView 真车裁切）。
      */
-    private void addSection(LinearLayout container, String title, List<Feature> features) {
+    private void addSection(LinearLayout container, String title, List<Feature> features, int columns, float weight) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.bg_card);
-        card.setPadding(dp(20), dp(8), dp(20), dp(6));
+        card.setBackground(cardBg());
+        card.setPadding(dp(20), dp(12), dp(20), dp(10));
         card.setElevation(dp(4));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        clp.bottomMargin = dp(8);
+        LinearLayout.LayoutParams clp = weight > 0
+                ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
+                : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (weight > 0) clp.rightMargin = dp(10);
+        else clp.bottomMargin = dp(8);
         card.setLayoutParams(clp);
 
         TextView tv = new TextView(this);
         tv.setText(title);
         tv.setTextSize(17f);
-        tv.setTextColor(ContextCompat.getColor(this, R.color.ios_text));
+        tv.setTextColor(palette.text);
         tv.setTypeface(null, Typeface.BOLD);
         card.addView(tv);
 
-        final int columns = 4;
         for (int start = 0; start < features.size(); start += columns) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = (start == 0) ? dp(6) : dp(8);
+            rlp.topMargin = (start == 0) ? dp(8) : dp(10);
             row.setLayoutParams(rlp);
 
             for (int col = 0; col < columns; col++) {
@@ -215,12 +396,10 @@ public class MainActivity extends ImmersiveBaseActivity {
                 if (idx < features.size()) {
                     final Feature f = features.get(idx);
                     View cell = buildCell(f);
-                    LinearLayout.LayoutParams ccl = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                    cell.setLayoutParams(ccl);
+                    cell.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
                     cell.setOnClickListener(v -> f.action.run());
                     row.addView(cell);
                 } else {
-                    // 占位，让不足 4 个的行保持列对齐
                     View spacer = new View(this);
                     spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
                     row.addView(spacer);
@@ -232,26 +411,30 @@ public class MainActivity extends ImmersiveBaseActivity {
         container.addView(card);
     }
 
-    /** 单个功能格子：彩色圆角图标块（96dp）+ 白色符号 + 下方标题。 */
-    private View buildCell(Feature f) {
-        LinearLayout cell = new LinearLayout(this);
-        cell.setOrientation(LinearLayout.VERTICAL);
-        cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(4, 4, 4, 4);
-
+    private TextView buildIcon(Feature f, int sizeDp, float textSp) {
         TextView icon = new TextView(this);
-        int size = dp(80);
+        int size = dp(sizeDp);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(size, size);
         ip.gravity = Gravity.CENTER_HORIZONTAL;
         icon.setLayoutParams(ip);
         icon.setGravity(Gravity.CENTER);
         icon.setTextColor(0xFFFFFFFF);
-        icon.setTextSize(34f);
+        icon.setTextSize(textSp);
         icon.setText(f.symbol);
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(ContextCompat.getColor(this, f.colorRes));
         gd.setCornerRadius(dp(18));
         icon.setBackground(gd);
+        return icon;
+    }
+
+    /** 单个功能格子：彩色圆角图标块 + 下方标题。 */
+    private View buildCell(Feature f) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(4, 4, 4, 4);
+        cell.addView(buildIcon(f, 80, 34f));
 
         TextView label = new TextView(this);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -259,14 +442,38 @@ public class MainActivity extends ImmersiveBaseActivity {
         lp.topMargin = dp(4);
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         label.setLayoutParams(lp);
-        label.setTextColor(ContextCompat.getColor(this, R.color.ios_text));
+        label.setTextColor(palette.text);
         label.setTextSize(13f);
         label.setGravity(Gravity.CENTER);
         label.setText(f.title);
-
-        cell.addView(icon);
         cell.addView(label);
         return cell;
+    }
+
+    /** 主题选择：先选款式，再选昼夜（跟随车机/锁定浅色/锁定深色），保存后 recreate 即时生效。 */
+    private void showThemeDialog() {
+        final String[] styles = {"浅色卡片", "深色夜驾", "侧栏列表"};
+        final int[] picked = {ThemeManager.getStyle(this)};
+        immersiveBuilder()
+                .setTitle("选择主题")
+                .setSingleChoiceItems(styles, picked[0], (d, which) -> picked[0] = which)
+                .setPositiveButton("下一步", (d, which) -> showNightDialog(picked[0]))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showNightDialog(final int style) {
+        final String[] modes = {"跟随车机系统", "锁定浅色", "锁定深色"};
+        final int[] picked = {ThemeManager.getNightMode(this)};
+        immersiveBuilder()
+                .setTitle("昼夜模式")
+                .setSingleChoiceItems(modes, picked[0], (d, which) -> picked[0] = which)
+                .setPositiveButton("应用", (d, which) -> {
+                    ThemeManager.save(this, style, picked[0]);
+                    recreate();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void openTools() {
@@ -325,6 +532,14 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
         if (tvAdbSummary != null) {
             tvAdbSummary.setText("ADB 开关：" + state + "    TCP 端口：" + portText);
+        }
+        TextView heroTitle = findViewById(R.id.tv_hero_adb);
+        if (heroTitle != null) {
+            heroTitle.setText(enabled == 1 ? "ADB 已开启" : "ADB 已关闭");
+        }
+        TextView heroSub = findViewById(R.id.tv_hero_sub);
+        if (heroSub != null) {
+            heroSub.setText("TCP " + portText + (enabled == 1 ? " · 可通过电脑远程连接" : " · 点这里开启"));
         }
     }
 

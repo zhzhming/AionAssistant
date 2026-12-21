@@ -45,6 +45,20 @@
             </LinearLayout>
 
             <TextView
+                android:id="@+id/btn_theme"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/bg_card"
+                android:paddingStart="16dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="8dp"
+                android:text="🎨 主题"
+                android:textColor="@color/ios_blue"
+                android:textSize="13sp" />
+
+            <TextView
                 android:id="@+id/tv_header_status"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -57,6 +71,14 @@
                 android:textColor="@color/ios_subtext"
                 android:textSize="13sp" />
         </LinearLayout>
+
+        <!-- ADB 状态大卡（主题 A/C 显示，MainActivity 动态填充） -->
+        <LinearLayout
+            android:id="@+id/ll_hero"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="vertical" />
 
         <!-- 分类功能区：由 MainActivity 动态填充（系统控制 / 应用 / 任务与终端） -->
         <LinearLayout

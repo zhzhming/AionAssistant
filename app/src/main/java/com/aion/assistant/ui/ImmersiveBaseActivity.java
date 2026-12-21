@@ -59,10 +59,24 @@ public class ImmersiveBaseActivity extends AppCompatActivity {
         }
     }
 
+    /** 本页创建时生效的昼夜状态；跟随车机时昼夜变了就 recreate 换肤。 */
+    private Boolean appliedNight;
+
     @Override
     protected void onResume() {
         super.onResume();
         applyImmersiveFullscreen();
+        boolean night = ThemeManager.isNight(this);
+        if (appliedNight == null) {
+            appliedNight = night;
+        } else if (appliedNight != night) {
+            appliedNight = night;
+            recreate();
+            return;
+        }
+        // 其他页面只跟随配色换肤（背景/卡片/文字），布局不动
+        getWindow().getDecorView().post(() ->
+                ThemeManager.recolor(this, findViewById(android.R.id.content)));
     }
 
     @Override
