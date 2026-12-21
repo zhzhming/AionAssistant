@@ -182,11 +182,11 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundResource(R.drawable.bg_card);
-        card.setPadding(dp(20), dp(16), dp(20), dp(12));
+        card.setPadding(dp(20), dp(8), dp(20), dp(6));
         card.setElevation(dp(4));
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        clp.bottomMargin = dp(16);
+        clp.bottomMargin = dp(8);
         card.setLayoutParams(clp);
 
         TextView tv = new TextView(this);
@@ -202,7 +202,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = (start == 0) ? dp(12) : dp(16);
+            rlp.topMargin = (start == 0) ? dp(6) : dp(8);
             row.setLayoutParams(rlp);
 
             for (int col = 0; col < columns; col++) {
@@ -232,30 +232,30 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(8, 8, 8, 8);
+        cell.setPadding(4, 4, 4, 4);
 
         TextView icon = new TextView(this);
-        int size = dp(96);
+        int size = dp(80);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(size, size);
         ip.gravity = Gravity.CENTER_HORIZONTAL;
         icon.setLayoutParams(ip);
         icon.setGravity(Gravity.CENTER);
         icon.setTextColor(0xFFFFFFFF);
-        icon.setTextSize(40f);
+        icon.setTextSize(34f);
         icon.setText(f.symbol);
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(ContextCompat.getColor(this, f.colorRes));
-        gd.setCornerRadius(dp(22));
+        gd.setCornerRadius(dp(18));
         icon.setBackground(gd);
 
         TextView label = new TextView(this);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(12);
+        lp.topMargin = dp(4);
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         label.setLayoutParams(lp);
         label.setTextColor(ContextCompat.getColor(this, R.color.ios_text));
-        label.setTextSize(15f);
+        label.setTextSize(13f);
         label.setGravity(Gravity.CENTER);
         label.setText(f.title);
 
