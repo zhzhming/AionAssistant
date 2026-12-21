@@ -52,6 +52,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 悬浮返回键：注入系统 BACK 键（platform 签名 system app 才有） -->
     <uses-permission android:name="android.permission.INJECT_EVENTS" />
+    <!-- 车机壁纸：设置动态壁纸组件（normal 权限；切换用的 SET_WALLPAPER_COMPONENT 由 platform 签名自动授予） -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
 
     <!--
       App 以 system uid 运行靠 <manifest android:sharedUserId>（见文件顶部）+ platform 签名。
@@ -122,12 +124,12 @@
             android:label="Shell 终端"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- 本地商店：内置离线应用清单 + 下载安装 -->
+        <!-- 本地商店：内置离线应用清单 + 下载安装（清单暂空，保留入口） -->
         <activity
             android:name=".ui.StoreActivity"
             android:exported="false"
             android:label="本地商店"
-            android:windowSoftInputMode="adjustResize" />
+            android:windowSoftInputMode="stateHidden|adjustResize" />
 
         <!-- 显示调优：沉浸模式 / 旋转 / 亮度 / 熄屏 -->
         <activity
@@ -152,6 +154,54 @@
             android:name=".ui.MediaActivity"
             android:exported="false"
             android:label="媒体监听" />
+
+        <!-- 车机壁纸：静态图/视频壁纸 + 日夜双壁纸（替换系统动态壁纸组件） -->
+        <service
+            android:name=".wallpaper.AionWallpaperService"
+            android:exported="true"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/aion_wallpaper" />
+        </service>
+
+        <!-- 车机壁纸 Alt 空子类：主/Alt 互换强制系统重新绑定壁纸服务 -->
+        <service
+            android:name=".wallpaper.AionWallpaperServiceAlt"
+            android:exported="true"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/aion_wallpaper" />
+        </service>
+
+        <!-- 车机壁纸：开机轮询原壁纸组件出现后延迟挂载 -->
+        <receiver
+            android:name=".wallpaper.WallpaperBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 车机壁纸设置页 -->
+        <activity
+            android:name=".ui.WallpaperActivity"
+            android:exported="false"
+            android:label="车机壁纸" />
+
+        <!-- 后台管理：运行中 App 列表 + 一键清理（核心服务白名单保护） -->
+        <activity
+            android:name=".ui.TaskMgrActivity"
+            android:exported="false"
+            android:label="后台管理" />
 
         <!-- 通知监听服务：拿通知使用权 + 作为 MediaSessionManager.getActiveSessions 的 listener 组件 -->
         <service

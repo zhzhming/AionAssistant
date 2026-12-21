@@ -3,7 +3,7 @@
 > 让每位车友都能自己开 ADB、自己装 App。
 > 从零编写的原生 Android App，Apple 风格 UI，开源。
 
-当前版本：**v0.4.2**
+当前版本：**v0.5.0**
 
 ![主界面](docs/screenshots/main_car_v0.4.2.png)
 
@@ -13,7 +13,7 @@
 本项目是一个 **platform 签名的系统应用（uid 1000）**，直接调用 Android 标准系统 API 打开 ADB、管理应用与系统设置，
 **不依赖授权文件、不依赖服务器、不依赖 root**。
 
-## 功能（v0.4.2）
+## 功能（v0.5.0）
 
 ### 系统控制
 
@@ -23,17 +23,19 @@
 | **系统工具** | 内存快照、清后台、动画速度三档、自动旋转、屏幕信息 |
 | **系统信息** | 设备/系统/ABI/存储等概览 |
 | **媒体监听** | 读取当前正在播放（歌名/歌手/进度），NotificationListenerService + MediaSession |
-| **悬浮返回键** | 屏幕右侧半透明玻璃悬浮球，点击注入 BACK 键；主界面可开关 |
+| **悬浮返回键** | 右侧玻璃悬浮球，点击注入 BACK；**长按弹出功能菜单**：大小（小/中/大）、点击行为（返回/HOME/关闭）、贴边（左/右）、隐藏 |
 | **显示调优** | 沉浸模式（`policy_control`，备份/恢复原值）、旋转锁定、亮度、熄屏时间五档 |
+| **车机壁纸（新）** | 替换系统动态壁纸组件实现自定义壁纸：静态图/MP4、日/夜双壁纸、焦点+缩放裁剪、开机重挂、关闭时还原原车 Kanzi 壁纸 |
 
 ### 应用
 
 | 功能 | 说明 |
 |---|---|
 | **应用管理** | 已装应用列表/详情、强制停止、清除数据、停用/启用、卸载；关键系统应用禁止操作 |
-| **本地商店** | 内置应用清单（159 条 URL），PackageInstaller 会话静默安装，不走第三方服务器 |
-| **权限管理** | 运行时权限授予/撤销 + AppOps（悬浮窗、安装未知来源等）；每项权限带白话解释；116 条 App 中文说明 |
-| **自启管理** | 枚举 BOOT_COMPLETED 等 receiver，精确禁用单个组件（`setComponentEnabledSetting`）；原始状态快照 + 一键恢复；94 条 App 中文说明 |
+| **本地商店** | 入口保留，清单暂未开放（不分发第三方 APK）；PackageInstaller 会话安装能力已就绪 |
+| **权限管理** | 运行时权限授予/撤销 + AppOps；每项权限带白话解释；116 条 App 中文说明 |
+| **自启管理** | 枚举开机 receiver 精准禁用 + 原始状态快照 + 一键恢复；94 条 App 中文说明 |
+| **后台管理（新）** | 运行中 App 列表 + 勾选一键清理（反射 `forceStopPackage`，回退 `killBackgroundProcesses`）；26 精确 + 15 前缀白名单保护车机核心服务 |
 
 ### 任务与终端
 
@@ -46,19 +48,15 @@
 
 | 功能 | 说明 |
 |---|---|
-| **昼夜跟随** | 读系统昼夜状态（`ui_night_mode`），发高德标准广播 `AUTONAVI_STANDARD_BROADCAST_RECV`（`KEY_TYPE=10048`，`EXTRA_DAY_NIGHT_MODE` 0 自动 / 1 日间 / 2 夜间）；默认开启，无 UI 入口 |
-
-![自启管理](docs/screenshots/autostart_v0.4.2.png)
-![权限管理](docs/screenshots/permissions_v0.4.2.png)
-![显示调优](docs/screenshots/display_v0.4.0.png)
+| **昼夜跟随** | 读系统昼夜状态（`ui_night_mode`），发高德标准广播 `AUTONAVI_STANDARD_BROADCAST_RECV`（`KEY_TYPE=10048`，`EXTRA_DAY_NIGHT_MODE` 1 日间 / 2 夜间）；开机 0/3/8/15s 补发重试，兼容备用包名 `amapautp`；默认开启，无 UI 入口 |
 
 ## 工作原理（摘要）
 
-- **开 ADB**：platform 签名 + `sharedUserId=android.uid.system`（uid 1000）+ `WRITE_SECURE_SETTINGS`，写
-  `Settings.Global.ADB_ENABLED=1`；AOSP 的 `UsbDeviceManager` 监听该设置项并启动 adbd。无需 root / 授权文件 / 服务器。
-- **安装 APK**：`INSTALL_PACKAGES` + `PackageInstaller` 会话。
+- **开 ADB**：platform 签名 + `sharedUserId=android.uid.system`（uid 1000）+ `WRITE_SECURE_SETTINGS`，写 `Settings.Global.ADB_ENABLED=1`；AOSP 的 `UsbDeviceManager` 监听该设置项并启动 adbd。无需 root / 授权文件 / 服务器。
+- **车机壁纸**：反射 `WallpaperManager.setWallpaperComponent(ComponentName)` 切换系统动态壁纸组件；切换前备份原组件，关闭时还原；主/Alt 两个服务互换强制系统重绑。
 - **权限管理**：`grantRuntimePermission` / `revokeRuntimePermission` + `AppOpsManager.setMode`（隐藏 API 走反射）。
 - **自启管理**：`queryBroadcastReceivers(MATCH_DISABLED_COMPONENTS)` 枚举 + `setComponentEnabledSetting` 精准禁用 receiver。
+- **后台管理**：`ActivityManager.forceStopPackage(String)` 反射（uid 1000） + `killBackgroundProcesses` 回退 + 白名单。
 - **显示调优**：`Settings.Global/Secure/System` 标准键（`policy_control`、`user_rotation`、`screen_brightness`、`screen_off_timeout`）。
 - **昼夜跟随**：`Configuration.uiMode` / `Settings.Secure.ui_night_mode` → 高德广播。
 
@@ -67,7 +65,7 @@
 - 原生 Android（Java），无第三方依赖（仅 androidx.appcompat + material）
 - minSdk 24 / targetSdk 28 / compileSdk 31（车机 8.1 / API 27）
 - Gradle 7.6.4 + AGP 7.4.2（JDK 17）
-- 签名：AOSP platform testkey（**密钥不入库**）
+- 签名：AOSP platform testkey（**密钥不入库**；CI 用 Secrets 注入）
 
 ## 目录结构
 
@@ -84,12 +82,14 @@ app/src/main/java/com/aion/assistant/
 ├── display/    DisplayController
 ├── perms/      PermController
 ├── autostart/  AutoStartManager
-└── ui/         MainActivity, ImmersiveBaseActivity, AppsActivity, ToolsActivity,
-                BootTaskActivity, ShellActivity, StoreActivity, MediaActivity,
-                DisplayActivity, PermissionsActivity, AutoStartActivity
+├── wallpaper/  WallpaperController, AionWallpaperService, WallpaperPrefs, WallpaperBootReceiver
+├── taskmgr/    TaskManager
+└── ui/         MainActivity, ImmersiveBaseActivity, 各功能 Activity
 ```
 
 ## 构建
+
+本地构建：
 
 ```bash
 ./gradlew assembleRelease
@@ -103,8 +103,9 @@ apksigner sign \
 
 详见 [docs/BUILD.md](docs/BUILD.md)。
 
-> ⚠️ 需要与你车机 ROM 匹配的 platform key（车机为 `test-keys` 且信任该证书），否则 `sharedUserId=android.uid.system`
-> 会安装失败（`INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`）。密钥绝不入库。
+**CI 自动构建**：本项目配置了 GitHub Actions（`.github/workflows/release.yml`）。打 `v*` tag 会自动编译、用 platform key 签名、创建 Release 并上传 APK；手动 Run workflow 则构建并上传 artifact。签名密钥以 base64 存于仓库 Secrets（`PLATFORM_PK8_B64` / `PLATFORM_CERT_B64`）。
+
+> ⚠️ 需要与你车机 ROM 匹配的 platform key（车机为 `test-keys` 且信任该证书），否则 `sharedUserId=android.uid.system` 会安装失败（`INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`）。密钥绝不入库。
 
 ## 安装
 
@@ -119,7 +120,7 @@ adb install -r app-release-signed.apk
 - 本仓库只包含本项目原创代码、公开 Android API 用法与通用机制知识。
 - **不含**任何第三方 App（含清风助手）的反编译代码、so、资源、私有密钥或服务器端点。
 - 不做 root / 系统组件替换 / 无鉴权网络服务。
-- `app/src/main/res/raw/apps.json` 是内置的应用下载链接清单（公开 URL 备份），仅作离线商店数据使用。
+- 内置应用清单 `app/src/main/res/raw/apps.json` 当前为空（保留商店入口，不分发第三方 APK）。
 
 ## License
 

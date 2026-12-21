@@ -32,13 +32,13 @@ import java.util.Locale;
 /**
  * 本地商店页（StoreActivity）。
  *
- * <p>把已有的 {@link StoreRepository}（内置离线清单 res/raw/apps.json，159 条）和
+ * <p>把已有的 {@link StoreRepository}（内置离线清单 res/raw/apps.json（当前留空））和
  * {@link AppInstaller}（PackageInstaller 会话安装）接到界面上，纯原生实现、不引第三方库。</p>
  *
  * <p>界面（横屏车机，iOS 风格，沿用 activity_apps.xml 的视觉语言）：</p>
  * <ul>
- *   <li>顶部：「‹ 返回」+ 大标题「本地商店」+ 数量胶囊（如「共 159 款」）；</li>
- *   <li>搜索框：按应用名称过滤（纯内存过滤，159 条数据量极小，无需异步/防抖）；</li>
+ *   <li>顶部：「‹ 返回」+ 大标题「本地商店」+ 数量胶囊（如「共 N 款」）；</li>
+ *   <li>搜索框：按应用名称过滤（纯内存过滤，数据量极小，无需异步/防抖）；</li>
  *   <li>ListView：每项显示 应用名 + 版本 + URL 域名标签（解析不出域名时显示「内置」）；</li>
  *   <li>点击条目 → AlertDialog 详情（名称 / 版本 / 描述或「无描述」/ 下载地址）
  *       +「下载安装」按钮 → AppInstaller.installFromUrl → Toast 提示成功或失败。</li>
@@ -150,7 +150,7 @@ public class StoreActivity extends ImmersiveBaseActivity {
             }
         });
 
-        // 搜索框：文字变化就即时按名称过滤（每次只遍历 159 条，主线程做完全没问题）
+        // 搜索框：文字变化就即时按名称过滤（每次只遍历当前列表，主线程做完全没问题）
         mEtSearch.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -271,7 +271,7 @@ public class StoreActivity extends ImmersiveBaseActivity {
 
         // 空列表提示：加载中由 tv_loading 负责，加载完且没结果才显示 tv_empty
         if (!mLoading && mShownApps.isEmpty()) {
-            mTvEmpty.setText(mKeyword.isEmpty() ? "内置清单为空" : "没有找到匹配「" + mKeyword + "」的应用");
+            mTvEmpty.setText(mKeyword.isEmpty() ? "商店内容暂未开放" : "没有找到匹配「" + mKeyword + "」的应用");
             mTvEmpty.setVisibility(View.VISIBLE);
         } else {
             mTvEmpty.setVisibility(View.GONE);

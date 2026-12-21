@@ -19,7 +19,7 @@ import java.util.List;
  * 本地应用商店的数据仓库（单例）。
  *
  * 设计要点：
- * 1. 应用清单完全内置在 res/raw/apps.json（159 条记录），不依赖任何服务端接口；
+ * 1. 应用清单完全内置在 res/raw/apps.json（当前留空，保留入口），不依赖任何服务端接口；
  * 2. 使用 Android 自带的 org.json 解析，不引入 Gson 等第三方依赖；
  * 3. loadApps 只在首次调用时读取资源并解析，之后返回缓存，避免重复 IO；
  * 4. 用 Application Context，防止单例持有 Activity 造成内存泄漏。

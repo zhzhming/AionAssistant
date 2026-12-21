@@ -3,7 +3,10 @@ package com.aion.assistant.daynight;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 
@@ -40,6 +43,10 @@ public final class DayNightController {
     private static final String ACTION_AMAP = "AUTONAVI_STANDARD_BROADCAST_RECV";
     /** 高德车机版包名，用于限定广播接收方 */
     private static final String AMAP_PACKAGE = "com.autonavi.amapauto";
+    /** 高德车机版备用包名（部分 ROM / 版本改过包名），主包不存在时使用 */
+    private static final String AMAP_PACKAGE_BACKUP = "com.autonavi.amapautp";
+    /** 开机重试发广播的延时：0 / 3 / 8 / 15 秒（等高德进程起来） */
+    private static final long[] BOOT_RETRY_DELAYS_MS = {0L, 3000L, 8000L, 15000L};
     /** 高德协议固定 KEY_TYPE 值（清风源码实锤） */
     private static final int KEY_TYPE = 10048;
     /** 高德协议昼夜模式 extra 名 */
@@ -226,15 +233,16 @@ public final class DayNightController {
             return;
         }
 
-        // 高德车机版：清风源码实锤的广播格式
+        // 高德车机版：清风源码实锤的广播格式；主包不存在时自动切备用包名
+        String amapPackage = resolveAmapPackage(context);
         Intent amap = new Intent(ACTION_AMAP);
-        amap.setPackage(AMAP_PACKAGE);
+        amap.setPackage(amapPackage);
         amap.putExtra("KEY_TYPE", KEY_TYPE);
         amap.putExtra(EXTRA_MODE, mode);
         amap.addFlags(AMAP_BROADCAST_FLAGS); // 32 = 0x20 = Intent.FLAG_INCLUDE_STOPPED_PACKAGES
         context.sendBroadcast(amap);
         Log.i(TAG, "send AMAP day/night: action=" + ACTION_AMAP
-                + " pkg=" + AMAP_PACKAGE + " KEY_TYPE=" + KEY_TYPE
+                + " pkg=" + amapPackage + " KEY_TYPE=" + KEY_TYPE
                 + " EXTRA_DAY_NIGHT_MODE=" + mode + " flags=" + AMAP_BROADCAST_FLAGS);
 
         // 飞音协议备选不发送：拿不到飞音包名，隐式广播会全网扩散且后台收不到。
@@ -249,6 +257,60 @@ public final class DayNightController {
      */
     public static void sendMode(Context context, int mode) {
         sendDayNightMode(context, mode);
+    }
+
+    /**
+     * 解析高德包名：主包 com.autonavi.amapauto 不存在时改用备用包 com.autonavi.amapautp。
+     * 两个都没装时仍按主包发（广播无害，等高德起来后由开机重试再补发）。
+     */
+    private static String resolveAmapPackage(Context context) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            if (pm != null) {
+                try {
+                    pm.getApplicationInfo(AMAP_PACKAGE, 0);
+                    return AMAP_PACKAGE;
+                } catch (Throwable ignored) {
+                    // 主包不存在，试备用包
+                }
+                try {
+                    pm.getApplicationInfo(AMAP_PACKAGE_BACKUP, 0);
+                    return AMAP_PACKAGE_BACKUP;
+                } catch (Throwable ignored) {
+                    // 备用包也不存在
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "resolveAmapPackage failed: " + t);
+        }
+        return AMAP_PACKAGE;
+    }
+
+    /**
+     * 开机后重试补发昼夜广播：0 / 3 / 8 / 15 秒各发一次，等高德导航进程起来。
+     * 每次都重新读车机当前昼夜状态（applyBySystem），不破坏现有 ui_night_mode / 车灯逻辑。
+     * 由 BootReceiver / LampBootReceiver 在开机时调用即可（本次不改这些模块）。
+     */
+    public static void scheduleBootRetries(Context context) {
+        if (context == null) {
+            return;
+        }
+        final Context app = context.getApplicationContext() == null
+                ? context : context.getApplicationContext();
+        final Handler handler = new Handler(Looper.getMainLooper());
+        for (final long delay : BOOT_RETRY_DELAYS_MS) {
+            handler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        applyBySystem(app);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "boot retry failed: " + t);
+                    }
+                }
+            }, delay);
+        }
+        Log.i(TAG, "scheduleBootRetries: scheduled " + BOOT_RETRY_DELAYS_MS.length + " retries");
     }
 
     /**

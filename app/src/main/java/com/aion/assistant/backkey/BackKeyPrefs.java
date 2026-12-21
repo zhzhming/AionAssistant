@@ -30,6 +30,29 @@ public final class BackKeyPrefs {
     /** 悬浮按钮上次停留位置 Y（px）；不存在时用默认位置 */
     private static final String KEY_POS_Y = "backkey_pos_y";
 
+    // ---- v0.5.0 悬浮球增强：长按菜单的四个档位开关（保留原有 key，不删） ----
+
+    /** 悬浮球大小档位：0=小 / 1=中（默认，对应原有 64dp）/ 2=大 */
+    private static final String KEY_FLOAT_BALL_SIZE = "float_ball_size";
+    /** 悬浮球点击行为：0=返回键（默认）/ 1=回主页(HOME) / 2=关闭悬浮球 */
+    private static final String KEY_FLOAT_BALL_ACTION = "float_ball_action";
+    /** 悬浮球贴边方向：0=贴左边 / 1=贴右边（默认） */
+    private static final String KEY_FLOAT_BALL_SIDE = "float_ball_side";
+    /** 悬浮球是否隐藏：true=已隐藏（视图移除），false=显示 */
+    private static final String KEY_FLOAT_BALL_HIDDEN = "float_ball_hidden";
+
+    /** 档位常量：大小 */
+    public static final int SIZE_SMALL = 0;
+    public static final int SIZE_MEDIUM = 1;
+    public static final int SIZE_LARGE = 2;
+    /** 档位常量：点击行为 */
+    public static final int ACTION_BACK = 0;
+    public static final int ACTION_HOME = 1;
+    public static final int ACTION_CLOSE = 2;
+    /** 档位常量：贴边方向 */
+    public static final int SIDE_LEFT = 0;
+    public static final int SIDE_RIGHT = 1;
+
     /** 开关默认值：默认关闭 */
     public static final boolean DEFAULT_ENABLED = false;
 
@@ -93,6 +116,67 @@ public final class BackKeyPrefs {
             return defValue;
         }
         return getPrefs(context).getInt(KEY_POS_Y, defValue);
+    }
+
+    // ---- v0.5.0 悬浮球增强：档位读写（越界值自动归位到默认档） ----
+
+    /** 悬浮球大小档位，默认「中」（SIZE_MEDIUM = 64dp，与旧版保持一致） */
+    public static int getBallSize(Context context) {
+        if (context == null) {
+            return SIZE_MEDIUM;
+        }
+        int v = getPrefs(context).getInt(KEY_FLOAT_BALL_SIZE, SIZE_MEDIUM);
+        return (v >= SIZE_SMALL && v <= SIZE_LARGE) ? v : SIZE_MEDIUM;
+    }
+
+    public static void setBallSize(Context context, int value) {
+        if (context != null) {
+            getPrefs(context).edit().putInt(KEY_FLOAT_BALL_SIZE, value).apply();
+        }
+    }
+
+    /** 悬浮球点击行为，默认「返回键」 */
+    public static int getBallAction(Context context) {
+        if (context == null) {
+            return ACTION_BACK;
+        }
+        int v = getPrefs(context).getInt(KEY_FLOAT_BALL_ACTION, ACTION_BACK);
+        return (v >= ACTION_BACK && v <= ACTION_CLOSE) ? v : ACTION_BACK;
+    }
+
+    public static void setBallAction(Context context, int value) {
+        if (context != null) {
+            getPrefs(context).edit().putInt(KEY_FLOAT_BALL_ACTION, value).apply();
+        }
+    }
+
+    /** 悬浮球贴边方向，默认「贴右边」（与旧版初始位置一致） */
+    public static int getBallSide(Context context) {
+        if (context == null) {
+            return SIDE_RIGHT;
+        }
+        int v = getPrefs(context).getInt(KEY_FLOAT_BALL_SIDE, SIDE_RIGHT);
+        return (v == SIDE_LEFT || v == SIDE_RIGHT) ? v : SIDE_RIGHT;
+    }
+
+    public static void setBallSide(Context context, int value) {
+        if (context != null) {
+            getPrefs(context).edit().putInt(KEY_FLOAT_BALL_SIDE, value).apply();
+        }
+    }
+
+    /** 悬浮球是否隐藏，默认 false（显示） */
+    public static boolean isBallHidden(Context context) {
+        if (context == null) {
+            return false;
+        }
+        return getPrefs(context).getBoolean(KEY_FLOAT_BALL_HIDDEN, false);
+    }
+
+    public static void setBallHidden(Context context, boolean hidden) {
+        if (context != null) {
+            getPrefs(context).edit().putBoolean(KEY_FLOAT_BALL_HIDDEN, hidden).apply();
+        }
     }
 
     private static SharedPreferences getPrefs(Context context) {

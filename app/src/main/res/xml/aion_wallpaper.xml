@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 车机动态壁纸元数据：label 复用已有 app_name，thumbnail 用系统自带 drawable，不新增资源 -->
+<wallpaper xmlns:android="http://schemas.android.com/apk/res/android"
+    android:thumbnail="@android:drawable/ic_menu_gallery"
+    android:description="@string/app_name"
+    android:label="@string/app_name" />

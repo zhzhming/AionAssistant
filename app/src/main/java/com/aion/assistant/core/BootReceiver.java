@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 
+import com.aion.assistant.daynight.DayNightController;
+
 /**
  * 开机广播接收器：开机后确保 ADB 状态被重新确认/恢复。
  *
@@ -25,5 +27,12 @@ public class BootReceiver extends BroadcastReceiver {
         int adbEnabled = AdbController.readAdbEnabled(context);
         String tcpPort = AdbController.readTcpPort(context);
         Log.i(TAG, "boot state: adb_enabled=" + adbEnabled + ", tcp_port=" + tcpPort);
+
+        // 高德日夜同步：开机 0/3/8/15s 各补发一次（等高德起来后显式广播）
+        try {
+            DayNightController.scheduleBootRetries(context);
+        } catch (Throwable t) {
+            Log.w(TAG, "scheduleBootRetries failed: " + t);
+        }
     }
 }

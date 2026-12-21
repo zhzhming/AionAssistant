@@ -49,6 +49,9 @@ public final class BackKey {
     /** 兜底命令：系统自带的 input 命令，4 = KEYCODE_BACK */
     private static final String SHELL_FALLBACK_CMD = "input keyevent 4";
 
+    /** v0.5.0：HOME 键兜底命令，3 = KEYCODE_HOME */
+    private static final String SHELL_FALLBACK_HOME_CMD = "input keyevent 3";
+
     /** 等待 shell 兜底命令结束的超时：2 秒（input 命令正常 100~300ms 就退出） */
     private static final long SHELL_TIMEOUT_MS = 2000L;
 
@@ -106,11 +109,11 @@ public final class BackKey {
             Log.w(TAG, "performBack called on main thread, may block UI; use performBackAsync instead");
         }
 
-        if (injectByInputManager(context)) {
+        if (injectByInputManager(context, KeyEvent.KEYCODE_BACK)) {
             Log.i(TAG, "performBack: injected via InputManager");
             return true;
         }
-        if (injectByShell()) {
+        if (injectByShell(SHELL_FALLBACK_CMD, "4")) {
             Log.i(TAG, "performBack: injected via shell (input keyevent 4)");
             return true;
         }
@@ -158,6 +161,58 @@ public final class BackKey {
         }
     }
 
+    // ------------------------------------------------------------------
+    // v0.5.0：回主页（HOME）注入 —— 与 BACK 共用同一套反射/shell 通道
+    // ------------------------------------------------------------------
+
+    /** 发送一次系统 HOME 键（异步版，语义同 performBackAsync） */
+    public static void performHomeAsync(Context context, final Callback callback) {
+        final Context appContext = toAppContext(context);
+        try {
+            EXECUTOR.execute(new Runnable() {
+                @Override
+                public void run() {
+                    final boolean success = performHome(appContext);
+                    if (callback != null) {
+                        MAIN_HANDLER.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                callback.onResult(success);
+                            }
+                        });
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.e(TAG, "performHomeAsync rejected: " + t);
+            if (callback != null) {
+                MAIN_HANDLER.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        callback.onResult(false);
+                    }
+                });
+            }
+        }
+    }
+
+    /** 发送一次系统 HOME 键（同步阻塞版，勿在主线程调用） */
+    public static boolean performHome(Context context) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            Log.w(TAG, "performHome called on main thread, may block UI; use performHomeAsync instead");
+        }
+        if (injectByInputManager(context, KeyEvent.KEYCODE_HOME)) {
+            Log.i(TAG, "performHome: injected via InputManager");
+            return true;
+        }
+        if (injectByShell(SHELL_FALLBACK_HOME_CMD, "3")) {
+            Log.i(TAG, "performHome: injected via shell (input keyevent 3)");
+            return true;
+        }
+        Log.e(TAG, "performHome: all injection paths failed");
+        return false;
+    }
+
     private static Context toAppContext(Context context) {
         if (context == null) {
             return null;
@@ -172,8 +227,10 @@ public final class BackKey {
 
     /**
      * 主路径：反射 InputManager.injectInputEvent 注入 DOWN + UP 两个按键事件。
+     *
+     * @param keyCode 要注入的按键码（KEYCODE_BACK / KEYCODE_HOME）
      */
-    private static boolean injectByInputManager(Context context) {
+    private static boolean injectByInputManager(Context context, int keyCode) {
         try {
             Object inputManager = getInputManagerInstance(context);
             if (inputManager == null) {
@@ -195,11 +252,11 @@ public final class BackKey {
             long upTime = Math.max(downTime, SystemClock.uptimeMillis());
 
             KeyEvent down = new KeyEvent(downTime, downTime,
-                    KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0 /* repeat */);
+                    KeyEvent.ACTION_DOWN, keyCode, 0 /* repeat */);
             down.setSource(InputDevice.SOURCE_KEYBOARD);
 
             KeyEvent up = new KeyEvent(downTime, upTime,
-                    KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0 /* repeat */);
+                    KeyEvent.ACTION_UP, keyCode, 0 /* repeat */);
             up.setSource(InputDevice.SOURCE_KEYBOARD);
 
             boolean downOk = Boolean.TRUE.equals(
@@ -256,11 +313,11 @@ public final class BackKey {
      * 注意：会阻塞等待子进程（最长 SHELL_TIMEOUT_MS），只能从后台线程调用
      * （performBackAsync 的执行器线程，或调用方自己的后台线程）。
      */
-    private static boolean injectByShell() {
+    private static boolean injectByShell(String command, String keyCodeName) {
         Process process = null;
         try {
             process = Runtime.getRuntime().exec(
-                    new String[]{"/system/bin/sh", "-c", SHELL_FALLBACK_CMD});
+                    new String[]{"/system/bin/sh", "-c", command});
             // 不向子进程写数据，直接关掉它的 stdin
             try {
                 process.getOutputStream().close();
@@ -270,13 +327,13 @@ public final class BackKey {
 
             int exitCode = waitForExit(process, SHELL_TIMEOUT_MS);
             if (exitCode == 0) {
-                Log.i(TAG, "input keyevent 4 exit=0");
+                Log.i(TAG, "input keyevent " + keyCodeName + " exit=0");
                 return true;
             }
             if (exitCode < 0) {
-                Log.e(TAG, "input keyevent 4 timeout after " + SHELL_TIMEOUT_MS + "ms");
+                Log.e(TAG, "input keyevent " + keyCodeName + " timeout after " + SHELL_TIMEOUT_MS + "ms");
             } else {
-                Log.e(TAG, "input keyevent 4 failed, exit=" + exitCode);
+                Log.e(TAG, "input keyevent " + keyCodeName + " failed, exit=" + exitCode);
             }
             return false;
         } catch (Throwable t) {

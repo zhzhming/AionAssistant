@@ -1,14 +1,17 @@
 package com.aion.assistant.backkey;
 
+import com.aion.assistant.R;
+
 import android.animation.ValueAnimator;
+import android.app.AlertDialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
-import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Typeface;
@@ -30,7 +33,12 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -63,8 +71,19 @@ public class BackKeyService extends Service {
     private static final CharSequence CHANNEL_NAME = "悬浮返回键";
     private static final int NOTIFICATION_ID = 20261222;
 
-    /** 悬浮球直径：64dp（v0.3.6：立体玻璃球，参考车机语音助手唤醒按钮） */
+    /** 悬浮球直径：默认「中」= 64dp（小=48dp / 中=64dp / 大=84dp） */
     private static final int BUTTON_SIZE_DP = 64;
+    private static final int SIZE_SMALL_DP = 48;
+    private static final int SIZE_LARGE_DP = 84;
+    /** 长按判定时间（ms）：按住超过它弹功能菜单，短按仍执行点击行为 */
+    private static final long LONG_PRESS_MS = 500L;
+    /** 沉浸 flags（与 ImmersiveBaseActivity 六件套一致，弹窗独立窗口需自己套） */
+    private static final int IMMERSIVE_FLAGS = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
     /** 默认纵向位置（px）：配置值 y=600 */
     private static final int DEFAULT_Y = 600;
     /** 贴右侧时离屏幕边缘的留白：8dp */
@@ -106,6 +125,10 @@ public class BackKeyService extends Service {
     private int startY;
     /** 本次手势是否已进入拖动状态 */
     private boolean dragging = false;
+    /** 本次手势是否已判定为长按（长按抬起时不执行点击行为） */
+    private boolean longPressed = false;
+    /** 菜单是否正在显示（关掉后重建视图时避免重复弹） */
+    private boolean menuShowing = false;
 
     // ------------------------------------------------------------------
     // 静态入口
@@ -120,6 +143,8 @@ public class BackKeyService extends Service {
         if (context == null) {
             return;
         }
+        // 从主界面重新开启时，清掉「隐藏」状态，恢复悬浮球显示
+        BackKeyPrefs.setBallHidden(context, false);
         BackKeyPrefs.setEnabled(context, true);
         startServiceInternal(context);
     }
@@ -199,6 +224,18 @@ public class BackKeyService extends Service {
             Log.i(TAG, "backkey disabled in prefs, stopSelf");
             stopSelf();
             return START_NOT_STICKY;
+        }
+        // 再次 start（主界面重新开启）时，如果视图被隐藏过，补加回来
+        if (!viewAdded && floatingView == null && !BackKeyPrefs.isBallHidden(this)
+                && windowManager != null) {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!destroyed) {
+                        addFloatingButton();
+                    }
+                }
+            });
         }
         // 被系统杀死后自动重建；重建时仍要过上面的开关检查
         return START_STICKY;
@@ -416,7 +453,12 @@ public class BackKeyService extends Service {
         if (viewAdded || floatingView != null || windowManager == null) {
             return;
         }
-        int size = dp(BUTTON_SIZE_DP);
+        // 「隐藏悬浮球」开关：隐藏时不把视图加回去（重新打开由菜单或主界面开关触发）
+        if (BackKeyPrefs.isBallHidden(this)) {
+            Log.i(TAG, "ball hidden in prefs, skip add");
+            return;
+        }
+        int size = currentBallSizePx();
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams();
         lp.width = size;
@@ -435,11 +477,14 @@ public class BackKeyService extends Service {
         lp.gravity = Gravity.TOP | Gravity.START;
 
         Point screen = screenSize();
-        // 初始位置：优先用上次拖动后保存的位置；首次启动默认贴在屏幕右侧、y = 600
+        // 初始位置：优先用上次拖动后保存的位置；首次启动默认贴在「贴边方向」指定的一侧、y = 600
+        int sizeDp = currentBallSizeDp();
         int savedX = BackKeyPrefs.getPosX(this, NO_POSITION);
         int savedY = BackKeyPrefs.getPosY(this, NO_POSITION);
         if (savedX == NO_POSITION || savedY == NO_POSITION) {
-            lp.x = Math.max(0, screen.x - size - dp(EDGE_MARGIN_DP));
+            lp.x = BackKeyPrefs.getBallSide(this) == BackKeyPrefs.SIDE_LEFT
+                    ? dp(EDGE_MARGIN_DP)
+                    : Math.max(0, screen.x - size - dp(EDGE_MARGIN_DP));
             lp.y = DEFAULT_Y;
         } else {
             lp.x = savedX;
@@ -484,10 +529,11 @@ public class BackKeyService extends Service {
     /** 玻璃悬浮按钮：半透明白色玻璃球 + iOS 蓝 ‹ 符号（v0.3.7 按 Minis 风格改玻璃质感） */
     private View buildButtonView() {
         TextView view = new TextView(this);
+        int size = currentBallSizePx();
         view.setBackground(buildOrbBackground());
         view.setText(BACK_SYMBOL);
         view.setTextColor(BUTTON_TEXT_COLOR);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, SYMBOL_TEXT_SIZE_SP);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, SYMBOL_TEXT_SIZE_SP * size / (float) dp(BUTTON_SIZE_DP));
         view.setGravity(Gravity.CENTER);
         view.setIncludeFontPadding(false);
         view.setTypeface(Typeface.DEFAULT_BOLD);
@@ -504,7 +550,7 @@ public class BackKeyService extends Service {
      * 叠在任意底色上都有玻璃/毛玻璃的感觉，不再是纯白实心球。
      */
     private Drawable buildOrbBackground() {
-        final int size = dp(BUTTON_SIZE_DP);
+        final int size = currentBallSizePx();
 
         GradientDrawable orb = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -566,7 +612,10 @@ public class BackKeyService extends Service {
         }
     }
 
-    /** 悬浮球触摸处理：轻点 = 返回，按住移动 = 拖动 */
+    /**
+     * 悬浮球触摸处理：长按 = 功能设置菜单；短按 = 点击行为（返回/HOME/关闭）；拖动 = 移动位置。
+     * 用 Handler.postDelayed 500ms 判长按：按下先排一个定时任务，抬起/拖动/取消时撤销。
+     */
     private final View.OnTouchListener touchListener = new View.OnTouchListener() {
         @Override
         public boolean onTouch(View v, MotionEvent event) {
@@ -581,15 +630,21 @@ public class BackKeyService extends Service {
                     startX = layoutParams.x;
                     startY = layoutParams.y;
                     dragging = false;
+                    longPressed = false;
                     v.setAlpha(PRESSED_ALPHA);
+                    // 长按定时：500ms 后弹功能菜单；拖动/抬起会撤销
+                    mainHandler.removeCallbacks(longPressRunnable);
+                    mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS);
                     return true;
 
                 case MotionEvent.ACTION_MOVE: {
                     int dx = Math.round(event.getRawX() - downRawX);
                     int dy = Math.round(event.getRawY() - downRawY);
-                    if (!dragging && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
-                        // 位移超过系统滑动阈值才算拖动，否则留给 ACTION_UP 判点击
+                    if (!dragging && !longPressed
+                            && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
+                        // 位移超过系统滑动阈值才算拖动：取消了长按判定，也取消点击
                         dragging = true;
+                        mainHandler.removeCallbacks(longPressRunnable);
                     }
                     if (dragging) {
                         layoutParams.x = startX + dx;
@@ -602,26 +657,29 @@ public class BackKeyService extends Service {
 
                 case MotionEvent.ACTION_UP:
                     v.setAlpha(1.0f);
-                    if (dragging) {
-                        // 只是拖动：记住位置，下次启动服务时复原，不触发返回
+                    mainHandler.removeCallbacks(longPressRunnable);
+                    if (longPressed) {
+                        // 长按已在定时里弹过菜单，抬起什么都不做
+                        longPressed = false;
+                    } else if (dragging) {
+                        // 只是拖动：记住位置，下次启动服务时复原，不触发点击行为
                         BackKeyPrefs.savePosition(BackKeyService.this,
                                 layoutParams.x, layoutParams.y);
                         Log.i(TAG, "drag end: x=" + layoutParams.x + " y=" + layoutParams.y);
                     } else if (destroyed) {
-                        Log.w(TAG, "service destroyed, skip performBack");
+                        Log.w(TAG, "service destroyed, skip click action");
                     } else {
-                        // 没怎么移动（< touchSlop）：当成点击 → 发送系统 BACK。
-                        // 注入（反射 + 可能的 Runtime.exec 兜底 + 等退出码）全部交给 BackKey 的
-                        // 单线程执行器在后台跑，结果 post 回主线程再提示，绝不在 UI 线程阻塞。
-                        Log.i(TAG, "tap -> BackKey.performBackAsync");
-                        requestBack();
+                        // 没怎么移动（< touchSlop）：当成点击 → 按当前配置执行动作
+                        performConfiguredAction();
                     }
                     dragging = false;
                     return true;
 
                 case MotionEvent.ACTION_CANCEL:
                     v.setAlpha(1.0f);
+                    mainHandler.removeCallbacks(longPressRunnable);
                     dragging = false;
+                    longPressed = false;
                     return true;
 
                 default:
@@ -629,6 +687,350 @@ public class BackKeyService extends Service {
             }
         }
     };
+
+    /** 长按 500ms 到点：标记本次手势为长按，弹功能设置菜单 */
+    private final Runnable longPressRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || floatingView == null) {
+                return;
+            }
+            longPressed = true;
+            floatingView.setAlpha(1.0f);
+            showFunctionMenu();
+        }
+    };
+
+    /** 短按悬浮球：按配置执行「返回键 / 回主页 / 关闭悬浮球」 */
+    private void performConfiguredAction() {
+        int action = BackKeyPrefs.getBallAction(this);
+        if (action == BackKeyPrefs.ACTION_HOME) {
+            Log.i(TAG, "tap -> performHomeAsync");
+            final Context appContext = getApplicationContext();
+            BackKey.performHomeAsync(appContext, new BackKey.Callback() {
+                @Override
+                public void onResult(boolean success) {
+                    if (!success) {
+                        Toast.makeText(appContext, "回主页失败：未拿到按键注入权限", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+        } else if (action == BackKeyPrefs.ACTION_CLOSE) {
+            Log.i(TAG, "tap -> close ball");
+            hideBallAndStop();
+        } else {
+            Log.i(TAG, "tap -> BackKey.performBackAsync");
+            requestBack();
+        }
+    }
+
+    /**
+     * 点击行为选「关闭悬浮球」时调用：移除视图并写隐藏开关，
+     * 但保留主开关（backkey_enabled），这样从主界面重新开启或下次开机能恢复。
+     */
+    private void hideBallAndStop() {
+        BackKeyPrefs.setBallHidden(this, true);
+        removeFloatingButton();
+        Toast.makeText(getApplicationContext(), "悬浮球已隐藏，去功能设置里点「显示悬浮球」可恢复", Toast.LENGTH_LONG).show();
+        Log.i(TAG, "ball hidden by click action");
+    }
+
+    // ------------------------------------------------------------------
+    // v0.5.0：长按弹出的「功能设置」菜单
+    // ------------------------------------------------------------------
+
+    /** 当前大小档位对应的 dp 值 */
+    private int currentBallSizeDp() {
+        switch (BackKeyPrefs.getBallSize(this)) {
+            case BackKeyPrefs.SIZE_SMALL:
+                return SIZE_SMALL_DP;
+            case BackKeyPrefs.SIZE_LARGE:
+                return SIZE_LARGE_DP;
+            case BackKeyPrefs.SIZE_MEDIUM:
+            default:
+                return BUTTON_SIZE_DP;
+        }
+    }
+
+    private int currentBallSizePx() {
+        return dp(currentBallSizeDp());
+    }
+
+    /** 当前点击行为档位显示名 */
+    private String actionLabel() {
+        switch (BackKeyPrefs.getBallAction(this)) {
+            case BackKeyPrefs.ACTION_HOME:
+                return "回主页";
+            case BackKeyPrefs.ACTION_CLOSE:
+                return "关闭悬浮球";
+            case BackKeyPrefs.ACTION_BACK:
+            default:
+                return "返回键";
+        }
+    }
+
+    /** 当前大小档位显示名 */
+    private String sizeLabel() {
+        switch (BackKeyPrefs.getBallSize(this)) {
+            case BackKeyPrefs.SIZE_SMALL:
+                return "小";
+            case BackKeyPrefs.SIZE_LARGE:
+                return "大";
+            case BackKeyPrefs.SIZE_MEDIUM:
+            default:
+                return "中";
+        }
+    }
+
+    /** 4 行菜单的标题 / 白话副标题，按行顺序排列 */
+    private static final String[] MENU_TITLES = {"悬浮球大小", "点击行为", "贴边方向", "显示悬浮球"};
+    private static final String[] MENU_SUBTITLES = {
+            "球太大挡视线就调小，小 / 中 / 大三档循环切换",
+            "点一下执行什么：返回键 / 回主页 / 关闭悬浮球",
+            "让球贴在屏幕左边还是右边，换边后立刻生效",
+            "临时把球藏起来，再点一下「已隐藏」就能恢复"
+    };
+
+    /** 长按入口：构造并弹出功能设置菜单（create() 与 show() 都套沉浸 flags） */
+    private void showFunctionMenu() {
+        if (menuShowing || destroyed) {
+            return;
+        }
+        AlertDialog.Builder builder = immersiveBuilder();
+        builder.setTitle("功能设置");
+
+        // 每行一个 RelativeLayout：左侧粗体标题 + 下方白话副标题，右侧按钮显示当前档位
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        menuView = rows;
+        for (int i = 0; i < MENU_TITLES.length; i++) {
+            rows.addView(buildMenuRow(i));
+        }
+        builder.setView(rows);
+        builder.setNegativeButton("完成", null);
+
+        final AlertDialog dialog = builder.create();
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                menuShowing = false;
+                menuView = null;
+            }
+        });
+        menuShowing = true;
+        try {
+            dialog.show();
+            // show() 会重建窗口，再套一次 flags，避免闪系统栏
+            applyImmersiveToDialogWindow(dialog.getWindow());
+        } catch (Throwable t) {
+            menuShowing = false;
+            menuView = null;
+            Log.w(TAG, "show function menu failed: " + t);
+        }
+    }
+
+    /** 与项目里 immersiveBuilder() 同款：create()/show() 都套沉浸 flags（服务里没有 Activity 基类，自己实现一份） */
+    private AlertDialog.Builder immersiveBuilder() {
+        return new AlertDialog.Builder(this) {
+            @Override
+            public AlertDialog create() {
+                AlertDialog dialog = super.create();
+                applyImmersiveToDialogWindow(dialog.getWindow());
+                return dialog;
+            }
+
+            @Override
+            public AlertDialog show() {
+                AlertDialog dialog = super.show();
+                applyImmersiveToDialogWindow(dialog.getWindow());
+                return dialog;
+            }
+        };
+    }
+
+    private static void applyImmersiveToDialogWindow(Window window) {
+        if (window == null) {
+            return;
+        }
+        window.getDecorView().setSystemUiVisibility(IMMERSIVE_FLAGS);
+        // 服务没有 Activity token，普通弹窗会 BadTokenException；
+        // 本 App 是 platform 签名 system app 且已持有悬浮窗权限，用 overlay 类型即可显示。
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                window.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+            } else {
+                window.setType(WindowManager.LayoutParams.TYPE_PHONE);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "set dialog window type failed: " + t);
+        }
+    }
+
+    /** 构造一行菜单。点整行或右侧按钮都会循环切档，选完 Toast 提示当前档位。 */
+    private View buildMenuRow(final int index) {
+        RelativeLayout row = new RelativeLayout(this);
+        int padding = dp(14);
+        row.setPadding(padding, padding, padding, padding);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cycleMenuItem(index);
+            }
+        });
+
+        TextView title = new TextView(this);
+        title.setId(android.R.id.title);
+        title.setText(MENU_TITLES[index]);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        title.setTextColor(getResources().getColor(R.color.ios_text));
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setId(android.R.id.summary);
+        subtitle.setText(MENU_SUBTITLES[index]);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        subtitle.setTextColor(getResources().getColor(R.color.ios_subtext));
+        RelativeLayout.LayoutParams subLp = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.WRAP_CONTENT, RelativeLayout.LayoutParams.WRAP_CONTENT);
+        subLp.addRule(RelativeLayout.BELOW, android.R.id.title);
+        subLp.topMargin = dp(3);
+
+        Button button = new Button(this);
+        button.setId(android.R.id.button1);
+        button.setText(menuValueLabel(index));
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        button.setAllCaps(false);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cycleMenuItem(index);
+            }
+        });
+        RelativeLayout.LayoutParams btnLp = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.WRAP_CONTENT, RelativeLayout.LayoutParams.WRAP_CONTENT);
+        btnLp.addRule(RelativeLayout.ALIGN_PARENT_END, RelativeLayout.TRUE);
+        btnLp.addRule(RelativeLayout.CENTER_VERTICAL, RelativeLayout.TRUE);
+        button.setLayoutParams(btnLp);
+
+        row.addView(title);
+        row.addView(subtitle, subLp);
+        row.addView(button, btnLp);
+        row.setTag(button); // 切档后按行刷新按钮文案用
+        return row;
+    }
+
+    /** 当前菜单行的右侧按钮文案 */
+    private String menuValueLabel(int index) {
+        switch (index) {
+            case 0:
+                return sizeLabel();
+            case 1:
+                return actionLabel();
+            case 2:
+                return BackKeyPrefs.getBallSide(this) == BackKeyPrefs.SIDE_LEFT ? "贴左边" : "贴右边";
+            case 3:
+            default:
+                return BackKeyPrefs.isBallHidden(this) ? "已隐藏" : "显示中";
+        }
+    }
+
+    /** 整行/按钮点击：循环切档 + Toast + 立即生效 */
+    private void cycleMenuItem(int index) {
+        String toast;
+        switch (index) {
+            case 0: {
+                int next = BackKeyPrefs.getBallSize(this) + 1;
+                if (next > BackKeyPrefs.SIZE_LARGE) {
+                    next = BackKeyPrefs.SIZE_SMALL;
+                }
+                BackKeyPrefs.setBallSize(this, next);
+                applySizeChange();
+                toast = "悬浮球大小：" + sizeLabel();
+                break;
+            }
+            case 1: {
+                int next = BackKeyPrefs.getBallAction(this) + 1;
+                if (next > BackKeyPrefs.ACTION_CLOSE) {
+                    next = BackKeyPrefs.ACTION_BACK;
+                }
+                BackKeyPrefs.setBallAction(this, next);
+                toast = "点一下：" + actionLabel();
+                break;
+            }
+            case 2: {
+                int next = BackKeyPrefs.getBallSide(this) == BackKeyPrefs.SIDE_LEFT
+                        ? BackKeyPrefs.SIDE_RIGHT : BackKeyPrefs.SIDE_LEFT;
+                BackKeyPrefs.setBallSide(this, next);
+                applySideChange();
+                toast = "悬浮球已" + (next == BackKeyPrefs.SIDE_LEFT ? "贴左边" : "贴右边");
+                break;
+            }
+            case 3:
+            default: {
+                boolean hide = !BackKeyPrefs.isBallHidden(this);
+                BackKeyPrefs.setBallHidden(this, hide);
+                if (hide) {
+                    removeFloatingButton();
+                    toast = "悬浮球已隐藏";
+                } else {
+                    addFloatingButton();
+                    toast = "悬浮球已显示";
+                }
+                break;
+            }
+        }
+        Toast.makeText(getApplicationContext(), toast, Toast.LENGTH_SHORT).show();
+        refreshMenuLabels();
+    }
+
+    /** 菜单保持打开时，切档后刷新所有行右侧按钮文案 */
+    private void refreshMenuLabels() {
+        if (menuView != null) {
+            for (int i = 0; i < menuView.getChildCount(); i++) {
+                View child = menuView.getChildAt(i);
+                if (child instanceof RelativeLayout && child.getTag() instanceof Button) {
+                    ((Button) child.getTag()).setText(menuValueLabel(i));
+                }
+            }
+        }
+    }
+
+    /** 菜单内容 View（弹窗期间非空），用于切档后刷新按钮文案 */
+    private ViewGroup menuView;
+
+    /** 大小变化：重建球体背景（尺寸变了 drawable 要重画）+ 改 lp 宽高 + updateViewLayout 立即生效 */
+    private void applySizeChange() {
+        if (floatingView == null || layoutParams == null) {
+            return;
+        }
+        int size = currentBallSizePx();
+        layoutParams.width = size;
+        layoutParams.height = size;
+        if (floatingView instanceof TextView) {
+            TextView tv = (TextView) floatingView;
+            tv.setBackground(buildOrbBackground());
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP,
+                    SYMBOL_TEXT_SIZE_SP * size / (float) dp(BUTTON_SIZE_DP));
+        }
+        clampToScreen(layoutParams, screenSize());
+        safeUpdateLayout();
+        Log.i(TAG, "size changed: " + size + "px");
+    }
+
+    /** 贴边变化：把 x 挪到屏幕另一侧并 updateViewLayout 立即生效 */
+    private void applySideChange() {
+        if (layoutParams == null) {
+            return;
+        }
+        Point screen = screenSize();
+        layoutParams.x = BackKeyPrefs.getBallSide(this) == BackKeyPrefs.SIDE_LEFT
+                ? dp(EDGE_MARGIN_DP)
+                : Math.max(0, screen.x - layoutParams.width - dp(EDGE_MARGIN_DP));
+        clampToScreen(layoutParams, screen);
+        safeUpdateLayout();
+        BackKeyPrefs.savePosition(this, layoutParams.x, layoutParams.y);
+        Log.i(TAG, "side changed: x=" + layoutParams.x);
+    }
 
     /**
      * 点击悬浮球时调用：异步发送一次系统 BACK。
