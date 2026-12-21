@@ -13,4 +13,5 @@
     <color name="ios_teal">#30B0C7</color>
     <color name="ios_indigo">#5856D6</color>
     <color name="ios_gray">#8E8E93</color>
+    <color name="ios_red">#FF3B30</color>
 </resources>

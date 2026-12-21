@@ -20,6 +20,8 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
 import com.aion.assistant.R;
+import com.aion.assistant.backkey.BackKeyPrefs;
+import com.aion.assistant.backkey.BackKeyService;
 import com.aion.assistant.core.AdbController;
 import com.aion.assistant.daynight.DayNightController;
 import com.aion.assistant.daynight.LampObserverService;
@@ -71,6 +73,9 @@ public class MainActivity extends AppCompatActivity {
             LampObserverService.start(this);
         }
 
+        // 悬浮返回键：按上次开关状态恢复（默认关闭，首次需在「返回键」里手动开）
+        BackKeyService.startIfEnabled(this);
+
         buildSections();
         refreshAdbStatus();
     }
@@ -90,11 +95,13 @@ public class MainActivity extends AppCompatActivity {
         sys.add(new Feature("⚙", "ADB 开关", R.color.ios_blue, this::showAdbDialog));
         sys.add(new Feature("⚒", "系统工具", R.color.ios_teal, this::openTools));
         sys.add(new Feature("ⓘ", "系统信息", R.color.ios_purple, this::showSystemInfoDialog));
+        sys.add(new Feature("♪", "媒体监听", R.color.ios_orange, this::openMedia));
+        sys.add(new Feature("←", "返回键", R.color.ios_red, this::showBackKeyDialog));
         addSection(container, "系统控制", sys);
 
         List<Feature> apps = new ArrayList<>();
         apps.add(new Feature("▤", "应用管理", R.color.ios_indigo, this::openApps));
-        apps.add(new Feature("▣", "本地商店", R.color.ios_green, this::openStorePlaceholder));
+        apps.add(new Feature("▣", "本地商店", R.color.ios_green, this::openStore));
         addSection(container, "应用", apps);
 
         List<Feature> tasks = new ArrayList<>();
@@ -142,6 +149,10 @@ public class MainActivity extends AppCompatActivity {
         startActivity(new Intent(this, ToolsActivity.class));
     }
 
+    private void openMedia() {
+        startActivity(new Intent(this, MediaActivity.class));
+    }
+
     private void openApps() {
         startActivity(new Intent(this, AppsActivity.class));
     }
@@ -154,8 +165,8 @@ public class MainActivity extends AppCompatActivity {
         startActivity(new Intent(this, ShellActivity.class));
     }
 
-    private void openStorePlaceholder() {
-        Toast.makeText(this, "本地商店：内置159款应用（开发中）", Toast.LENGTH_SHORT).show();
+    private void openStore() {
+        startActivity(new Intent(this, StoreActivity.class));
     }
 
     /** 读回真实 ADB 状态并刷新顶部/底部摘要。 */
@@ -209,6 +220,27 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle("系统信息")
                 .setMessage(info)
                 .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    /** 悬浮返回键：屏幕边缘悬浮按钮开关（默认关闭）。 */
+    private void showBackKeyDialog() {
+        boolean on = BackKeyPrefs.isEnabled(this);
+        String message = "屏幕边缘显示一个悬浮返回按钮，点一下返回上一级（可拖动）。\n\n当前："
+                + (on ? "已开启" : "已关闭");
+        new AlertDialog.Builder(this)
+                .setTitle("悬浮返回键")
+                .setMessage(message)
+                .setPositiveButton(on ? "关闭" : "开启", (dialog, which) -> {
+                    if (on) {
+                        BackKeyService.stop(this);
+                        Toast.makeText(this, "返回键已关闭", Toast.LENGTH_SHORT).show();
+                    } else {
+                        BackKeyService.start(this);
+                        Toast.makeText(this, "返回键已开启（屏幕右侧悬浮按钮）", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
                 .show();
     }
 

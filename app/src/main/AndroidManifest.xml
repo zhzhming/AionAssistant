@@ -34,6 +34,10 @@
     <uses-permission android:name="android.permission.DELETE_PACKAGES" />
     <!-- 应用管理：清除数据 -->
     <uses-permission android:name="android.permission.CLEAR_APP_USER_DATA" />
+    <!-- 悬浮返回键：悬浮窗 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 悬浮返回键：注入系统 BACK 键（platform 签名 system app 才有） -->
+    <uses-permission android:name="android.permission.INJECT_EVENTS" />
 
     <!--
       sharedUserId 使本 App 以 system uid 运行；
@@ -107,6 +111,34 @@
             android:exported="false"
             android:label="Shell 终端"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- 本地商店：内置离线应用清单 + 下载安装 -->
+        <activity
+            android:name=".ui.StoreActivity"
+            android:exported="false"
+            android:label="本地商店"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 媒体监听页面 -->
+        <activity
+            android:name=".ui.MediaActivity"
+            android:exported="false"
+            android:label="媒体监听" />
+
+        <!-- 通知监听服务：拿通知使用权 + 作为 MediaSessionManager.getActiveSessions 的 listener 组件 -->
+        <service
+            android:name=".media.MediaMonitorService"
+            android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- 悬浮返回键：屏幕边缘悬浮按钮，点击发送系统 BACK -->
+        <service
+            android:name=".backkey.BackKeyService"
+            android:exported="false" />
 
         <!-- 开机任务：开机后自动执行已启用的 Shell 命令 -->
         <receiver
