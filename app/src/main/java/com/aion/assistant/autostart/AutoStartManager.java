@@ -1,0 +1,923 @@
+package com.aion.assistant.autostart;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.util.Log;
+
+import com.aion.assistant.apps.AppManager;
+
+import org.json.JSONObject;
+
+import java.text.Collator;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 「开机自启管理 + 桌面图标隐藏」核心逻辑（纯静态工具类，不含任何 UI）。
+ *
+ * <p>两块能力的实现原理完全一样，只是「枚举哪些组件」不同：</p>
+ * <ul>
+ *   <li><b>开机自启（{@link #KIND_BOOT}）</b>：用
+ *       {@code PackageManager.queryBroadcastReceivers(Intent(action), MATCH_DISABLED_COMPONENTS)}
+ *       逐个开机类广播 action 问系统，拿到所有带 {@code <intent-filter>} 的 receiver 组件，
+ *       按包名分组 → 每个分组一个开关；关闭 = 把该包名下这些 receiver 全部
+ *       {@link PackageManager#COMPONENT_ENABLED_STATE_DISABLED}，开机时系统就不会再找它们；</li>
+ *   <li><b>桌面图标（{@link #KIND_LAUNCHER}）</b>：用
+ *       {@code queryIntentActivities(ACTION_MAIN + CATEGORY_LAUNCHER, MATCH_DISABLED_COMPONENTS)}
+ *       枚举桌面入口，按包名分组；隐藏 = 把这些 LAUNCHER activity 置 DISABLED →
+ *       桌面（Launcher）查询时会过滤掉，图标就没了；再打开 = 恢复原始 setting（通常是 DEFAULT）。</li>
+ * </ul>
+ *
+ * <p><b>为什么查询要带 MATCH_DISABLED_COMPONENTS（0x200）</b>：默认查询会把「被禁用」的组件过滤掉。
+ * 那样一旦我们把某组件禁用，它就从列表里消失了，用户再也点不回来。带上这个 flag 才能
+ * 「禁用后仍在列表里，只是开关变成关」。该常量是 @SystemApi，SDK 的 android.jar 里不一定
+ * 暴露，所以这里直接写字面值 {@link #MATCH_DISABLED_COMPONENTS}。</p>
+ *
+ * <p><b>权限</b>：本 App 是 {@code sharedUserId=android.uid.system} 的 platform 签名系统应用（uid 1000），
+ * 持有 manifest 里声明的 {@code CHANGE_COMPONENT_ENABLED_STATE}，可以直接调
+ * {@link PackageManager#setComponentEnabledSetting}。万一 API 调用没生效（厂商 ROM 上偶发），
+ * 会退回同 uid 执行 {@code pm disable/user} 命令兜底，最后一律「读回校验」确认结果。</p>
+ *
+ * <p><b>快照 + 一键恢复</b>：每次改动某个组件之前，先把它的「原始 setting」
+ * （{@link PackageManager#getComponentEnabledSetting} 的返回值，0=DEFAULT / 1=ENABLED / 2=DISABLED…）
+ * 记到 SharedPreferences（JSON，key = ComponentName.flattenToString()）。之后不管开关拨了多少次，
+ * 快照里始终保存最初的原始值 →「一键恢复」永远能把这个组件还原到本 App 第一次碰它之前的状态。
+ * 恢复成功后对应快照条目会被删除，所以「一键恢复」只影响本 App 改过的组件，不碰别的。</p>
+ *
+ * <p><b>安全护栏</b>：{@link #isProtectedPackage(Context, String)} 覆盖本 App 自己、
+ * {@code android} / {@code com.android.systemui} 以及
+ * {@link AppManager#isCriticalSystemPackage(String)}（桌面、设置、电话、输入法…），
+ * 这些包在「枚举时」直接不入列表、在「操作时」再拦一道，两道防线避免把车机搞崩。</p>
+ *
+ * <p>注意：{@link #loadBootGroups} / {@link #loadLauncherGroups} 是耗时操作（要遍历上百个包），
+ * 以及所有 {@code setGroupEnabled} / {@link #restoreAll} 也都必须<b>在后台线程调用</b>，
+ * 本类不做任何线程切换或 Handler 回调，全部是同步返回结果，由调用方（UI）负责切线程。</p>
+ */
+public final class AutoStartManager {
+
+    private static final String TAG = "AionAutoStart";
+
+    /** 分组类型：开机自启（BOOT_COMPLETED 等广播接收器） */
+    public static final int KIND_BOOT = 0;
+
+    /** 分组类型：桌面图标（ACTION_MAIN + CATEGORY_LAUNCHER 入口） */
+    public static final int KIND_LAUNCHER = 1;
+
+    /** 快照 / 配置存放的 SharedPreferences 文件名 */
+    private static final String PREFS_NAME = "aion_autostart";
+
+    /** 快照 key：开机接收器组件 */
+    private static final String KEY_SNAPSHOT_BOOT = "snapshot_boot";
+
+    /** 快照 key：桌面入口组件 */
+    private static final String KEY_SNAPSHOT_LAUNCHER = "snapshot_launcher";
+
+    /**
+     * {@code PackageManager.MATCH_DISABLED_COMPONENTS} 的字面值。
+     *
+     * <p>含义：查询时「不要过滤掉被禁用的组件」。@SystemApi 常量，为免 SDK 差异这里直接用数值。</p>
+     */
+    private static final int MATCH_DISABLED_COMPONENTS = 0x00000200;
+
+    /**
+     * shell 兜底命令（pm disable / pm enable）最长等待毫秒数。
+     * 超时就 destroy 进程，避免后台线程被卡死（pm 起 java 进程冷启动偶尔很慢）。
+     */
+    private static final long SHELL_TIMEOUT_MS = 6000L;
+
+    /** 快照里「没有记录」用 -1 表示（getComponentEnabledSetting 的合法返回值是 0~4） */
+    public static final int ORIGINAL_UNKNOWN = -1;
+
+    /**
+     * 开机广播类 action 清单：只要 receiver 的 intent-filter 里有其中任意一个，
+     * 就认为它是「开机自启」的候选组件。
+     *
+     * <ul>
+     *   <li>{@code ACTION_BOOT_COMPLETED}：标准开机广播（最主要的一个）</li>
+     *   <li>{@code ACTION_LOCKED_BOOT_COMPLETED}：直接启动（FBE 设备）阶段的开机广播（API 24+）</li>
+     *   <li>{@code ACTION_USER_UNLOCKED}：用户解锁后广播（API 24+，很多国产 ROM 用它代替开机广播）</li>
+     *   <li>{@code QUICKBOOT_POWERON}：高通/部分国产 ROM 的「快速开机」广播（两个写法都收录）</li>
+     * </ul>
+     */
+    private static final String[] BOOT_ACTIONS = {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_LOCKED_BOOT_COMPLETED,
+            Intent.ACTION_USER_UNLOCKED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON"
+    };
+
+    /** 操作被保护策略拦下时的统一提示（UI 侧的置灰提示也引用它，保证文案一致） */
+    public static final String BLOCKED_MESSAGE = AppManager.BLOCKED_MESSAGE;
+
+    /** 本 App 自己的包名：无论如何都不允许对自己做组件启停（否则把自己弄残就回不来了） */
+    private static final String SELF_PACKAGE = "com.aion.assistant";
+
+    /**
+     * 额外保护的包名（{@link AppManager#isCriticalSystemPackage} 之外的补充）。
+     * <ul>
+     *   <li>{@code android}：framework-res，禁了直接起不来；</li>
+     *   <li>{@code com.android.systemui}：状态栏 / 导航栏 / 通知栏，禁了车机变砖（AppManager 名单里也有，这里再写一遍双保险）；</li>
+     *   <li>{@code com.aion.assistant}：本 App 自己。</li>
+     * </ul>
+     */
+    private static final Set<String> EXTRA_PROTECTED_PACKAGES = Collections.unmodifiableSet(
+            new HashSet<>(java.util.Arrays.asList(
+                    "android",
+                    "com.android.systemui",
+                    SELF_PACKAGE)));
+
+    /** 纯静态工具类，禁止实例化 */
+    private AutoStartManager() {
+    }
+
+    // ------------------------------------------------------------------
+    // 结果 / 数据模型
+    // ------------------------------------------------------------------
+
+    /** 一次操作的结果：成功与否 + 可直接丢给 Toast 的提示文本。 */
+    public static final class OpResult {
+        public final boolean ok;
+        public final String message;
+
+        private OpResult(boolean ok, String message) {
+            this.ok = ok;
+            this.message = message == null ? "" : message;
+        }
+
+        public static OpResult ok(String message) {
+            return new OpResult(true, message);
+        }
+
+        public static OpResult fail(String message) {
+            return new OpResult(false, message);
+        }
+
+        @Override
+        public String toString() {
+            return (ok ? "成功: " : "失败: ") + message;
+        }
+    }
+
+    /**
+     * 一个可启停的组件（receiver 或 launcher activity）以及它的状态。
+     *
+     * <p>全部字段只读，UI 直接拿去显示，不用再回查 PackageManager。</p>
+     */
+    public static final class Entry {
+        /** 组件名（包名 + 类名） */
+        public final ComponentName component;
+        /** 当前 setting：{@link PackageManager#getComponentEnabledSetting} 的返回值（0 DEFAULT / 1 ENABLED / 2 DISABLED …） */
+        public final int setting;
+        /** 快照里的「原始 setting」；{@link #ORIGINAL_UNKNOWN} = 本 App 还没碰过这个组件 */
+        public final int original;
+        /** 综合判定当前是否「真的生效」（组件 setting + manifest 默认值 + 应用本身是否被停用） */
+        public final boolean enabled;
+        /** manifest 里的 {@code android:enabled} 默认值（DEFAULT 状态时的实际可用性） */
+        public final boolean manifestEnabled;
+
+        private Entry(ComponentName component, int setting, int original,
+                      boolean enabled, boolean manifestEnabled) {
+            this.component = component;
+            this.setting = setting;
+            this.original = original;
+            this.enabled = enabled;
+            this.manifestEnabled = manifestEnabled;
+        }
+
+        /** 组件短类名（详情对话框里显示用，去掉包名前缀只留最后一段） */
+        public String shortClassName() {
+            String full = component.getClassName();
+            if (full == null || full.isEmpty()) {
+                return "";
+            }
+            int idx = full.lastIndexOf('.');
+            return idx >= 0 && idx < full.length() - 1 ? full.substring(idx + 1) : full;
+        }
+    }
+
+    /**
+     * 一个应用（包）对应的分组：包名 + 应用名 + 它名下所有相关组件。
+     *
+     * <p>开机自启分组里 {@link #entries} 是该包的 BOOT 类 receiver；桌面图标分组里是它的 LAUNCHER activity。</p>
+     */
+    public static final class Group {
+        /** {@link #KIND_BOOT} 或 {@link #KIND_LAUNCHER} */
+        public final int kind;
+        /** 包名 */
+        public final String packageName;
+        /** 应用名（拿不到就退回包名） */
+        public final String label;
+        /** 是否系统应用（FLAG_SYSTEM / FLAG_UPDATED_SYSTEM_APP） */
+        public final boolean systemApp;
+        /** 应用本身是否处于启用状态（应用被停用时，组件开着也不会生效） */
+        public final boolean appEnabled;
+        /** 该包名下的组件列表（已去重） */
+        public final List<Entry> entries;
+
+        private Group(int kind, String packageName, String label, boolean systemApp,
+                      boolean appEnabled, List<Entry> entries) {
+            this.kind = kind;
+            this.packageName = packageName;
+            this.label = label;
+            this.systemApp = systemApp;
+            this.appEnabled = appEnabled;
+            this.entries = entries;
+        }
+
+        /** 组件总数 */
+        public int totalCount() {
+            return entries.size();
+        }
+
+        /** 处于「不生效」状态的组件数 */
+        public int disabledCount() {
+            int n = 0;
+            for (int i = 0; i < entries.size(); i++) {
+                if (!entries.get(i).enabled) {
+                    n++;
+                }
+            }
+            return n;
+        }
+
+        /** 处于「生效」状态的组件数 */
+        public int enabledCount() {
+            return totalCount() - disabledCount();
+        }
+
+        /** 是否全部组件都生效（开关显示为「开」） */
+        public boolean allEnabled() {
+            return !entries.isEmpty() && disabledCount() == 0;
+        }
+
+        /** 是否「部分禁用」（既有开着的也有被关掉的） */
+        public boolean partialDisabled() {
+            int disabled = disabledCount();
+            return disabled > 0 && disabled < entries.size();
+        }
+
+        /** 是否被本 App 改动过（有组件的当前 setting 和快照里的原始值不一样） */
+        public boolean modified() {
+            for (int i = 0; i < entries.size(); i++) {
+                Entry e = entries.get(i);
+                if (e.original != ORIGINAL_UNKNOWN && e.original != e.setting) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 安全护栏
+    // ------------------------------------------------------------------
+
+    /**
+     * 是否属于「禁止操作」的包：本 App 自己 + framework + SystemUI + {@link AppManager} 的关键系统应用名单。
+     *
+     * @param packageName 待判断的包名
+     * @return true = 保护对象，不允许在本模块里做组件启停
+     */
+    public static boolean isProtectedPackage(Context context, String packageName) {
+        if (packageName == null || packageName.isEmpty()) {
+            return true;
+        }
+        if (EXTRA_PROTECTED_PACKAGES.contains(packageName)) {
+            return true;
+        }
+        // 当前进程的包名（万一以后改了 applicationId 也不会漏掉自己）
+        if (context != null && packageName.equals(context.getPackageName())) {
+            return true;
+        }
+        // 系统关键包（桌面 / 设置 / 电话 / 输入法 / 通信provider…）
+        return AppManager.isCriticalSystemPackage(packageName);
+    }
+
+    // ------------------------------------------------------------------
+    // 枚举：开机自启接收器
+    // ------------------------------------------------------------------
+
+    /**
+     * 扫描全部带「开机类广播」intent-filter 的 receiver，按包名分组。
+     *
+     * <p>实现：对 {@link #BOOT_ACTIONS} 里每个 action 调
+     * {@code queryBroadcastReceivers(Intent(action), MATCH_DISABLED_COMPONENTS)}，
+     * 用 {@code ComponentName.flattenToString()} 全局去重（同一个 receiver 常常在
+     * 多个 action / 多条 intent-filter 里出现），再按包名聚成 {@link Group}。</p>
+     *
+     * <p><b>耗时操作，必须在后台线程调用。</b></p>
+     */
+    public static List<Group> loadBootGroups(Context context) {
+        final Context appContext = context.getApplicationContext();
+        final PackageManager pm = appContext.getPackageManager();
+        final Map<String, Integer> snapshot = readSnapshot(appContext, KIND_BOOT);
+        final Map<String, List<Entry>> byPackage = new LinkedHashMap<>();
+        final Set<String> seen = new HashSet<>();
+
+        for (int i = 0; i < BOOT_ACTIONS.length; i++) {
+            final String action = BOOT_ACTIONS[i];
+            List<ResolveInfo> resolved;
+            try {
+                resolved = pm.queryBroadcastReceivers(new Intent(action), MATCH_DISABLED_COMPONENTS);
+            } catch (Throwable t) {
+                // 单个 action 查失败不影响其它 action
+                Log.w(TAG, "查询 " + action + " 的接收器失败", t);
+                continue;
+            }
+            if (resolved == null) {
+                continue;
+            }
+            for (int j = 0; j < resolved.size(); j++) {
+                final ResolveInfo ri = resolved.get(j);
+                final ActivityInfo ai = ri == null ? null : ri.activityInfo;
+                if (ai == null || ai.packageName == null || ai.name == null) {
+                    continue;
+                }
+                final String pkg = ai.packageName;
+                // 护栏 1：本 App 自己 / 关键系统包直接不入列表
+                if (isProtectedPackage(appContext, pkg)) {
+                    continue;
+                }
+                final ComponentName cn = new ComponentName(pkg, ai.name);
+                final String flat = cn.flattenToString();
+                if (!seen.add(flat)) {
+                    // 同一个 receiver 匹配了多个 action 或多条 intent-filter → 去重
+                    continue;
+                }
+                List<Entry> bucket = byPackage.get(pkg);
+                if (bucket == null) {
+                    bucket = new ArrayList<>();
+                    byPackage.put(pkg, bucket);
+                }
+                bucket.add(buildEntry(pm, cn, ai, snapshot));
+            }
+        }
+        return toGroups(appContext, KIND_BOOT, byPackage);
+    }
+
+    // ------------------------------------------------------------------
+    // 枚举：桌面图标（LAUNCHER 入口）
+    // ------------------------------------------------------------------
+
+    /**
+     * 扫描带 LAUNCHER 入口的应用，按包名分组。
+     *
+     * <p>只列<b>第三方应用</b>（系统应用不动，避免把车机桌面 / 系统应用图标藏没了）；
+     * 例外：如果某个系统应用的图标<b>已经被本 App 隐藏过</b>（快照里有记录），
+     * 也会列出来，否则用户没法把它打开。</p>
+     *
+     * <p><b>耗时操作，必须在后台线程调用。</b></p>
+     */
+    public static List<Group> loadLauncherGroups(Context context) {
+        final Context appContext = context.getApplicationContext();
+        final PackageManager pm = appContext.getPackageManager();
+        final Map<String, Integer> snapshot = readSnapshot(appContext, KIND_LAUNCHER);
+        final Map<String, List<Entry>> byPackage = new LinkedHashMap<>();
+        final Set<String> seen = new HashSet<>();
+
+        final Intent launcherIntent = new Intent(Intent.ACTION_MAIN);
+        launcherIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+
+        List<ResolveInfo> resolved = null;
+        try {
+            // 带 MATCH_DISABLED_COMPONENTS：被隐藏（DISABLED）的入口也要查出来，否则没法恢复
+            resolved = pm.queryIntentActivities(launcherIntent, MATCH_DISABLED_COMPONENTS);
+        } catch (Throwable t) {
+            Log.w(TAG, "查询桌面入口失败", t);
+        }
+        if (resolved == null) {
+            return new ArrayList<>();
+        }
+
+        for (int i = 0; i < resolved.size(); i++) {
+            final ResolveInfo ri = resolved.get(i);
+            final ActivityInfo ai = ri == null ? null : ri.activityInfo;
+            if (ai == null || ai.packageName == null || ai.name == null) {
+                continue;
+            }
+            final String pkg = ai.packageName;
+            // 护栏 1：本 App 自己 / 关键系统包（含桌面 launcher）一律不入列表
+            if (isProtectedPackage(appContext, pkg)) {
+                continue;
+            }
+            final ComponentName cn = new ComponentName(pkg, ai.name);
+            final String flat = cn.flattenToString();
+            if (!seen.add(flat)) {
+                continue;
+            }
+            // 只处理第三方应用；系统应用除非「已被本 App 隐藏过」，否则不列入（避免误藏系统图标）
+            if (isSystemPackage(pm, pkg) && !snapshotContainsPackage(snapshot, pkg)) {
+                continue;
+            }
+            List<Entry> bucket = byPackage.get(pkg);
+            if (bucket == null) {
+                bucket = new ArrayList<>();
+                byPackage.put(pkg, bucket);
+            }
+            bucket.add(buildEntry(pm, cn, ai, snapshot));
+        }
+        return toGroups(appContext, KIND_LAUNCHER, byPackage);
+    }
+
+    // ------------------------------------------------------------------
+    // 组件状态读取
+    // ------------------------------------------------------------------
+
+    /** 读组件当前 setting；组件不存在 / 异常时返回 DEFAULT，不让异常冒到上层。 */
+    private static int readSetting(PackageManager pm, ComponentName cn) {
+        try {
+            return pm.getComponentEnabledSetting(cn);
+        } catch (Throwable t) {
+            Log.w(TAG, "读取组件状态失败：" + cn.flattenToString(), t);
+            return PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+        }
+    }
+
+    /**
+     * 把一个组件（+ 它的 manifest 默认值 + 所属应用状态）打包成 {@link Entry}。
+     *
+     * @param ai 该组件的 ActivityInfo（来自 ResolveInfo），拿不到时传 null
+     */
+    private static Entry buildEntry(PackageManager pm, ComponentName cn, ActivityInfo ai,
+                                    Map<String, Integer> snapshot) {
+        final int setting = readSetting(pm, cn);
+        final Integer original = snapshot.get(cn.flattenToString());
+        final boolean manifestEnabled = ai == null || ai.enabled;
+        final boolean appEnabled = isAppEnabled(pm, cn.getPackageName());
+        // 综合判定：显式 ENABLED 一定生效；DEFAULT 时看 manifest；DISABLED / DISABLED_USER / UNTIL_USED 都不生效。
+        // 另外应用本身被停用时，组件开着也不会跑，这里一并算作「不生效」。
+        final boolean componentOn = (setting == PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+                || (setting == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && manifestEnabled);
+        return new Entry(cn, setting, original == null ? ORIGINAL_UNKNOWN : original.intValue(),
+                componentOn && appEnabled, manifestEnabled);
+    }
+
+    /** 应用本身是否启用（{@code pm disable-user <pkg>} 会把整个应用停用）。 */
+    private static boolean isAppEnabled(PackageManager pm, String pkg) {
+        try {
+            final int setting = pm.getApplicationEnabledSetting(pkg);
+            return setting != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    && setting != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+                    && setting != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** 包是否属于系统应用（含系统应用的更新版本）。 */
+    private static boolean isSystemPackage(PackageManager pm, String pkg) {
+        try {
+            final ApplicationInfo ai = pm.getApplicationInfo(pkg, MATCH_DISABLED_COMPONENTS);
+            return (ai.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 快照里是否有以该包名开头的组件 key（"包名/类名"）。 */
+    private static boolean snapshotContainsPackage(Map<String, Integer> snapshot, String pkg) {
+        if (snapshot.isEmpty()) {
+            return false;
+        }
+        final String prefix = pkg + "/";
+        for (String key : snapshot.keySet()) {
+            if (key != null && key.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 把「包名 → 组件列表」的表整理成排好序的 Group 列表（带应用名 / 系统应用标记）。 */
+    private static List<Group> toGroups(Context context, int kind, Map<String, List<Entry>> byPackage) {
+        final PackageManager pm = context.getPackageManager();
+        final List<Group> groups = new ArrayList<>(byPackage.size());
+        for (Map.Entry<String, List<Entry>> item : byPackage.entrySet()) {
+            final String pkg = item.getKey();
+            final List<Entry> entries = item.getValue();
+            if (pkg == null || entries == null || entries.isEmpty()) {
+                continue;
+            }
+            String label = pkg;
+            boolean systemApp = false;
+            try {
+                final ApplicationInfo ai = pm.getApplicationInfo(pkg, MATCH_DISABLED_COMPONENTS);
+                final CharSequence cs = pm.getApplicationLabel(ai);
+                if (cs != null && cs.length() > 0) {
+                    label = cs.toString();
+                }
+                systemApp = (ai.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+            } catch (Throwable t) {
+                Log.w(TAG, "读取应用信息失败：" + pkg, t);
+            }
+            groups.add(new Group(kind, pkg, label, systemApp, isAppEnabled(pm, pkg), entries));
+        }
+        sortGroups(groups);
+        return groups;
+    }
+
+    /** 排序：用户应用在前、系统应用在后；同组内按应用名（中文按拼音），再按包名兜底。 */
+    private static void sortGroups(List<Group> groups) {
+        final Collator collator = Collator.getInstance(Locale.CHINA);
+        Collections.sort(groups, new Comparator<Group>() {
+            @Override
+            public int compare(Group a, Group b) {
+                if (a.systemApp != b.systemApp) {
+                    return a.systemApp ? 1 : -1;
+                }
+                int r;
+                try {
+                    r = collator.compare(a.label, b.label);
+                } catch (Throwable t) {
+                    // Collator 异常时退化成直接比字符串，保证排序不会抛到调用方
+                    r = a.label.compareToIgnoreCase(b.label);
+                }
+                return r != 0 ? r : a.packageName.compareTo(b.packageName);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // 开 / 关（带快照 + 读回校验）
+    // ------------------------------------------------------------------
+
+    /**
+     * 打开或关闭一整个分组（该包名下的全部相关组件一起改）。
+     *
+     * <p>流程：</p>
+     * <ol>
+     *   <li>护栏：保护包直接拒绝；</li>
+     *   <li>快照：本次要改的组件如果还没记录过，就把「改动前」的 setting 记进 SharedPreferences
+     *       （已经记录过的保持最初的原始值不动，保证「一键恢复」永远能回到最初）；</li>
+     *   <li>逐个 {@code setComponentEnabledSetting(component, target, DONT_KILL_APP)}，
+     *       每个都「读回校验」，没生效就退回 {@code pm disable/enable} 再校验一次；</li>
+     *   <li>返回 {@link OpResult}（带成功 / 失败数量，可直接 Toast）。</li>
+     * </ol>
+     *
+     * <p><b>耗时操作，必须在后台线程调用。</b></p>
+     *
+     * @param group   要操作的分组（必须是 {@link #loadBootGroups} / {@link #loadLauncherGroups} 返回的对象）
+     * @param enabled true = 开启（解除屏蔽 / 图标恢复显示），false = 关闭（禁止自启 / 隐藏图标）
+     */
+    public static OpResult setGroupEnabled(Context context, Group group, boolean enabled) {
+        if (group == null) {
+            return OpResult.fail("无效的列表项");
+        }
+        final Context appContext = context.getApplicationContext();
+        // 护栏 2：即使 UI 被绕过，这里也再拦一道
+        if (isProtectedPackage(appContext, group.packageName)) {
+            return OpResult.fail(BLOCKED_MESSAGE + "：" + group.label);
+        }
+        if (group.entries.isEmpty()) {
+            return OpResult.fail("「" + group.label + "」没有可操作的组件");
+        }
+
+        final PackageManager pm = appContext.getPackageManager();
+
+        // ---- 1) 记录原始状态快照（只记第一次，之后不变） ----
+        final Map<String, Integer> snapshot = readSnapshot(appContext, group.kind);
+        boolean snapshotChanged = false;
+        for (int i = 0; i < group.entries.size(); i++) {
+            final Entry e = group.entries.get(i);
+            final String key = e.component.flattenToString();
+            if (!snapshot.containsKey(key)) {
+                snapshot.put(key, Integer.valueOf(e.setting));   // e.setting 就是「改动前」的原始值
+                snapshotChanged = true;
+            }
+        }
+        if (snapshotChanged) {
+            writeSnapshot(appContext, group.kind, snapshot);
+        }
+
+        // ---- 2) 逐个改 + 读回校验 ----
+        int okCount = 0;
+        int failCount = 0;
+        for (int i = 0; i < group.entries.size(); i++) {
+            final Entry e = group.entries.get(i);
+            final Integer original = snapshot.get(e.component.flattenToString());
+            final int originalSetting = original == null ? ORIGINAL_UNKNOWN : original.intValue();
+            final int target = targetSetting(enabled, originalSetting);
+            if (applySetting(pm, e.component, target)) {
+                okCount++;
+            } else {
+                failCount++;
+                Log.w(TAG, "组件启停未生效：" + e.component.flattenToString()
+                        + " target=" + describeSetting(target));
+            }
+        }
+
+        // ---- 3) 汇总提示 ----
+        final String action = (group.kind == KIND_BOOT)
+                ? (enabled ? "已允许开机自启：" : "已禁止开机自启：")
+                : (enabled ? "已恢复桌面图标：" : "已隐藏桌面图标：");
+        if (failCount == 0) {
+            String extra = "";
+            if (group.kind == KIND_BOOT) {
+                extra = "（" + okCount + " 个接收器）";
+            } else if (okCount > 1) {
+                extra = "（" + okCount + " 个入口）";
+            }
+            return OpResult.ok(action + group.label + extra);
+        }
+        if (okCount == 0) {
+            return OpResult.fail("操作未生效：" + group.label + "（" + failCount + " 个组件全部失败）");
+        }
+        return OpResult.fail("部分生效：" + group.label + " 成功 " + okCount + " / 失败 " + failCount);
+    }
+
+    /**
+     * 算出某个组件该写什么 setting 值。
+     *
+     * <ul>
+     *   <li>关闭：一律写 {@link PackageManager#COMPONENT_ENABLED_STATE_DISABLED}；</li>
+     *   <li>开启：如果快照里的原始值本来就是 DEFAULT（绝大多数应用的常态：manifest 里 enabled=true），
+     *       就写 DEFAULT（「恢复默认」最干净，不留下人为痕迹）；原始值是 DISABLED 之类的才显式写 ENABLED。</li>
+     * </ul>
+     */
+    private static int targetSetting(boolean enabled, int originalSetting) {
+        if (!enabled) {
+            return PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+        }
+        if (originalSetting == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) {
+            return PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+        }
+        return PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+    }
+
+    /**
+     * 真正写组件状态 + 读回校验（校验失败时退回 pm 命令兜底）。
+     *
+     * @return true = 读回的值和目标值一致（写入生效）
+     */
+    private static boolean applySetting(PackageManager pm, ComponentName cn, int target) {
+        // 首选公开 API：本 App 持 CHANGE_COMPONENT_ENABLED_STATE（platform 签名 / uid 1000）
+        // DONT_KILL_APP：只改组件状态，不杀进程（杀进程会导致正在用的应用闪退）
+        try {
+            pm.setComponentEnabledSetting(cn, target, PackageManager.DONT_KILL_APP);
+        } catch (Throwable t) {
+            Log.w(TAG, "setComponentEnabledSetting 调用失败：" + cn.flattenToString(), t);
+        }
+        if (readSetting(pm, cn) == target) {
+            return true;
+        }
+        // 兜底：偶尔厂商 ROM 上 API 没落地，用同 uid 的 pm 命令再试一次
+        shellSetComponentEnabled(cn, target == PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
+        return readSetting(pm, cn) == target;
+    }
+
+    /**
+     * shell 兜底：{@code pm disable <pkg/cls>} / {@code pm enable <pkg/cls>}。
+     *
+     * <p>用 exitValue 轮询 + 超时强杀的方式等待，避免没有任何超时保护的 waitFor 把后台线程挂死。</p>
+     */
+    private static void shellSetComponentEnabled(ComponentName cn, boolean disable) {
+        final String cmd = (disable ? "pm disable " : "pm enable ") + cn.flattenToString();
+        Process process = null;
+        try {
+            process = Runtime.getRuntime().exec(new String[]{"sh", "-c", cmd});
+            final long deadline = System.currentTimeMillis() + SHELL_TIMEOUT_MS;
+            boolean finished = false;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    process.exitValue();
+                    finished = true;
+                    break;
+                } catch (IllegalThreadStateException stillRunning) {
+                    try {
+                        Thread.sleep(80L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+            if (!finished) {
+                Log.w(TAG, "pm 命令超时：" + cmd);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "pm 命令执行失败：" + cmd, t);
+        } finally {
+            if (process != null) {
+                try {
+                    process.destroy();
+                } catch (Throwable ignored) {
+                    // 忽略
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 一键恢复
+    // ------------------------------------------------------------------
+
+    /**
+     * 一键恢复：把本 App 改动过的所有组件还原成本 App 第一次碰它们之前的原始 setting。
+     *
+     * <p>只恢复快照里有的组件（= 只恢复本 App 改过的），不会碰别的。
+     * 恢复成功的条目会从快照里删除；失败的保留下来，方便用户再点一次重试；
+     * 组件已经不存在的（应用被卸载了）直接丢弃并计入「跳过」。</p>
+     *
+     * <p><b>耗时操作，必须在后台线程调用。</b></p>
+     */
+    public static OpResult restoreAll(Context context) {
+        final Context appContext = context.getApplicationContext();
+        final PackageManager pm = appContext.getPackageManager();
+        int restored = 0;
+        int failed = 0;
+        int dropped = 0;
+
+        for (int kind = KIND_BOOT; kind <= KIND_LAUNCHER; kind++) {
+            final Map<String, Integer> snapshot = readSnapshot(appContext, kind);
+            if (snapshot.isEmpty()) {
+                continue;
+            }
+            final List<String> handled = new ArrayList<>();
+            for (Map.Entry<String, Integer> item : snapshot.entrySet()) {
+                final String key = item.getKey();
+                final Integer original = item.getValue();
+                final ComponentName cn = key == null ? null : ComponentName.unflattenFromString(key);
+                if (cn == null || original == null) {
+                    handled.add(key);           // 坏的 key，直接丢掉
+                    dropped++;
+                    continue;
+                }
+                if (!componentExists(pm, cn)) {
+                    // 组件/应用已经不存在（被卸载或升级后改名），没法恢复，丢掉
+                    handled.add(key);
+                    dropped++;
+                    continue;
+                }
+                if (applySetting(pm, cn, original.intValue())) {
+                    handled.add(key);
+                    restored++;
+                } else {
+                    failed++;                   // 保留条目，下次还能重试
+                    Log.w(TAG, "恢复失败：" + key + " -> " + describeSetting(original.intValue()));
+                }
+            }
+            if (!handled.isEmpty()) {
+                for (int i = 0; i < handled.size(); i++) {
+                    snapshot.remove(handled.get(i));
+                }
+                writeSnapshot(appContext, kind, snapshot);
+            }
+        }
+
+        if (restored == 0 && failed == 0) {
+            return OpResult.fail("没有需要恢复的组件（本页尚未做过改动）");
+        }
+        final StringBuilder sb = new StringBuilder();
+        sb.append("已恢复 ").append(restored).append(" 个组件的原始状态");
+        if (failed > 0) {
+            sb.append("，失败 ").append(failed).append(" 个");
+        }
+        if (dropped > 0) {
+            sb.append("（跳过 ").append(dropped).append(" 个已不存在的组件）");
+        }
+        return failed > 0 || restored == 0 ? OpResult.fail(sb.toString()) : OpResult.ok(sb.toString());
+    }
+
+    /** 组件是否还存在（先按 activity 找，再按 receiver 找；带 MATCH_DISABLED_COMPONENTS 才查得到已禁用的）。 */
+    private static boolean componentExists(PackageManager pm, ComponentName cn) {
+        try {
+            pm.getActivityInfo(cn, MATCH_DISABLED_COMPONENTS);
+            return true;
+        } catch (Throwable ignored) {
+            // 继续按 receiver 找
+        }
+        try {
+            pm.getReceiverInfo(cn, MATCH_DISABLED_COMPONENTS);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 状态统计（给 UI 顶部显示用）
+    // ------------------------------------------------------------------
+
+    /** 快照里记录了多少个组件（= 本 App 碰过的组件总数；0 表示「一键恢复」没什么可恢复的）。 */
+    public static int getSnapshotCount(Context context) {
+        final Context appContext = context.getApplicationContext();
+        return readSnapshot(appContext, KIND_BOOT).size()
+                + readSnapshot(appContext, KIND_LAUNCHER).size();
+    }
+
+    /** 当前「真的被改动」的组件数（快照有记录 且 当前 setting 与原始值不同）。 */
+    public static int getModifiedComponentCount(Context context) {
+        final Context appContext = context.getApplicationContext();
+        final PackageManager pm = appContext.getPackageManager();
+        int count = 0;
+        for (int kind = KIND_BOOT; kind <= KIND_LAUNCHER; kind++) {
+            final Map<String, Integer> snapshot = readSnapshot(appContext, kind);
+            for (Map.Entry<String, Integer> item : snapshot.entrySet()) {
+                final String key = item.getKey();
+                final Integer original = item.getValue();
+                if (key == null || original == null) {
+                    continue;
+                }
+                final ComponentName cn = ComponentName.unflattenFromString(key);
+                if (cn == null) {
+                    continue;
+                }
+                if (readSetting(pm, cn) != original.intValue()) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /** 把 setting 数值翻译成中文（详情对话框里显示）。 */
+    public static String describeSetting(int setting) {
+        switch (setting) {
+            case PackageManager.COMPONENT_ENABLED_STATE_ENABLED:
+                return "已启用";
+            case PackageManager.COMPONENT_ENABLED_STATE_DISABLED:
+                return "已禁用";
+            case PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER:
+                return "用户禁用";
+            case PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED:
+                return "禁用（首次使用前）";
+            case PackageManager.COMPONENT_ENABLED_STATE_DEFAULT:
+                return "默认";
+            case ORIGINAL_UNKNOWN:
+                return "未记录";
+            default:
+                return "未知(" + setting + ")";
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 快照读写（SharedPreferences + JSON）
+    // ------------------------------------------------------------------
+
+    /** 取 SharedPreferences（统一用 applicationContext，避免持有 Activity 引用）。 */
+    private static SharedPreferences prefs(Context appContext) {
+        return appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private static String snapshotKey(int kind) {
+        return kind == KIND_BOOT ? KEY_SNAPSHOT_BOOT : KEY_SNAPSHOT_LAUNCHER;
+    }
+
+    /**
+     * 读某个 kind 的原始状态快照：{ "包名/类名" : 原始 setting }。
+     *
+     * <p>解析失败按空快照处理（不让一段坏 JSON 把整个页面卡死）。</p>
+     */
+    private static Map<String, Integer> readSnapshot(Context appContext, int kind) {
+        final Map<String, Integer> result = new LinkedHashMap<>();
+        final String raw = prefs(appContext).getString(snapshotKey(kind), "");
+        if (raw == null || raw.isEmpty()) {
+            return result;
+        }
+        try {
+            final JSONObject json = new JSONObject(raw);
+            final Iterator<String> keys = json.keys();
+            while (keys.hasNext()) {
+                final String key = keys.next();
+                result.put(key, Integer.valueOf(json.optInt(key, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)));
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "快照解析失败，按空快照处理", t);
+            result.clear();
+        }
+        return result;
+    }
+
+    /**
+     * 写回快照。用 commit()（同步落盘）而不是 apply()：快照是「能不能还原」的唯一依据，
+     * 后台线程里同步写几百字节的代价可以忽略，换来的是进程被杀也不会丢。
+     */
+    private static void writeSnapshot(Context appContext, int kind, Map<String, Integer> snapshot) {
+        final JSONObject json = new JSONObject();
+        try {
+            for (Map.Entry<String, Integer> item : snapshot.entrySet()) {
+                if (item.getKey() != null && item.getValue() != null) {
+                    json.put(item.getKey(), item.getValue().intValue());
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "快照序列化失败", t);
+        }
+        prefs(appContext).edit().putString(snapshotKey(kind), json.toString()).commit();
+    }
+}

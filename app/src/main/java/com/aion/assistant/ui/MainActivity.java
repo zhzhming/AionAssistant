@@ -160,11 +160,14 @@ public class MainActivity extends ImmersiveBaseActivity {
         sys.add(new Feature("ⓘ", "系统信息", R.color.ios_purple, this::showSystemInfoDialog));
         sys.add(new Feature("♪", "媒体监听", R.color.ios_orange, this::openMedia));
         sys.add(new Feature("←", "悬浮返回键", R.color.ios_red, this::showBackKeyDialog));
+        sys.add(new Feature("☀", "显示调优", R.color.ios_teal, this::openDisplay));
         addSection(container, "系统控制", sys);
 
         List<Feature> apps = new ArrayList<>();
         apps.add(new Feature("▤", "应用管理", R.color.ios_indigo, this::openApps));
         apps.add(new Feature("▣", "本地商店", R.color.ios_green, this::openStore));
+        apps.add(new Feature("✔", "权限管理", R.color.ios_indigo, this::openPermissions));
+        apps.add(new Feature("⏻", "自启管理", R.color.ios_orange, this::openAutoStart));
         addSection(container, "应用", apps);
 
         List<Feature> tasks = new ArrayList<>();
@@ -270,6 +273,18 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     private void openMedia() {
         startActivity(new Intent(this, MediaActivity.class));
+    }
+
+    private void openDisplay() {
+        startActivity(new Intent(this, DisplayActivity.class));
+    }
+
+    private void openPermissions() {
+        startActivity(new Intent(this, PermissionsActivity.class));
+    }
+
+    private void openAutoStart() {
+        startActivity(new Intent(this, AutoStartActivity.class));
     }
 
 

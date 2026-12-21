@@ -1,0 +1,802 @@
+package com.aion.assistant.display;
+
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.res.Resources;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.util.Log;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 「显示调优」模块 —— 纯静态工具类，不持有 Context，不引第三方库。
+ *
+ * 覆盖四项系统设置（全部走 Settings API，不碰任何别的设置项）：
+ *
+ * 1. 沉浸模式（隐藏状态栏 / 导航栏）
+ *      Settings.Global  "policy_control"
+ *      开 → "immersive.full=*"（全局全屏沉浸）
+ *      关 → 把「开启前备份到 SharedPreferences 的原值」写回去（没有备份就写 ""）
+ *      —— 因为车机可能自带 policy_control 预设（比如导航时自动隐藏），
+ *         所以开启前必须先备份，支持一键恢复原值。
+ *
+ * 2. 屏幕旋转
+ *      Settings.System "accelerometer_rotation"（1 = 自动旋转，0 = 锁定）
+ *      Settings.System "user_rotation"（0=0° 1=90° 2=180° 3=270°）
+ *
+ * 3. 亮度
+ *      Settings.System "screen_brightness_mode"（1 = 自动亮度，0 = 手动）
+ *      Settings.System "screen_brightness"（0-255）
+ *      ⚠️ 车机亮度由厂商 sv 亮度服务按昼夜回写（日 12 / 夜 9），写后可能被立刻覆盖 ——
+ *         本模块所有写入都要「写后读回」，读回不一致就如实显示读回值，由界面提示「已被系统覆盖」。
+ *
+ * 4. 熄屏时间
+ *      Settings.System "screen_off_timeout"（毫秒）
+ *      预设五档：30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟
+ *
+ * 权限前提：本 App 以 sharedUserId=android.uid.system 的 system uid 运行，
+ * WRITE_SECURE_SETTINGS / WRITE_SETTINGS 直接生效。
+ * 兼容性兜底：Java 直写失败（个别 ROM 拦 Settings API）时，退回 shell 的 `settings put`
+ * —— 与 SystemTools 的既有做法一致：shell 一定在后台线程 fork + wait（带超时强杀），
+ * 完成后把结果 post 回主线程，绝不在主线程阻塞（避免 ANR）。
+ */
+public final class DisplayController {
+
+    private static final String TAG = "AionDisplay";
+
+    /** 工具类不允许实例化 */
+    private DisplayController() {
+    }
+
+    // =====================================================================
+    // 0. 公共常量
+    // =====================================================================
+
+    /** 沉浸模式在 Settings.Global 里的键名（AOSP 没有公开常量，用字面量） */
+    public static final String KEY_POLICY_CONTROL = "policy_control";
+    /** 「全局全屏沉浸」的取值：隐藏所有系统栏（状态栏 + 导航栏） */
+    public static final String IMMERSIVE_FULL = "immersive.full=*";
+
+    /** 用户手动旋转方向在 Settings.System 里的键名：0=0° 1=90° 2=180° 3=270° */
+    public static final String KEY_USER_ROTATION = "user_rotation";
+
+    /** 亮度取值范围（0-255） */
+    public static final int BRIGHTNESS_MIN = 0;
+    public static final int BRIGHTNESS_MAX = 255;
+    /** 亮度模式：手动 */
+    public static final int BRIGHTNESS_MODE_MANUAL = 0;
+    /** 亮度模式：自动 */
+    public static final int BRIGHTNESS_MODE_AUTO = 1;
+
+    /** 熄屏时间预设档位（毫秒）：30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟 */
+    public static final int[] SCREEN_OFF_OPTIONS = {30000, 60000, 120000, 300000, 600000};
+    /** 熄屏时间预设档位对应的界面文字（与 SCREEN_OFF_OPTIONS 一一对应） */
+    public static final String[] SCREEN_OFF_LABELS = {"30 秒", "1 分钟", "2 分钟", "5 分钟", "10 分钟"};
+    /** 熄屏时间读取失败时的默认值（1 分钟，AOSP 默认） */
+    public static final int DEFAULT_SCREEN_OFF_TIMEOUT = 60000;
+
+    /** 沉浸模式原值的备份（SharedPreferences 文件名 / 键名） */
+    private static final String PREFS_NAME = "aion_display";
+    /** 备份的 policy_control 原值（字符串，允许为空串） */
+    private static final String PREF_POLICY_BACKUP = "policy_control_backup";
+    /** 备份是否有效（用独立的布尔标记，这样「原值为空串」也能被区分出来） */
+    private static final String PREF_POLICY_BACKUP_VALID = "policy_control_backup_valid";
+
+    // =====================================================================
+    // 1. 沉浸模式（policy_control）
+    // =====================================================================
+
+    /**
+     * 读取 Settings.Global "policy_control" 的原始值。
+     * 系统里没这个键时返回空串（不用 null，方便界面直接显示）。
+     */
+    public static String readPolicyControl(Context context) {
+        if (context == null) {
+            return "";
+        }
+        try {
+            String value = Settings.Global.getString(context.getContentResolver(), KEY_POLICY_CONTROL);
+            return value == null ? "" : value;
+        } catch (Exception e) {
+            Log.w(TAG, "readPolicyControl 失败: " + e.getMessage());
+            return "";
+        }
+    }
+
+    /**
+     * 解析 policy_control 值，判断是否处于「全局全屏沉浸」。
+     *
+     * AOSP 语法：多个规则用逗号分隔，每条是 <mode>=<packages>，
+     * 例如 "immersive.full=*"、"immersive.status=*"、"immersive.navigation=*"、
+     * "immersive.full=com.tencent.auto:com.autonavi.x"。
+     * 这里只认 mode == "immersive.full" 且包名部分含 "*" 的情况。
+     */
+    public static boolean isImmersiveFull(Context context) {
+        return containsImmersiveFull(readPolicyControl(context));
+    }
+
+    /** 纯字符串判断（便于单元测试 / 复用）。 */
+    public static boolean containsImmersiveFull(String policyControl) {
+        if (policyControl == null || policyControl.isEmpty()) {
+            return false;
+        }
+        String[] rules = policyControl.split(",");
+        for (String rule : rules) {
+            if (rule == null) {
+                continue;
+            }
+            String item = rule.trim();
+            int eq = item.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String mode = item.substring(0, eq).trim();
+            String packages = item.substring(eq + 1).trim();
+            if ("immersive.full".equals(mode) && packages.contains("*")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 是否已经备份过 policy_control 的原值。 */
+    public static boolean hasPolicyBackup(Context context) {
+        return prefs(context).getBoolean(PREF_POLICY_BACKUP_VALID, false);
+    }
+
+    /**
+     * 读取备份的 policy_control 原值。
+     *
+     * @return 没有备份时返回 null；有备份时返回备份值（可能是空串）
+     */
+    public static String readPolicyBackup(Context context) {
+        if (context == null || !hasPolicyBackup(context)) {
+            return null;
+        }
+        return prefs(context).getString(PREF_POLICY_BACKUP, "");
+    }
+
+    /**
+     * 「恢复原值」之后 policy_control 应该等于什么 —— 界面拿它做写后读回校验。
+     * 没有备份时视为「清空」，返回空串。
+     */
+    public static String expectedPolicyAfterRestore(Context context) {
+        String backup = readPolicyBackup(context);
+        return backup == null ? "" : backup;
+    }
+
+    /** 把 policy_control 当前值备份进 SharedPreferences（空串也会被记录下来）。 */
+    private static void savePolicyBackup(Context context, String value) {
+        prefs(context).edit()
+                .putString(PREF_POLICY_BACKUP, value == null ? "" : value)
+                .putBoolean(PREF_POLICY_BACKUP_VALID, true)
+                .apply();
+    }
+
+    /** 清掉备份（本模块目前不使用，预留给「清空备份」类需求）。 */
+    public static void clearPolicyBackup(Context context) {
+        prefs(context).edit()
+                .remove(PREF_POLICY_BACKUP)
+                .putBoolean(PREF_POLICY_BACKUP_VALID, false)
+                .apply();
+    }
+
+    /**
+     * 开启沉浸模式：先备份原值，再写 "immersive.full=*"。
+     *
+     * 备份规则（重要）：
+     * - 当前值不是 "immersive.full=*" → 说明这是「别人的值」（车机预设 / 空），把它记成原值再写；
+     * - 当前值已经是 "immersive.full=*" → 是我们自己写的，绝不覆盖已有备份。
+     *
+     * 写入方式：Settings.Global.putString 直接写；失败才退回
+     * `settings put global policy_control 'immersive.full=*'`（后台线程）。
+     *
+     * @param callback 结果回调（主线程），可为 null
+     */
+    public static void enableImmersive(Context context, ResultCallback callback) {
+        if (context == null) {
+            notifyResult(callback, false);
+            return;
+        }
+        String current = readPolicyControl(context);
+        if (!IMMERSIVE_FULL.equals(current)) {
+            savePolicyBackup(context, current);
+        }
+        putGlobalString(context, KEY_POLICY_CONTROL, IMMERSIVE_FULL, callback);
+    }
+
+    /**
+     * 关闭沉浸模式：把备份的原值写回 policy_control。
+     * 没有备份时写空串（等价于「取消任何沉浸策略」）。
+     *
+     * 备份本身保留（下次再开时会按当时的值重新备份），方便用户来回切换。
+     *
+     * @param callback 结果回调（主线程），可为 null
+     */
+    public static void restorePolicyControl(Context context, ResultCallback callback) {
+        if (context == null) {
+            notifyResult(callback, false);
+            return;
+        }
+        String target = expectedPolicyAfterRestore(context);
+        putGlobalString(context, KEY_POLICY_CONTROL, target, callback);
+    }
+
+    /** 界面一句话说明当前 policy_control 是什么（空值用「（空）」表示，避免一片空白看不懂）。 */
+    public static String describePolicyControl(String policyControl) {
+        if (policyControl == null || policyControl.trim().isEmpty()) {
+            return "（空）";
+        }
+        return policyControl;
+    }
+
+    // =====================================================================
+    // 2. 屏幕旋转
+    // =====================================================================
+
+    /**
+     * 读「自动旋转」开关：Settings.System.ACCELEROMETER_ROTATION
+     * 1 = 开启（跟随重力传感器），0 = 关闭（锁定在 user_rotation 指定的方向）。
+     */
+    public static boolean isAutoRotateEnabled(Context context) {
+        return readSystemInt(context, Settings.System.ACCELEROMETER_ROTATION, 0) != 0;
+    }
+
+    /** 读「锁定方向」：user_rotation 0/1/2/3，对应 0°/90°/180°/270°。越界值会收敛到 0-3。 */
+    public static int readUserRotation(Context context) {
+        int value = readSystemInt(context, KEY_USER_ROTATION, 0);
+        return ((value % 4) + 4) % 4;
+    }
+
+    /** 把 user_rotation 的 0/1/2/3 转成界面文字："0°" / "90°" / "180°" / "270°"。 */
+    public static String rotationDegreesText(int rotation) {
+        switch (((rotation % 4) + 4) % 4) {
+            case 1:
+                return "90°";
+            case 2:
+                return "180°";
+            case 3:
+                return "270°";
+            case 0:
+            default:
+                return "0°";
+        }
+    }
+
+    /**
+     * 设置「自动旋转」开关。
+     * 写 Settings.System.putInt，失败则后台 shell：settings put system accelerometer_rotation 0/1
+     *
+     * @param callback 结果回调（主线程），可为 null
+     */
+    public static void setAutoRotateEnabled(Context context, boolean enabled,
+                                            ResultCallback callback) {
+        if (context == null) {
+            notifyResult(callback, false);
+            return;
+        }
+        final int value = enabled ? 1 : 0;
+        if (putSystemIntDirect(context, Settings.System.ACCELEROMETER_ROTATION, value)) {
+            notifySystemChanged(context, Settings.System.ACCELEROMETER_ROTATION);
+            notifyResult(callback, true);
+            return;
+        }
+        runShellAsync("settings put system " + Settings.System.ACCELEROMETER_ROTATION + " " + value,
+                callback);
+    }
+
+    /**
+     * 锁定屏幕方向：先关掉自动旋转（accelerometer_rotation = 0），再写 user_rotation。
+     *
+     * 顺序很关键：一定要先把 accelerometer_rotation 置 0，WindowManagerService 才会
+     * 采用 user_rotation 作为显示方向；如果两个值只写进去一个，方向不会变。
+     * 两项各自独立尝试直写，哪一项失败就只给哪一项排 shell 兜底，全部结束后回调一次。
+     *
+     * @param rotation 0/1/2/3（会自动收敛到 0-3）
+     * @param callback 结果回调（主线程），可为 null
+     */
+    public static void setUserRotationLocked(Context context, final int rotation,
+                                             final ResultCallback callback) {
+        if (context == null) {
+            notifyResult(callback, false);
+            return;
+        }
+        final int target = ((rotation % 4) + 4) % 4;
+
+        boolean autoOk = putSystemIntDirect(context, Settings.System.ACCELEROMETER_ROTATION, 0);
+        boolean rotationOk = putSystemIntDirect(context, KEY_USER_ROTATION, target);
+        notifySystemChanged(context, Settings.System.ACCELEROMETER_ROTATION);
+        notifySystemChanged(context, KEY_USER_ROTATION);
+
+        if (autoOk && rotationOk) {
+            // 两项都直写成功：同步回调，界面零延迟
+            notifyResult(callback, true);
+            return;
+        }
+
+        // 兜底的 shell 命令：只补写失败的那几项（用 ; 串起来一次执行）
+        StringBuilder cmd = new StringBuilder();
+        if (!autoOk) {
+            cmd.append("settings put system ")
+                    .append(Settings.System.ACCELEROMETER_ROTATION).append(" 0");
+        }
+        if (!rotationOk) {
+            if (cmd.length() > 0) {
+                cmd.append("; ");
+            }
+            cmd.append("settings put system ").append(KEY_USER_ROTATION).append(' ').append(target);
+        }
+        runShellAsync(cmd.toString(), callback);
+    }
+
+    // =====================================================================
+    // 3. 亮度
+    // =====================================================================
+
+    /** 读亮度模式：1 = 自动（screen_brightness_mode），0 = 手动。 */
+    public static int readBrightnessMode(Context context) {
+        return readSystemInt(context, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                BRIGHTNESS_MODE_MANUAL);
+    }
+
+    /** 是否处于自动亮度。 */
+    public static boolean isAutoBrightnessEnabled(Context context) {
+        return readBrightnessMode(context) == BRIGHTNESS_MODE_AUTO;
+    }
+
+    /**
+     * 读当前亮度（screen_brightness，0-255）。
+     * 车机上这个值常被厂商 sv 亮度服务按昼夜回写（日 12 / 夜 9），所以只信「读回来的值」。
+     */
+    public static int readBrightness(Context context) {
+        int value = readSystemInt(context, Settings.System.SCREEN_BRIGHTNESS, 128);
+        return clamp(value, BRIGHTNESS_MIN, BRIGHTNESS_MAX);
+    }
+
+    /**
+     * 读设备真实的亮度档位上限（只读，用于界面提示）。
+     *
+     * 标准 AOSP 是 0-255，但车机常改小（例如 0-15）。这里读系统资源
+     * config_screenBrightnessSettingMaximum，读不到就返回 255。
+     * 注意：本模块 SeekBar 仍按需求用 0-255，写进去的值由系统自行裁剪。
+     */
+    public static int readBrightnessMax() {
+        try {
+            Resources system = Resources.getSystem();
+            int id = system.getIdentifier("config_screenBrightnessSettingMaximum",
+                    "integer", "android");
+            if (id > 0) {
+                int max = system.getInteger(id);
+                if (max > 0) {
+                    return max;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "readBrightnessMax 失败: " + e.getMessage());
+        }
+        return BRIGHTNESS_MAX;
+    }
+
+    /**
+     * 设置「自动亮度」开关：写 screen_brightness_mode（1 自动 / 0 手动）。
+     *
+     * @param callback 结果回调（主线程），可为 null
+     */
+    public static void setAutoBrightnessEnabled(Context context, boolean auto,
+                                                ResultCallback callback) {
+        if (context == null) {
+            notifyResult(callback, false);
+            return;
+        }
+        final int mode = auto ? BRIGHTNESS_MODE_AUTO : BRIGHTNESS_MODE_MANUAL;
+        if (putSystemIntDirect(context, Settings.System.SCREEN_BRIGHTNESS_MODE, mode)) {
+            notifyBrightnessChanged(context);
+            notifyResult(callback, true);
+            return;
+        }
+        runShellAsync("settings put system " + Settings.System.SCREEN_BRIGHTNESS_MODE + " " + mode,
+                callback);
+    }
+
+    /**
+     * 手动设置亮度（0-255）。
+     *
+     * 做法与清风一致（也是 AOSP 的标准做法）：
+     * 1) 若当前是自动亮度，先把 screen_brightness_mode 关成 0（否则写的亮度不生效）；
+     * 2) 写 screen_brightness；
+     * 3) 主动 notifyChange —— 个别 ROM 不通知的话 PowerManagerService 收不到亮度变化。
+     *
+     * 任何一步直写失败都只给失败项排 shell 兜底，全部结束后回调一次。
+     * ⚠️ 车机的厂商亮度服务可能在这之后立刻回写（日 12 / 夜 9），
+     *    所以调用方必须「写后读回」校验，不一致就提示「已被系统覆盖」。
+     *
+     * @param value    目标亮度，越界会被收敛到 0-255
+     * @param callback 结果回调（主线程），可为 null
+     */
+    public static void setManualBrightness(Context context, int value, final ResultCallback callback) {
+        if (context == null) {
+            notifyResult(callback, false);
+            return;
+        }
+        final int target = clamp(value, BRIGHTNESS_MIN, BRIGHTNESS_MAX);
+
+        // 只有当前不是手动模式时才需要动 screen_brightness_mode，少写一次少一次风险
+        boolean modeOk = true;
+        if (readBrightnessMode(context) != BRIGHTNESS_MODE_MANUAL) {
+            modeOk = putSystemIntDirect(context, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    BRIGHTNESS_MODE_MANUAL);
+        }
+        boolean valueOk = putSystemIntDirect(context, Settings.System.SCREEN_BRIGHTNESS, target);
+        notifyBrightnessChanged(context);
+
+        if (modeOk && valueOk) {
+            notifyResult(callback, true);
+            return;
+        }
+
+        StringBuilder cmd = new StringBuilder();
+        if (!modeOk) {
+            cmd.append("settings put system ").append(Settings.System.SCREEN_BRIGHTNESS_MODE)
+                    .append(' ').append(BRIGHTNESS_MODE_MANUAL);
+        }
+        if (!valueOk) {
+            if (cmd.length() > 0) {
+                cmd.append("; ");
+            }
+            cmd.append("settings put system ").append(Settings.System.SCREEN_BRIGHTNESS)
+                    .append(' ').append(target);
+        }
+        runShellAsync(cmd.toString(), callback);
+    }
+
+    /** 主动通知亮度设置变了（Settings.System 的 URI），让系统重新读亮度。 */
+    private static void notifyBrightnessChanged(Context context) {
+        try {
+            ContentResolver cr = context.getContentResolver();
+            cr.notifyChange(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), null);
+            cr.notifyChange(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE), null);
+        } catch (Exception e) {
+            Log.w(TAG, "notifyBrightnessChanged 失败: " + e.getMessage());
+        }
+    }
+
+    /** 通知某个 Settings.System 键变化（旋转类用）。 */
+    private static void notifySystemChanged(Context context, String key) {
+        try {
+            context.getContentResolver().notifyChange(Settings.System.getUriFor(key), null);
+        } catch (Exception e) {
+            Log.w(TAG, "notifySystemChanged(" + key + ") 失败: " + e.getMessage());
+        }
+    }
+
+    // =====================================================================
+    // 4. 熄屏时间
+    // =====================================================================
+
+    /** 读熄屏时间（毫秒）。读不到时返回默认值 1 分钟。 */
+    public static int readScreenOffTimeout(Context context) {
+        return readSystemInt(context, Settings.System.SCREEN_OFF_TIMEOUT,
+                DEFAULT_SCREEN_OFF_TIMEOUT);
+    }
+
+    /**
+     * 写熄屏时间（毫秒）：Settings.System "screen_off_timeout"。
+     * 失败退回 shell：settings put system screen_off_timeout <ms>
+     *
+     * @param callback 结果回调（主线程），可为 null
+     */
+    public static void setScreenOffTimeout(Context context, int millis,
+                                           final ResultCallback callback) {
+        if (context == null || millis <= 0) {
+            notifyResult(callback, false);
+            return;
+        }
+        if (putSystemIntDirect(context, Settings.System.SCREEN_OFF_TIMEOUT, millis)) {
+            notifySystemChanged(context, Settings.System.SCREEN_OFF_TIMEOUT);
+            notifyResult(callback, true);
+            return;
+        }
+        runShellAsync("settings put system " + Settings.System.SCREEN_OFF_TIMEOUT + " " + millis,
+                callback);
+    }
+
+    /** 把毫秒格式化成界面文字：「30 秒」「1 分钟」「1 分 30 秒」等。 */
+    public static String formatTimeout(int millis) {
+        if (millis <= 0) {
+            return "未知";
+        }
+        int seconds = millis / 1000;
+        if (seconds < 60) {
+            return seconds + " 秒";
+        }
+        int minutes = seconds / 60;
+        int remainSeconds = seconds % 60;
+        if (remainSeconds == 0) {
+            return minutes + " 分钟";
+        }
+        return minutes + " 分 " + remainSeconds + " 秒";
+    }
+
+    /** 找到 millis 对应的预设档位下标；不是预设档位时返回 -1（界面就不高亮任何按钮）。 */
+    public static int findScreenOffOptionIndex(int millis) {
+        for (int i = 0; i < SCREEN_OFF_OPTIONS.length; i++) {
+            if (SCREEN_OFF_OPTIONS[i] == millis) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    // =====================================================================
+    // 5. 底层读写 / 兜底基础设施
+    // =====================================================================
+
+    /** 读一个 Settings.System 整数（异常时返回默认值，绝不把异常抛给界面）。 */
+    private static int readSystemInt(Context context, String key, int defaultValue) {
+        if (context == null) {
+            return defaultValue;
+        }
+        try {
+            return Settings.System.getInt(context.getContentResolver(), key, defaultValue);
+        } catch (Exception e) {
+            Log.w(TAG, "readSystemInt(" + key + ") 失败: " + e.getMessage());
+            return defaultValue;
+        }
+    }
+
+    /** Java 层直写一个 Settings.System 整数（同步、轻量）。返回 false 表示需要走 shell 兜底。 */
+    private static boolean putSystemIntDirect(Context context, String key, int value) {
+        try {
+            boolean ok = Settings.System.putInt(context.getContentResolver(), key, value);
+            if (!ok) {
+                Log.w(TAG, "putSystemIntDirect(" + key + "=" + value + ") 返回 false");
+            }
+            return ok;
+        } catch (Exception e) {
+            Log.w(TAG, "putSystemIntDirect(" + key + "=" + value + ") 异常: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** 写一个 Settings.Global 字符串；失败退回 shell。null 按空串处理。 */
+    private static void putGlobalString(Context context, String key, String value,
+                                        ResultCallback callback) {
+        final String target = value == null ? "" : value;
+        boolean ok = false;
+        try {
+            ok = Settings.Global.putString(context.getContentResolver(), key, target);
+            if (!ok) {
+                Log.w(TAG, "putGlobalString(" + key + "=" + target + ") 返回 false");
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "putGlobalString(" + key + "=" + target + ") 异常: " + e.getMessage());
+        }
+        if (ok) {
+            notifyResult(callback, true);
+            return;
+        }
+        // 兜底：settings put global policy_control 'immersive.full=*'（空值也要给个 ''）
+        runShellAsync("settings put global " + key + " " + shellQuote(target), callback);
+    }
+
+    /** 给 shell 命令做单引号转义（policy_control 的取值里有 = * , 等字符，必须引起来）。 */
+    private static String shellQuote(String value) {
+        if (value == null) {
+            return "''";
+        }
+        return "'" + value.replace("'", "'\\''") + "'";
+    }
+
+    /** int 收敛到 [min, max]。 */
+    private static int clamp(int value, int min, int max) {
+        if (value < min) {
+            return min;
+        }
+        return Math.min(value, max);
+    }
+
+    /** 取本模块专用的 SharedPreferences（用于备份 policy_control 原值）。 */
+    private static SharedPreferences prefs(Context context) {
+        return context.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    // =====================================================================
+    // 6. 异步 shell 兜底（与 SystemTools 同一套做法）
+    // =====================================================================
+    //
+    // 背景：Settings 写入被 ROM 拦截时，兜底手段是执行 `settings put ...`。
+    // 规则：主线程只提交任务；fork + waitFor 全部在后台守护线程完成（带超时强杀），
+    //       结果经主线程 Handler 投递回 UI 线程 —— 主线程绝不阻塞（避免 ANR）。
+    // =====================================================================
+
+    /** shell 兜底命令的超时时间：超时强杀子进程，避免被挂死的子进程拖住后台任务 */
+    private static final long SHELL_TIMEOUT_MS = 3000L;
+
+    /**
+     * 写入结果回调。
+     * 约定：回调保证运行在【主线程】，实现方可以直接操作 UI（Toast / 刷新控件）。
+     */
+    public interface ResultCallback {
+        /**
+         * @param success true 表示这次写入（Java 直写或 shell 兜底）最终成功
+         */
+        void onResult(boolean success);
+    }
+
+    /** 主线程 Handler（懒加载），只用于把 shell 兜底结果投递回 UI 线程 */
+    private static Handler sMainHandler;
+
+    /** shell 兜底专用单线程执行器（懒加载）：串行执行命令，守护线程，不阻止进程退出 */
+    private static ExecutorService sShellExecutor;
+
+    private static synchronized Handler mainHandler() {
+        if (sMainHandler == null) {
+            // 显式指定主线程 Looper，避免依赖已废弃的无参构造
+            sMainHandler = new Handler(Looper.getMainLooper());
+        }
+        return sMainHandler;
+    }
+
+    private static synchronized ExecutorService shellExecutor() {
+        if (sShellExecutor == null) {
+            sShellExecutor = Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "aion-display-shell");
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
+        return sShellExecutor;
+    }
+
+    /** 提交一条 shell 兜底命令到后台线程执行，结果回到主线程回调。 */
+    private static void runShellAsync(final String command, final ResultCallback callback) {
+        shellExecutor().execute(new Runnable() {
+            @Override
+            public void run() {
+                boolean ok = runShellBlocking(command, SHELL_TIMEOUT_MS);
+                notifyResult(callback, ok);
+            }
+        });
+    }
+
+    /** 把结果投递到主线程执行（当前已在主线程则直接执行）；callback 为 null 时什么都不做。 */
+    private static void notifyResult(final ResultCallback callback, final boolean success) {
+        if (callback == null) {
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            // 已经在主线程（例如 Java 直写成功的情况），直接回调，省一次 post
+            callback.onResult(success);
+        } else {
+            mainHandler().post(new Runnable() {
+                @Override
+                public void run() {
+                    callback.onResult(success);
+                }
+            });
+        }
+    }
+
+    /**
+     * 执行一条 shell 命令（仅作为 Settings 写入失败时的兜底手段），带超时强杀。
+     *
+     * 实现要点：
+     * - 【禁止主线程调用】：方法开头直接拒绝主线程调用，杜绝 fork + wait 卡 UI；
+     * - 解释器用绝对路径 "/system/bin/sh"，不依赖 PATH；
+     * - 阻塞的 process.waitFor() 放到独立线程里跑，本方法用 Thread.join(超时) 等它
+     *   （minSdk 24 没有 waitFor(超时, 单位)）；
+     * - 超时直接 process.destroy() 并按失败返回，子进程不会变僵尸或挂死。
+     * 用 java.lang.Process 全限定名，避免和 android.os.Process 冲突。
+     *
+     * @return true 表示命令在超时内结束且退出码为 0
+     */
+    private static boolean runShellBlocking(String command, long timeoutMs) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            Log.e(TAG, "runShellBlocking 被主线程调用，已拒绝执行: " + command);
+            return false;
+        }
+        java.lang.Process process = null;
+        try {
+            process = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", command});
+            // 不向子进程写输入，直接关掉输入管道
+            process.getOutputStream().close();
+
+            // 单独开线程做阻塞的 waitFor，当前线程只按超时 join
+            final java.lang.Process target = process;
+            final int[] exitCode = {-1};
+            Thread waiter = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        exitCode[0] = target.waitFor();
+                    } catch (InterruptedException e) {
+                        // 被打断就按失败处理（退出码保持 -1），并恢复中断标记
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }, "aion-display-shell-wait");
+            waiter.setDaemon(true);
+            waiter.start();
+            waiter.join(timeoutMs);
+
+            if (waiter.isAlive()) {
+                // 超时：强杀子进程，避免它挂死后把后台线程也一起拖住
+                Log.w(TAG, "runShellBlocking 超时(" + timeoutMs + "ms)，强制结束: " + command);
+                process.destroy();
+                return false;
+            }
+            if (exitCode[0] != 0) {
+                Log.w(TAG, "runShellBlocking 退出码 " + exitCode[0] + ": " + command);
+            }
+            return exitCode[0] == 0;
+        } catch (Exception e) {
+            Log.w(TAG, "runShellBlocking 异常: " + command + " -> " + e.getMessage());
+            return false;
+        } finally {
+            if (process != null) {
+                process.destroy();
+            }
+        }
+    }
+
+    // =====================================================================
+    // 7. 小工具：批量读取当前全部显示状态（界面一次刷新用）
+    // =====================================================================
+
+    /** 显示状态快照：界面刷新时一次性读出来，避免同一帧里反复查 Settings。 */
+    public static final class DisplayState {
+        /** policy_control 原始值（空串表示没设置） */
+        public final String policyControl;
+        /** 是否处于「immersive.full=*」全局全屏沉浸 */
+        public final boolean immersiveFull;
+        /** 备份的 policy_control 原值；没有备份时为 null */
+        public final String policyBackup;
+        /** 自动旋转是否开启 */
+        public final boolean autoRotate;
+        /** 锁定方向 0/1/2/3 */
+        public final int userRotation;
+        /** 亮度模式：1 自动 / 0 手动 */
+        public final int brightnessMode;
+        /** 当前亮度 0-255 */
+        public final int brightness;
+        /** 设备亮度档位上限（通常 255，车机可能是 15） */
+        public final int brightnessMax;
+        /** 熄屏时间（毫秒） */
+        public final int screenOffTimeout;
+
+        DisplayState(String policyControl, boolean immersiveFull, String policyBackup,
+                     boolean autoRotate, int userRotation, int brightnessMode, int brightness,
+                     int brightnessMax, int screenOffTimeout) {
+            this.policyControl = policyControl;
+            this.immersiveFull = immersiveFull;
+            this.policyBackup = policyBackup;
+            this.autoRotate = autoRotate;
+            this.userRotation = userRotation;
+            this.brightnessMode = brightnessMode;
+            this.brightness = brightness;
+            this.brightnessMax = brightnessMax;
+            this.screenOffTimeout = screenOffTimeout;
+        }
+    }
+
+    /** 读取当前全部显示相关设置（每次都实时读，不缓存 —— 厂商服务可能随时回写）。 */
+    public static DisplayState readState(Context context) {
+        String policy = readPolicyControl(context);
+        return new DisplayState(
+                policy,
+                containsImmersiveFull(policy),
+                readPolicyBackup(context),
+                isAutoRotateEnabled(context),
+                readUserRotation(context),
+                readBrightnessMode(context),
+                readBrightness(context),
+                readBrightnessMax(),
+                readScreenOffTimeout(context));
+    }
+
+}

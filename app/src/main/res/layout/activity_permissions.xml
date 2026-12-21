@@ -1,0 +1,244 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  权限管理页布局（横屏车机，iOS 风格）。
+  同一页里两个状态，由 PermissionsActivity 切 visibility：
+    ① 应用列表：顶部返回 + 大标题「权限管理」+ 筛选 / 数量胶囊；中间白卡片里一个 ListView（复用 item_app.xml）
+    ② 权限详情：顶部返回 + 应用名标题 + 摘要；下面应用信息卡 + 权限开关卡片（ScrollView 里动态塞 item_perm 行）
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/ios_bg"
+    android:orientation="vertical"
+    android:paddingStart="40dp"
+    android:paddingTop="28dp"
+    android:paddingEnd="40dp"
+    android:paddingBottom="28dp">
+
+    <!-- ============ 顶部标题区 ============ -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tv_back"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:paddingStart="18dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="10dp"
+            android:text="‹ 返回"
+            android:textColor="@color/ios_blue"
+            android:textSize="16sp" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="20dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="权限管理"
+                android:textColor="@color/ios_text"
+                android:textSize="34sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:ellipsize="middle"
+                android:maxLines="1"
+                android:text="运行时权限 · 悬浮窗 / 修改系统设置 / 安装未知来源"
+                android:textColor="@color/ios_subtext"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- 列表筛选开关：仅含有权限的应用 / 全部应用（详情页隐藏） -->
+        <TextView
+            android:id="@+id/tv_filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="8dp"
+            android:text="筛选：仅含权限"
+            android:textColor="@color/ios_blue"
+            android:textSize="13sp" />
+
+        <!-- 右侧数量 / 统计胶囊 -->
+        <TextView
+            android:id="@+id/tv_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:background="@drawable/bg_card"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="8dp"
+            android:text="扫描中…"
+            android:textColor="@color/ios_subtext"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- ============ ① 应用列表卡片 ============ -->
+    <FrameLayout
+        android:id="@+id/card_list"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="24dp"
+        android:layout_weight="1"
+        android:background="@drawable/bg_card"
+        android:clipToOutline="true"
+        android:elevation="8dp">
+
+        <ListView
+            android:id="@+id/lv_apps"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:divider="@color/ios_divider"
+            android:dividerHeight="0.5dp"
+            android:overScrollMode="never"
+            android:scrollbars="vertical" />
+
+        <!-- 后台扫描时的占位提示，加载完就隐藏 -->
+        <TextView
+            android:id="@+id/tv_loading"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:text="正在扫描已安装应用…"
+            android:textColor="@color/ios_subtext"
+            android:textSize="15sp" />
+    </FrameLayout>
+
+    <!-- ============ ② 权限详情（初始隐藏） ============ -->
+    <LinearLayout
+        android:id="@+id/detail_root"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="24dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <!-- 应用信息卡 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:elevation="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="20dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="14dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_detail_label"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/ios_text"
+                    android:textSize="21sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_detail_pkg"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="middle"
+                    android:maxLines="1"
+                    android:textColor="@color/ios_subtext"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tv_detail_stats"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textColor="@color/ios_text"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <!-- 系统 / 用户 / 关键系统应用 标记 -->
+            <TextView
+                android:id="@+id/tv_detail_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:background="@drawable/bg_card"
+                android:paddingStart="14dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="6dp"
+                android:text="用户应用"
+                android:textColor="@color/ios_green"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 权限开关卡片：白卡片 + ScrollView，行由代码从 item_perm.xml 动态添加 -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="16dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_card"
+            android:clipToOutline="true"
+            android:elevation="8dp">
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:overScrollMode="never"
+                android:scrollbars="vertical">
+
+                <LinearLayout
+                    android:id="@+id/ll_perm_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp" />
+            </ScrollView>
+
+            <!-- 没有任何可管理项时的占位提示 -->
+            <TextView
+                android:id="@+id/tv_perm_empty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:text="该应用没有可管理的权限"
+                android:textColor="@color/ios_subtext"
+                android:textSize="15sp"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+</LinearLayout>
