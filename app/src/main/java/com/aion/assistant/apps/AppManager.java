@@ -21,9 +21,12 @@ import java.io.InputStreamReader;
 import java.lang.reflect.Method;
 import java.text.Collator;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -47,6 +50,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  *       失败退回 {@code pm uninstall}。</li>
  * </ul>
  *
+ * <p>安全护栏：{@link #isCriticalSystemPackage(String)} 名单里的关键系统应用（SystemUI、设置、
+ * 电话、桌面、输入法…）在强制停止 / 清除数据 / 停用启用 / 卸载四个入口一律直接拒绝（返回失败的
+ * {@link OpResult}）。UI 层也会把这些按钮置灰，两处各拦一道，防止误操作把车机搞崩。</p>
+ *
  * <p>注意：所有方法都会抛异常的地方都已 try/catch，统一返回 {@link OpResult}，
  * 调用方只需把结果丢给 Toast 即可。</p>
  */
@@ -68,6 +75,67 @@ public final class AppManager {
      * 不用 packageName.hashCode()：同一个包连续两次卸载 requestCode 相同，会覆盖上一个 PendingIntent。
      */
     private static final AtomicInteger UNINSTALL_REQUEST_CODE = new AtomicInteger(1000);
+
+    /** 操作被保护策略拦下时统一用这句提示（UI 的置灰按钮 Toast 也引用它，保证文案一致） */
+    public static final String BLOCKED_MESSAGE = "关键系统应用，已禁止操作";
+
+    /**
+     * 关键系统应用黑名单（精确包名）。
+     *
+     * <p>这些包一停用 / 一清数据 / 一卸载，车机基本就废了：SystemUI 没了状态栏导航栏和
+     * 所有弹窗，Settings 没了设置入口，providers.settings 没了全局设置存储，phone /
+     * providers.telephony / server.telecom 挂了就没法打电话，launcher 没了就没桌面，
+     * 输入法没了就没法输字。所以一律禁止在本模块里对它们做任何操作。</p>
+     */
+    private static final Set<String> CRITICAL_SYSTEM_PACKAGES = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    "android",                          // framework 本体（framework-res.apk）
+                    "com.android.systemui",             // 状态栏 / 导航栏 / 通知栏
+                    "com.android.settings",             // 系统设置
+                    "com.android.providers.settings",   // 全局设置数据库
+                    "com.android.launcher3",            // 桌面（AOSP 8.1 默认 launcher）
+                    "com.android.inputmethod.latin",    // AOSP 输入法
+                    "com.android.phone",                // 电话（Telephony 入口）
+                    "com.android.providers.telephony",  // 短信 / 电话数据库
+                    "com.android.server.telecom"        // 通话服务
+            )));
+
+    /**
+     * 关键系统应用前缀规则：各家 ROM 的包名会有变体
+     * （com.android.launcher / launcher2 / launcher3、输入法 com.android.inputmethod.pinyin …），
+     * 用前缀兜住这些同族包。
+     */
+    private static final String[] CRITICAL_PACKAGE_PREFIXES = {
+            "com.android.launcher",             // 桌面系列
+            "com.android.inputmethod",          // 输入法系列
+            "com.android.systemui",             // 状态栏系列
+            "com.android.providers.settings",   // 设置存储系列
+            "com.android.providers.telephony",  // 通信数据系列
+            "com.android.server.telecom",       // 通话服务系列
+            "com.android.settings",             // 设置系列（含 settings.intelligence 之类插件）
+            "com.android.phone"                 // 电话系列
+    };
+
+    /**
+     * 判断某个包是否属于「关键系统应用」——即本模块禁止做任何操作的保护对象。
+     *
+     * <p>判断规则：先看 {@link #CRITICAL_SYSTEM_PACKAGES} 精确名单（Set.contains），
+     * 再按 {@link #CRITICAL_PACKAGE_PREFIXES} 前缀兜住同族变体包。</p>
+     */
+    public static boolean isCriticalSystemPackage(String packageName) {
+        if (packageName == null || packageName.isEmpty()) {
+            return false;
+        }
+        if (CRITICAL_SYSTEM_PACKAGES.contains(packageName)) {
+            return true;
+        }
+        for (int i = 0; i < CRITICAL_PACKAGE_PREFIXES.length; i++) {
+            if (packageName.startsWith(CRITICAL_PACKAGE_PREFIXES[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /** 纯静态工具类，禁止实例化 */
     private AppManager() {
@@ -241,6 +309,11 @@ public final class AppManager {
      * </ol>
      */
     public static OpResult forceStop(Context context, String packageName) {
+        // 安全护栏：关键系统应用一律拒绝
+        if (isCriticalSystemPackage(packageName)) {
+            Log.w(TAG, "拒绝强制停止关键系统应用: " + packageName);
+            return OpResult.fail(BLOCKED_MESSAGE);
+        }
         try {
             Context appContext = context.getApplicationContext();
             ActivityManager am = (ActivityManager) appContext.getSystemService(Context.ACTIVITY_SERVICE);
@@ -276,6 +349,11 @@ public final class AppManager {
      * 成功时 pm 会输出 "Success"。</p>
      */
     public static OpResult clearData(String packageName) {
+        // 安全护栏：关键系统应用一律拒绝
+        if (isCriticalSystemPackage(packageName)) {
+            Log.w(TAG, "拒绝清除关键系统应用数据: " + packageName);
+            return OpResult.fail(BLOCKED_MESSAGE);
+        }
         ShellResult r = execShell("pm clear " + shellQuote(packageName));
         String out = r.output.trim();
         Log.i(TAG, "pm clear " + packageName + " → exit=" + r.exitCode + " out=" + out);
@@ -300,6 +378,11 @@ public final class AppManager {
      * flags 传 0，与 pm 命令的行为保持一致。</p>
      */
     public static OpResult setEnabled(Context context, String packageName, boolean enable) {
+        // 安全护栏：关键系统应用一律拒绝（既不能停用也不能启用）
+        if (isCriticalSystemPackage(packageName)) {
+            Log.w(TAG, "拒绝停用/启用关键系统应用: " + packageName);
+            return OpResult.fail(BLOCKED_MESSAGE);
+        }
         try {
             PackageManager pm = context.getApplicationContext().getPackageManager();
             int newState = enable
@@ -354,6 +437,12 @@ public final class AppManager {
      */
     public static void uninstall(final Context context, final String packageName,
                                  final OpCallback callback) {
+        // 安全护栏：关键系统应用一律拒绝
+        if (isCriticalSystemPackage(packageName)) {
+            Log.w(TAG, "拒绝卸载关键系统应用: " + packageName);
+            deliverResult(callback, OpResult.fail(BLOCKED_MESSAGE));
+            return;
+        }
         final Context appContext = context.getApplicationContext();
         UninstallReceiver receiver = null;
         try {

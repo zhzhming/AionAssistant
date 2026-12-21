@@ -35,6 +35,15 @@ import java.util.List;
  * 里面列出包名、版本名/版本号、安装与更新时间、APK 大小、权限前若干条，
  * 底部是操作按钮：强制停止 / 清除数据 / 停用（启用）/ 卸载（仅非系统应用）。</p>
  *
+ * <p>安全护栏（防止误操作把车机搞崩）：</p>
+ * <ul>
+ *   <li>关键系统应用（{@link AppManager#isCriticalSystemPackage(String)}）：强制停止 / 清除数据 /
+ *       停用启用 / 卸载 四个按钮全部置灰，点击只弹「关键系统应用，已禁止操作」，不执行任何操作；</li>
+ *   <li>其它系统应用（isSystemApp 但不在关键名单）：停用/启用、清除数据 前多一个 ⚠ 二次确认框
+ *       「系统应用，操作可能影响车机稳定，确定继续？」；卸载按钮本来就不给系统应用；</li>
+ *   <li>用户应用：保持原有行为（清除数据 / 卸载二次确认，强制停止、停用启用一步到位）。</li>
+ * </ul>
+ *
  * <p>耗时工作（扫描应用列表、执行操作）全部丢后台线程，结果用主线程 Handler 回到 UI。</p>
  */
 public class AppsActivity extends AppCompatActivity {
@@ -162,37 +171,63 @@ public class AppsActivity extends AppCompatActivity {
                 .setNegativeButton("关闭", null)
                 .create();
 
+        // ---- 保护策略：关键系统应用（SystemUI / 设置 / 电话 / 桌面 / 输入法…）一律禁止操作 ----
+        final boolean critical = AppManager.isCriticalSystemPackage(app.getPackageName());
+        if (critical) {
+            // 先给一行醒目的说明，告诉用户为什么下面按钮是灰的
+            final TextView tvProtected = new TextView(this);
+            tvProtected.setText("⚠ 关键系统应用：为避免影响车机稳定，已禁止 强制停止 / 清除数据 / 停用 / 卸载");
+            tvProtected.setTextSize(13f);
+            tvProtected.setTextColor(ContextCompat.getColor(this, R.color.ios_orange));
+            tvProtected.setPadding(0, dp(10), 0, 0);
+            content.addView(tvProtected, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+
         // ---- 操作按钮：等 dialog 建好后再加，按钮回调里才能 dialog.dismiss() ----
         final LinearLayout buttonRow = new LinearLayout(this);
         buttonRow.setOrientation(LinearLayout.HORIZONTAL);
         buttonRow.setPadding(0, dp(14), 0, dp(4));
 
-        // 1) 强制停止
-        addActionButton(buttonRow, "强制停止", ContextCompat.getColor(this, R.color.ios_blue), v -> {
-            dialog.dismiss();
-            runOperation(() -> AppManager.forceStop(getApplicationContext(), app.getPackageName()));
-        });
-
-        // 2) 清除数据（不可撤销，先二次确认）
-        addActionButton(buttonRow, "清除数据", ContextCompat.getColor(this, R.color.ios_orange), v -> {
-            dialog.dismiss();
-            confirmDialog("清除数据",
-                    "将清除「" + app.getLabel() + "」的全部数据（等同恢复出厂设置），不可撤销。",
-                    () -> runOperation(() -> AppManager.clearData(app.getPackageName())));
-        });
-
-        // 3) 停用 / 启用：当前已停用就显示「启用」，否则显示「停用」
-        final boolean enable = app.isDisabled();
-        addActionButton(buttonRow, enable ? "启用" : "停用",
-                ContextCompat.getColor(this, R.color.ios_purple), v -> {
+        // 1) 强制停止（关键系统应用：按钮置灰，点了只提示）
+        addActionButton(buttonRow, "强制停止",
+                ContextCompat.getColor(this, R.color.ios_blue), critical, v -> {
                     dialog.dismiss();
-                    runOperation(() -> AppManager.setEnabled(
-                            getApplicationContext(), app.getPackageName(), enable));
+                    runOperation(() -> AppManager.forceStop(getApplicationContext(), app.getPackageName()));
                 });
 
-        // 4) 卸载：系统应用一般卸不掉，干脆不给按钮
+        // 2) 清除数据：不可撤销，先二次确认；
+        //    系统应用（不在关键名单里）确认文案前再加一句 ⚠ 稳定性警告
+        addActionButton(buttonRow, "清除数据",
+                ContextCompat.getColor(this, R.color.ios_orange), critical, v -> {
+                    dialog.dismiss();
+                    confirmDialog(app.isSystemApp() ? "⚠ 清除系统应用数据" : "清除数据",
+                            withSystemWarning(app,
+                                    "将清除「" + app.getLabel() + "」的全部数据（等同恢复出厂设置），不可撤销。"),
+                            () -> runOperation(() -> AppManager.clearData(app.getPackageName())));
+                });
+
+        // 3) 停用 / 启用：当前已停用就显示「启用」，否则显示「停用」；
+        //    系统应用（不在关键名单里）要过 ⚠ 二次确认，用户应用维持原来的一步直操作
+        final boolean enable = app.isDisabled();
+        addActionButton(buttonRow, enable ? "启用" : "停用",
+                ContextCompat.getColor(this, R.color.ios_purple), critical, v -> {
+                    dialog.dismiss();
+                    final Runnable action = () -> runOperation(() -> AppManager.setEnabled(
+                            getApplicationContext(), app.getPackageName(), enable));
+                    if (app.isSystemApp()) {
+                        confirmDialog("⚠ " + (enable ? "启用" : "停用") + "系统应用",
+                                withSystemWarning(app, "将对「" + app.getLabel() + "」执行"
+                                        + (enable ? "启用" : "停用") + "操作。"),
+                                action);
+                    } else {
+                        action.run();
+                    }
+                });
+
+        // 4) 卸载：系统应用一般卸不掉，干脆不给按钮（关键系统应用都是系统应用，同样没有这个按钮）
         if (!app.isSystemApp()) {
-            addActionButton(buttonRow, "卸载", Color.parseColor("#FF3B30"), v -> {
+            addActionButton(buttonRow, "卸载", Color.parseColor("#FF3B30"), critical, v -> {
                 dialog.dismiss();
                 confirmDialog("卸载应用",
                         "确定卸载「" + app.getLabel() + "」？",
@@ -204,6 +239,17 @@ public class AppsActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         dialog.show();
+    }
+
+    /**
+     * 确认框文案：系统应用（不在关键保护名单里）要在最前面加一句 ⚠ 稳定性警告；
+     * 用户应用原样返回。
+     */
+    private String withSystemWarning(InstalledApp app, String detail) {
+        if (app.isSystemApp()) {
+            return "⚠ 系统应用，操作可能影响车机稳定，确定继续？\n\n" + detail;
+        }
+        return detail;
     }
 
     /** 详情文本：包名 / 类型 / 版本 / 状态 / 安装时间 / 更新时间 / APK 大小 / 路径 / 权限前若干条。 */
@@ -243,8 +289,12 @@ public class AppsActivity extends AppCompatActivity {
     /**
      * 往按钮行里加一个「胶囊按钮」。
      * 用 TextView + bg_card（白底细边框圆角）做成 iOS 风格按钮，省掉新的 drawable 文件。
+     *
+     * @param textColor 正常状态下的文字颜色
+     * @param blocked   true = 该操作被保护策略禁止（关键系统应用）：按钮置灰并降透明度，
+     *                  点击只弹 toast「关键系统应用，已禁止操作」，绝不执行实际操作
      */
-    private void addActionButton(LinearLayout row, String text, int textColor,
+    private void addActionButton(LinearLayout row, String text, int textColor, boolean blocked,
                                  View.OnClickListener listener) {
         TextView button = new TextView(this);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -253,13 +303,21 @@ public class AppsActivity extends AppCompatActivity {
         button.setLayoutParams(lp);
         button.setBackgroundResource(R.drawable.bg_card);
         button.setText(text);
-        button.setTextColor(textColor);
         button.setTextSize(14f);
         button.setGravity(Gravity.CENTER);
         button.setPadding(dp(4), dp(10), dp(4), dp(10));
         button.setClickable(true);
         button.setFocusable(true);
-        button.setOnClickListener(listener);
+        if (blocked) {
+            // 置灰 + 半透明；点击只给提示，不执行操作（AppManager 那边还有第二道拦截）
+            button.setTextColor(ContextCompat.getColor(this, R.color.ios_subtext));
+            button.setAlpha(0.55f);
+            button.setOnClickListener(v -> Toast.makeText(AppsActivity.this,
+                    AppManager.BLOCKED_MESSAGE, Toast.LENGTH_SHORT).show());
+        } else {
+            button.setTextColor(textColor);
+            button.setOnClickListener(listener);
+        }
         row.addView(button);
     }
 
