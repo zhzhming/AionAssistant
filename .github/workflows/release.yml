@@ -25,11 +25,14 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: ''   # 跳过默认安装已废弃的 tools 包
 
       - name: Install Android platform & build-tools
         run: |
           sdkmanager "platforms;android-31" "build-tools;30.0.3" > /dev/null
           echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/build-tools/"
 
       - name: Build release APK (unsigned)
         run: |
