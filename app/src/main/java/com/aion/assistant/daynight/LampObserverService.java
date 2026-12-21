@@ -28,8 +28,8 @@ import android.util.Log;
  *     系统写入该值时立即收到 onChange 并检查，延迟通常在毫秒级；
  *  2) 兜底轮询：亮屏 30 秒 / 灭屏 60 秒一次（部分 ROM 不 notify 时仍能跟上），
  *     屏幕亮灭时立即校验一次并切换轮询间隔；
- *  3) 只有车灯状态真正变化时才调用 DayNightController.applyByLamp() 发广播，
- *     避免重复给高德发送相同模式。
+ *  3) 昼夜状态变化、亮屏唤醒、或距上次发送 >=60 秒时发广播（周期重申，
+ *     覆盖高德晚启动 / 休眠唤醒错过广播的场景）。
  *
  * Android 8.0+ 后台服务限制：必须用 startForegroundService() 启动，并在服务创建后
  * 5 秒内调用 startForeground()；这里通过 NotificationChannel 发布常驻低优先级通知。
@@ -52,6 +52,10 @@ public class LampObserverService extends Service {
 
     /** 上一次已处理的车机昼夜状态（1=夜间, 0=日间）；-1 表示尚未初始化，首次检查必然应用一次 */
     private int lastNight = -1;
+    /** 上次实际发送昼夜广播的时间（elapsedRealtime）；状态未变时距此 >=60s 也重申一次 */
+    private long lastSentAt = 0L;
+    /** 状态未变时的周期重申间隔：高德晚启动错过广播时，靠它在 1 分钟内补上 */
+    private static final long REASSERT_INTERVAL_MS = 60_000L;
     private boolean observerRegistered = false;
     private boolean screenReceiverRegistered = false;
 
@@ -61,7 +65,7 @@ public class LampObserverService extends Service {
     private final Runnable pollRunnable = new Runnable() {
         @Override
         public void run() {
-            checkNow();
+            checkNow(false);
         }
     };
 
@@ -69,7 +73,15 @@ public class LampObserverService extends Service {
     private final Runnable checkRunnable = new Runnable() {
         @Override
         public void run() {
-            checkNow();
+            checkNow(false);
+        }
+    };
+
+    /** 强制重发检查任务（亮屏 / 服务被重新拉起时：状态没变也立即重申当前模式） */
+    private final Runnable forceCheckRunnable = new Runnable() {
+        @Override
+        public void run() {
+            checkNow(true);
         }
     };
 
@@ -98,7 +110,9 @@ public class LampObserverService extends Service {
             String action = intent == null ? null : intent.getAction();
             Log.d(TAG, "screen state changed: " + action);
             handler.removeCallbacks(checkRunnable);
-            handler.post(checkRunnable);
+            handler.removeCallbacks(forceCheckRunnable);
+            // 亮屏多半是休眠唤醒（不走开机广播）：强制重申，补上唤醒期间错过的切换
+            handler.post(Intent.ACTION_SCREEN_ON.equals(action) ? forceCheckRunnable : checkRunnable);
         }
     };
 
@@ -132,10 +146,11 @@ public class LampObserverService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.i(TAG, "onStartCommand");
-        // 防止重复 start 导致多个检查/轮询任务叠加
+        // 防止重复 start 导致多个检查/轮询任务叠加；被重新拉起时强制重申一次
         handler.removeCallbacks(checkRunnable);
+        handler.removeCallbacks(forceCheckRunnable);
         handler.removeCallbacks(pollRunnable);
-        handler.post(checkRunnable);
+        handler.post(forceCheckRunnable);
         // 被系统杀死后自动重建；与开机自启开关配合
         return START_STICKY;
     }
@@ -151,8 +166,11 @@ public class LampObserverService extends Service {
         handler.post(checkRunnable);
     }
 
-    /** 核心检查逻辑：开关判断 → 读车机昼夜 → 变化才发广播 → 排下一次兜底轮询 */
-    private void checkNow() {
+    /**
+     * 核心检查逻辑：开关判断 → 读车机昼夜 → 变化/强制/距上次发送 >=60s 时发广播 → 排下一次轮询。
+     * 只在变化时发会漏掉「高德晚启动、服务被休眠杀掉后唤醒」等错过广播的场景，故加周期重申。
+     */
+    private void checkNow(boolean force) {
         handler.removeCallbacks(pollRunnable);
         if (!DayNightController.isAutoFollowEnabled(this)) {
             Log.i(TAG, "auto follow disabled, stop service");
@@ -162,9 +180,14 @@ public class LampObserverService extends Service {
 
         // v0.3.5：跟随车机昼夜设置（Configuration.uiMode / ui_night_mode），不看车灯
         int current = DayNightController.isSystemNight(this) ? 1 : 0;
-        if (current != lastNight) {
-            Log.i(TAG, "system night changed: " + lastNight + " -> " + current);
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean changed = current != lastNight;
+        boolean reassert = now - lastSentAt >= REASSERT_INTERVAL_MS;
+        if (changed || force || reassert) {
+            Log.i(TAG, "send day/night: night=" + current + " changed=" + changed
+                    + " force=" + force + " reassert=" + reassert);
             lastNight = current;
+            lastSentAt = now;
             DayNightController.applyBySystem(this);
         }
         scheduleNextPoll();
@@ -273,6 +296,7 @@ public class LampObserverService extends Service {
     public void onDestroy() {
         Log.i(TAG, "onDestroy");
         handler.removeCallbacks(checkRunnable);
+        handler.removeCallbacks(forceCheckRunnable);
         handler.removeCallbacks(pollRunnable);
         unregisterLampObserver();
         unregisterScreenReceiver();

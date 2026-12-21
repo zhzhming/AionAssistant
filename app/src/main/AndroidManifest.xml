@@ -84,13 +84,16 @@
             </intent-filter>
         </receiver>
 
-        <!-- 昼夜自动跟随：开机后按开关状态启动车灯监听前台服务 -->
+        <!-- 昼夜自动跟随：开机/解锁/时间变化后按开关状态启动昼夜监听前台服务并补发 -->
         <receiver
             android:name=".daynight.LampBootReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.USER_PRESENT" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
 

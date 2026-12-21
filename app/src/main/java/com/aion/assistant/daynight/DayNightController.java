@@ -45,8 +45,9 @@ public final class DayNightController {
     private static final String AMAP_PACKAGE = "com.autonavi.amapauto";
     /** 高德车机版备用包名（部分 ROM / 版本改过包名），主包不存在时使用 */
     private static final String AMAP_PACKAGE_BACKUP = "com.autonavi.amapautp";
-    /** 开机重试发广播的延时：0 / 3 / 8 / 15 秒（等高德进程起来） */
-    private static final long[] BOOT_RETRY_DELAYS_MS = {0L, 3000L, 8000L, 15000L};
+    /** 开机重试发广播的延时：0 / 3 / 8 / 15 / 30 / 60 / 120 秒（等高德进程起来，晚启动也覆盖） */
+    private static final long[] BOOT_RETRY_DELAYS_MS =
+            {0L, 3000L, 8000L, 15000L, 30000L, 60000L, 120000L};
     /** 高德协议固定 KEY_TYPE 值 */
     private static final int KEY_TYPE = 10048;
     /** 高德协议昼夜模式 extra 名 */
@@ -287,7 +288,7 @@ public final class DayNightController {
     }
 
     /**
-     * 开机后重试补发昼夜广播：0 / 3 / 8 / 15 秒各发一次，等高德导航进程起来。
+     * 开机后重试补发昼夜广播：0 / 3 / 8 / 15 / 30 / 60 / 120 秒各发一次，等高德导航进程起来。
      * 每次都重新读车机当前昼夜状态（applyBySystem），不破坏现有 ui_night_mode / 车灯逻辑。
      * 由 BootReceiver / LampBootReceiver 在开机时调用即可（本次不改这些模块）。
      */

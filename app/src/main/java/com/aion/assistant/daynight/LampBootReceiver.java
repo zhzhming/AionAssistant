@@ -25,9 +25,14 @@ public class LampBootReceiver extends BroadcastReceiver {
             return;
         }
         String action = intent.getAction();
+        // 休眠唤醒不走 BOOT_COMPLETED，服务还可能已被杀：解锁/亮屏后解锁/时间变化
+        // 这几个隐式广播豁免 action 也用来把服务拉回来并补发（Android 8+ 可静态注册）
         if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
                 && !Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
-                && !Intent.ACTION_USER_UNLOCKED.equals(action)) {
+                && !Intent.ACTION_USER_UNLOCKED.equals(action)
+                && !Intent.ACTION_USER_PRESENT.equals(action)
+                && !Intent.ACTION_TIME_CHANGED.equals(action)
+                && !Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
             return;
         }
         if (!DayNightController.isAutoFollowEnabled(context)) {
@@ -36,5 +41,10 @@ public class LampBootReceiver extends BroadcastReceiver {
         }
         Log.i(TAG, "auto follow enabled, start LampObserverService on " + action);
         LampObserverService.start(context);
+        try {
+            DayNightController.scheduleBootRetries(context);
+        } catch (Throwable t) {
+            Log.w(TAG, "scheduleBootRetries failed: " + t);
+        }
     }
 }
