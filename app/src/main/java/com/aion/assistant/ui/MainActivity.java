@@ -168,8 +168,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         apps.add(new Feature("▤", "应用管理", R.color.ios_indigo, this::openApps));
         apps.add(new Feature("▣", "本地商店", R.color.ios_green, this::openStore));
         apps.add(new Feature("✔", "权限管理", R.color.ios_indigo, this::openPermissions));
-        apps.add(new Feature("⏻", "自启管理", R.color.ios_orange, this::openAutoStart));
-        apps.add(new Feature("🧹", "后台管理", R.color.ios_teal, this::openTaskMgr));
+        apps.add(new Feature("⟳", "自启管理", R.color.ios_orange, this::openAutoStart));
+        apps.add(new Feature("✕", "后台管理", R.color.ios_teal, this::openTaskMgr));
         addSection(container, "应用", apps);
 
         List<Feature> tasks = new ArrayList<>();

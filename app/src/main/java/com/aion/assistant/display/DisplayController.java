@@ -15,14 +15,16 @@ import java.util.concurrent.Executors;
 /**
  * 「显示调优」模块 —— 纯静态工具类，不持有 Context，不引第三方库。
  *
- * 覆盖四项系统设置（全部走 Settings API，不碰任何别的设置项）：
+ * 覆盖四项系统设置（只动系统设置里必要的项，沉浸模式不再是系统级设置）：
  *
- * 1. 沉浸模式（隐藏状态栏 / 导航栏）
- *      Settings.Global  "policy_control"
- *      开 → "immersive.full=*"（全局全屏沉浸）
- *      关 → 把「开启前备份到 SharedPreferences 的原值」写回去（没有备份就写 ""）
- *      —— 因为车机可能自带 policy_control 预设（比如导航时自动隐藏），
- *         所以开启前必须先备份，支持一键恢复原值。
+ * 1. 沉浸模式（v0.5.1：App 内粘性沉浸，不写全局 policy_control）
+ *      开 → 只写本 App 的 SharedPreferences 标记 app_immersive_enabled=true，
+ *           由 ImmersiveBaseActivity 套 IMMERSIVE_STICKY | HIDE_NAVIGATION | FULLSCREEN，
+ *           从屏幕底部上滑临时显示系统栏，约 2 秒自动隐藏；退出 App 系统栏自然恢复。
+ *      关 → 清掉标记，Activity 恢复 SYSTEM_UI_FLAG_VISIBLE；
+ *           同时兼容清理历史版本遗留的 policy_control 值（不再写全局沉浸）。
+ *      —— v0.5.0 写全局 "immersive.full=*" 会把 App 自己的开关按钮一起藏死（死锁），
+ *         所以这里从根上不再写全局 policy_control。
  *
  * 2. 屏幕旋转
  *      Settings.System "accelerometer_rotation"（1 = 自动旋转，0 = 锁定）
@@ -85,10 +87,25 @@ public final class DisplayController {
     private static final String PREF_POLICY_BACKUP = "policy_control_backup";
     /** 备份是否有效（用独立的布尔标记，这样「原值为空串」也能被区分出来） */
     private static final String PREF_POLICY_BACKUP_VALID = "policy_control_backup_valid";
+    /** v0.5.1：App 内沉浸开关标记（只影响本 App 的 Activity，不写系统全局） */
+    private static final String PREF_APP_IMMERSIVE_ENABLED = "app_immersive_enabled";
 
     // =====================================================================
-    // 1. 沉浸模式（policy_control）
+    // 1. 沉浸模式（v0.5.1：App 内 View 级 sticky，不再写全局 policy_control）
     // =====================================================================
+
+    /** 读取 App 内沉浸开关（ImmersiveBaseActivity 据此决定是否套 sticky flags）。 */
+    public static boolean isAppImmersiveEnabled(Context context) {
+        return context != null && prefs(context).getBoolean(PREF_APP_IMMERSIVE_ENABLED, false);
+    }
+
+    /** 直接写 App 内沉浸标记（同步、无副作用；Activity 在 onResume 时读取）。 */
+    private static void setAppImmersiveEnabled(Context context, boolean enabled) {
+        if (context == null) {
+            return;
+        }
+        prefs(context).edit().putBoolean(PREF_APP_IMMERSIVE_ENABLED, enabled).apply();
+    }
 
     /**
      * 读取 Settings.Global "policy_control" 的原始值。
@@ -186,14 +203,11 @@ public final class DisplayController {
     }
 
     /**
-     * 开启沉浸模式：先备份原值，再写 "immersive.full=*"。
+     * 开启 App 内沉浸模式（v0.5.1）。
      *
-     * 备份规则（重要）：
-     * - 当前值不是 "immersive.full=*" → 说明这是「别人的值」（车机预设 / 空），把它记成原值再写；
-     * - 当前值已经是 "immersive.full=*" → 是我们自己写的，绝不覆盖已有备份。
-     *
-     * 写入方式：Settings.Global.putString 直接写；失败才退回
-     * `settings put global policy_control 'immersive.full=*'`（后台线程）。
+     * 只写本 App 的 SharedPreferences 标记，绝不写全局 Settings.Global policy_control：
+     * 沉浸只在本 App 的 Activity View 上生效，用户随时能上滑呼出系统栏 / 点开关关闭 /
+     * 退出 App 自动恢复，不会再出现 v0.5.0 那种把自己的开关都藏死的死锁。
      *
      * @param callback 结果回调（主线程），可为 null
      */
@@ -202,18 +216,24 @@ public final class DisplayController {
             notifyResult(callback, false);
             return;
         }
-        String current = readPolicyControl(context);
-        if (!IMMERSIVE_FULL.equals(current)) {
-            savePolicyBackup(context, current);
+        setAppImmersiveEnabled(context, true);
+        // 兼容清理历史版本遗留的全局沉浸值（不再写沉浸，只做清理）。
+        clearLegacyPolicyControl(context, callback);
+    }
+
+    /** 清理历史版本写下的全局 policy_control 沉浸值（如果有备份就恢复原值，否则清空）。 */
+    private static void clearLegacyPolicyControl(Context context, ResultCallback callback) {
+        if (!containsImmersiveFull(readPolicyControl(context))) {
+            notifyResult(callback, true);
+            return;
         }
-        putGlobalString(context, KEY_POLICY_CONTROL, IMMERSIVE_FULL, callback);
+        // 有备份时恢复备份值，没备份时写空串（等价于取消任何沉浸策略）。
+        putGlobalString(context, KEY_POLICY_CONTROL, expectedPolicyAfterRestore(context), callback);
     }
 
     /**
-     * 关闭沉浸模式：把备份的原值写回 policy_control。
-     * 没有备份时写空串（等价于「取消任何沉浸策略」）。
-     *
-     * 备份本身保留（下次再开时会按当时的值重新备份），方便用户来回切换。
+     * 关闭沉浸模式（v0.5.1）：清掉 App 内标记（Activity 恢复 SYSTEM_UI_FLAG_VISIBLE），
+     * 并兼容清理历史版本遗留的全局 policy_control 沉浸值。
      *
      * @param callback 结果回调（主线程），可为 null
      */
@@ -222,8 +242,8 @@ public final class DisplayController {
             notifyResult(callback, false);
             return;
         }
-        String target = expectedPolicyAfterRestore(context);
-        putGlobalString(context, KEY_POLICY_CONTROL, target, callback);
+        setAppImmersiveEnabled(context, false);
+        clearLegacyPolicyControl(context, callback);
     }
 
     /** 界面一句话说明当前 policy_control 是什么（空值用「（空）」表示，避免一片空白看不懂）。 */

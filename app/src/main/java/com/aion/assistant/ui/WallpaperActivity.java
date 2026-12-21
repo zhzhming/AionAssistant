@@ -1,18 +1,12 @@
 package com.aion.assistant.ui;
 
-import android.app.Activity;
-import android.content.ContentResolver;
-import android.content.Intent;
-import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Color;
 import android.graphics.Matrix;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
-import android.provider.MediaStore;
 import android.util.Log;
+import android.view.View;
 import android.widget.CompoundButton;
 import android.widget.ImageView;
 import android.widget.SeekBar;
@@ -33,23 +27,23 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 车机壁纸设置页：总开关 + 预览裁剪 + 本地图源选择。
+ * 车机壁纸设置页：总开关 + 预览裁剪 + 内置壁纸 / 本地图源选择。
  *
- * <p>只从本地文件选取（/sdcard/Wallpapers、/sdcard/Pictures 递归扫描），
- * 不联网、不做付费/激活/在线商城/局域网 HTTP。
+ * <p>图源只从应用内文件浏览器选（6 张代码生成的内置壁纸 + 递归扫描
+ * /sdcard/Wallpapers、/sdcard/Pictures、/sdcard/Download），不依赖系统文件
+ * 管理器 / 图库，不联网、不做付费/激活/在线商城/局域网 HTTP。
  * 业务逻辑在 wallpaper 包内，本页只负责 UI 读写 prefs 与触发切换。</p>
  */
 public class WallpaperActivity extends ImmersiveBaseActivity {
 
     private static final String TAG = "AionWallpaper";
-    private static final int REQUEST_PICK_DAY = 1001;
-    private static final int REQUEST_PICK_NIGHT = 1002;
 
     private SwitchCompat swEnabled;
     private TextView tvState;
     private TextView tvDayPath;
     private TextView tvNightPath;
     private TextView tvCropValues;
+    private TextView tvEmptyHint;
     private ImageView ivPreview;
     private SeekBar sbFocusX;
     private SeekBar sbFocusY;
@@ -68,6 +62,7 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
         tvDayPath = findViewById(R.id.tv_day_path);
         tvNightPath = findViewById(R.id.tv_night_path);
         tvCropValues = findViewById(R.id.tv_crop_values);
+        tvEmptyHint = findViewById(R.id.tv_empty_hint);
         ivPreview = findViewById(R.id.iv_preview);
         sbFocusX = findViewById(R.id.sb_focus_x);
         sbFocusY = findViewById(R.id.sb_focus_y);
@@ -118,10 +113,8 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
             }
         });
 
-        tvDayPath.setOnClickListener(v ->
-                startActivityForResult(buildPickerIntent(), REQUEST_PICK_DAY));
-        tvNightPath.setOnClickListener(v ->
-                startActivityForResult(buildPickerIntent(), REQUEST_PICK_NIGHT));
+        tvDayPath.setOnClickListener(v -> showPicker(true));
+        tvNightPath.setOnClickListener(v -> showPicker(false));
 
         findViewById(R.id.tv_refresh).setOnClickListener(v -> {
             WallpaperController.applyCurrent(this);
@@ -179,59 +172,24 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
     }
 
     // -----------------------------------------------------------------
-    // 图源选择：系统文件选择器（限定本地，不联网）
+    // 图源选择：应用内文件浏览器（不依赖任何外部 App）
     // -----------------------------------------------------------------
 
-    private Intent buildPickerIntent() {
-        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-        intent.setType("*/*");
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        return Intent.createChooser(intent, "选择本地壁纸（Wallpapers / Pictures）");
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
-            return;
-        }
-        Uri uri = data.getData();
-        String path = resolvePath(uri);
-        if (path == null || path.length() == 0) {
-            toast("无法解析文件路径，请从 /sdcard/Wallpapers 或 /sdcard/Pictures 选择");
-            return;
-        }
-        boolean video = path.toLowerCase(Locale.US).endsWith(".mp4");
-        if (requestCode == REQUEST_PICK_DAY) {
-            WallpaperPrefs.setDayPath(this, path);
-            WallpaperPrefs.setDayVideo(this, video);
-        } else if (requestCode == REQUEST_PICK_NIGHT) {
-            WallpaperPrefs.setNightPath(this, path);
-            WallpaperPrefs.setNightVideo(this, video);
-        }
-        loadPreview(path);
-        WallpaperController.applyCurrent(this);
-        refreshAll();
-    }
-
-    /** 把 content:// 或 file:// 转成真实路径；只接受本地文件路径。 */
-    private String resolvePath(Uri uri) {
-        if ("file".equals(uri.getScheme())) {
-            return uri.getPath();
-        }
-        String[] projection = {MediaStore.Images.Media.DATA};
-        ContentResolver cr = getContentResolver();
-        try (Cursor cursor = cr.query(uri, projection, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                int idx = cursor.getColumnIndex(MediaStore.Images.Media.DATA);
-                if (idx >= 0) {
-                    return cursor.getString(idx);
-                }
+    private void showPicker(final boolean day) {
+        WallpaperPickerDialog.show(this, day, path -> {
+            boolean video = path.toLowerCase(Locale.US).endsWith(".mp4");
+            if (day) {
+                WallpaperPrefs.setDayPath(this, path);
+                WallpaperPrefs.setDayVideo(this, video);
+            } else {
+                WallpaperPrefs.setNightPath(this, path);
+                WallpaperPrefs.setNightVideo(this, video);
             }
-        } catch (Throwable t) {
-            Log.w(TAG, "resolvePath failed: " + t);
-        }
-        return uri.getPath();
+            loadPreview(path);
+            WallpaperController.applyCurrent(this);
+            refreshAll();
+            toast("已选择" + (day ? "日间" : "夜间") + "壁纸：" + new File(path).getName());
+        });
     }
 
     // -----------------------------------------------------------------
@@ -252,8 +210,12 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
 
         tvDayPath.setText(describePath(WallpaperPrefs.getDayPath(this), WallpaperPrefs.isDayVideo(this)));
         tvNightPath.setText(describePath(WallpaperPrefs.getNightPath(this), WallpaperPrefs.isNightVideo(this)));
+        String previewPath = currentPreviewPath();
+        // 空状态引导：没有图源时预览区叠提示，不再是一片黑
+        boolean empty = previewPath == null || previewPath.length() == 0;
+        tvEmptyHint.setVisibility(empty ? View.VISIBLE : View.GONE);
         updateCropUi();
-        loadPreview(currentPreviewPath());
+        loadPreview(previewPath);
     }
 
     private String describePath(String path, boolean video) {
@@ -323,15 +285,15 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
     }
 
     /**
-     * 本地图源枚举（供用户确认有哪些可选；选择走 ACTION_GET_CONTENT，
-     * 这里的方法给未来「列表直选」复用，不触发全盘扫描）。
-     * 只递归 /sdcard/Wallpapers 与 /sdcard/Pictures。
+     * 本地图源枚举（内置壁纸由 WallpaperPickerDialog 单独置顶加入）。
+     * 递归 /sdcard/Wallpapers、/sdcard/Pictures 与 /sdcard/Download。
      */
     static List<File> listLocalWallpapers() {
         List<File> result = new ArrayList<>();
         String[] roots = {
                 new File(Environment.getExternalStorageDirectory(), "Wallpapers").getAbsolutePath(),
-                new File(Environment.getExternalStorageDirectory(), "Pictures").getAbsolutePath()
+                new File(Environment.getExternalStorageDirectory(), "Pictures").getAbsolutePath(),
+                new File(Environment.getExternalStorageDirectory(), "Download").getAbsolutePath()
         };
         List<String> exts = Arrays.asList(".jpg", ".jpeg", ".png", ".bmp", ".webp", ".mp4");
         for (String root : roots) {

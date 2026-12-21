@@ -1,21 +1,49 @@
 package com.aion.assistant.ui;
 
 import android.os.Bundle;
+import android.os.Handler;
 import android.view.View;
 import android.view.Window;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.aion.assistant.display.DisplayController;
+
 /**
- * 沉浸全屏基类：所有页面统一套用 SYSTEM_UI_FLAG 六件套（隐藏状态栏/导航栏 + sticky 沉浸）。
+ * 沉浸全屏基类：v0.5.1 起，沉浸改成「app 内粘性沉浸（immersive sticky）」。
  *
  * 背景（2026-12-21 车机实测）：
  *  - v0.3.4 只在 MainActivity 里 setSystemUiVisibility；点开子页面（系统工具等）后
  *    flags 丢失 → 车机底部栏/状态栏会重新冒出来，显示不稳定。
- *  - 现在所有 Activity 都继承本类：onCreate 与 onWindowFocusChanged 各应用一次 flags，
- *    切来切去都是全屏。
+ *  - v0.5.0 的显示调优开关写全局 Settings.Global policy_control="immersive.full=*"，
+ *    连 App 自己的开关按钮都被藏掉，用户退不出来（死锁）。
+ *  - v0.5.1：不再碰全局 policy_control，改用 View 级 flags + SharedPreferences 标记，
+ *    沉浸只在 App 内生效：从屏幕底部上滑临时显示系统栏，约 2 秒后自动隐藏；
+ *    退出 App / 关掉开关，系统栏立刻恢复，绝不死锁。
  */
 public class ImmersiveBaseActivity extends AppCompatActivity {
+
+    /** 上滑显示系统栏后，隔多久重新套上 sticky flags（保证 2 秒自动隐藏） */
+    private static final long REHIDE_DELAY_MS = 2000L;
+
+    /** 粘性沉浸 flags：上滑临时显示上下系统栏，随后自动隐藏（Android 4.4+ 标准行为）。 */
+    private static final int IMMERSIVE_FLAGS = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+
+    /** 轻量的主线程 Handler：只用来做「2 秒后重新隐藏」这一次延时。 */
+    private final Handler uiHandler = new Handler();
+
+    /** 延时重隐任务：粘性沉浸默认 2-3 秒自动隐藏，这里精确收敛到 2 秒。 */
+    private final Runnable rehideRunnable = new Runnable() {
+        @Override
+        public void run() {
+            applyImmersiveFullscreen();
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -31,17 +59,40 @@ public class ImmersiveBaseActivity extends AppCompatActivity {
         }
     }
 
-    /** 全部页面统一用的沉浸全屏 flags。 */
-    private static final int IMMERSIVE_FLAGS = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-            | View.SYSTEM_UI_FLAG_FULLSCREEN
-            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyImmersiveFullscreen();
+    }
 
+    @Override
+    protected void onPause() {
+        uiHandler.removeCallbacks(rehideRunnable);
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        uiHandler.removeCallbacks(rehideRunnable);
+        super.onDestroy();
+    }
+
+    /**
+     * 按用户开关决定当前页面是否沉浸：
+     * - 开启 → 套 sticky flags（App 内全屏，上滑临时显示系统栏，2 秒后自动隐）；
+     * - 关闭 → SYSTEM_UI_FLAG_VISIBLE，状态栏 / 导航栏立刻回来。
+     */
     protected void applyImmersiveFullscreen() {
         View decor = getWindow().getDecorView();
-        decor.setSystemUiVisibility(IMMERSIVE_FLAGS);
+        if (DisplayController.isAppImmersiveEnabled(this)) {
+            decor.setSystemUiVisibility(IMMERSIVE_FLAGS);
+            // 系统 sticky 自动隐藏通常 2-3 秒；这里补一个 2 秒定时重新套 flags。
+            uiHandler.removeCallbacks(rehideRunnable);
+            uiHandler.postDelayed(rehideRunnable, REHIDE_DELAY_MS);
+        } else {
+            uiHandler.removeCallbacks(rehideRunnable);
+            decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        }
     }
 
     /**
