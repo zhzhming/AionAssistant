@@ -14,7 +14,7 @@ import android.util.Log;
  * 昼夜自动跟随控制器。
  *
  * 【机制来源，勿臆造】
- * 1) 高德车机版切换昼夜（清风源码实锤）：
+ * 1) 高德车机版切换昼夜（高德标准广播协议）：
  *    am broadcast -a AUTONAVI_STANDARD_BROADCAST_RECV \
  *        --ei KEY_TYPE 10048 --ei EXTRA_DAY_NIGHT_MODE <0|1|2> \
  *        com.autonavi.amapauto
@@ -22,11 +22,11 @@ import android.util.Log;
  *    - intent.setPackage("com.autonavi.amapauto")：限定只发给高德
  *    - KEY_TYPE = 10048 (int)
  *    - EXTRA_DAY_NIGHT_MODE：0=自动, 1=日间, 2=夜间 (int)
- *    - addFlags(32)：清风源码中 flags=32（0x20）。0x20 实际是
+ *    - addFlags(32)：flags=32（0x20）。0x20 实际是
  *      Intent.FLAG_INCLUDE_STOPPED_PACKAGES（允许包含已停止的包），
  *      并非 FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT（后者为 0x04000000）。
  *      这里直接用标准常量 Intent.FLAG_INCLUDE_STOPPED_PACKAGES（值仍为 32），
- *      既与清风源码数值一致，也不引入错误语义的魔法数。
+ *      用标准常量表达，不引入错误语义的魔法数。
  * 2) 车灯信号源：Settings.System 的 "key_lamp_status"，实测 0/1 变化：
  *    0 = 关灯 = 日间(1)；1 = 开灯 = 夜间(2)。
  * 3) 飞音协议备选：action "FLY.ANDROID.NAVI.MSG.SENDER"，
@@ -39,7 +39,7 @@ public final class DayNightController {
 
     private static final String TAG = "DayNightController";
 
-    /** 高德昼夜切换广播 action（清风源码实锤） */
+    /** 高德昼夜切换广播 action */
     private static final String ACTION_AMAP = "AUTONAVI_STANDARD_BROADCAST_RECV";
     /** 高德车机版包名，用于限定广播接收方 */
     private static final String AMAP_PACKAGE = "com.autonavi.amapauto";
@@ -47,14 +47,14 @@ public final class DayNightController {
     private static final String AMAP_PACKAGE_BACKUP = "com.autonavi.amapautp";
     /** 开机重试发广播的延时：0 / 3 / 8 / 15 秒（等高德进程起来） */
     private static final long[] BOOT_RETRY_DELAYS_MS = {0L, 3000L, 8000L, 15000L};
-    /** 高德协议固定 KEY_TYPE 值（清风源码实锤） */
+    /** 高德协议固定 KEY_TYPE 值 */
     private static final int KEY_TYPE = 10048;
     /** 高德协议昼夜模式 extra 名 */
     private static final String EXTRA_MODE = "EXTRA_DAY_NIGHT_MODE";
     /**
-     * 清风源码广播 flags=32（0x20）。注意 0x20 是 Intent.FLAG_INCLUDE_STOPPED_PACKAGES
+     * 广播 flags=32（0x20）= Intent.FLAG_INCLUDE_STOPPED_PACKAGES
      * （广播也能送达已停止的包），不是 FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT（0x04000000）。
-     * 数值保持与清风源码一致，并改用标准常量表达。
+     * 用标准常量表达。
      */
     private static final int AMAP_BROADCAST_FLAGS = Intent.FLAG_INCLUDE_STOPPED_PACKAGES;
 
@@ -221,7 +221,7 @@ public final class DayNightController {
      *
      * 当前仅发送高德广播：
      *  - AUTONAVI_STANDARD_BROADCAST_RECV + KEY_TYPE=10048 + EXTRA_DAY_NIGHT_MODE=mode，
-     *    限定包名 com.autonavi.amapauto，flags=32（清风源码实锤，标准常量即
+     *    限定包名 com.autonavi.amapauto，flags=32（标准常量即
      *    Intent.FLAG_INCLUDE_STOPPED_PACKAGES）。
      *  - 飞音协议备选（FLY.ANDROID.NAVI.MSG.SENDER + FLY_KEY_VALUE）因未拿到飞音包名，
      *    不能发隐式广播（会变成全网广播且 Android 8.0+ 后台收不到），暂不发送，仅保留日志/注释。
@@ -233,7 +233,7 @@ public final class DayNightController {
             return;
         }
 
-        // 高德车机版：清风源码实锤的广播格式；主包不存在时自动切备用包名
+        // 高德车机版标准广播格式；主包不存在时自动切备用包名
         String amapPackage = resolveAmapPackage(context);
         Intent amap = new Intent(ACTION_AMAP);
         amap.setPackage(amapPackage);

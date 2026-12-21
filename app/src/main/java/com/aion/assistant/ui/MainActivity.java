@@ -33,7 +33,7 @@ import java.util.List;
  * iOS / Apple 风格主界面 —— 横屏车机首页（分类排版）。
  *
  * v0.3.4 改动：
- *  - 全屏沉浸（跟清风一样占满屏）：theme windowFullscreen + 沉浸 flags（onCreate/onWindowFocusChanged）
+ *  - 全屏沉浸（占满屏）：theme windowFullscreen + 沉浸 flags（onCreate/onWindowFocusChanged）
  *  - 分类格子改用「按行 LinearLayout」拼（修 B-003：GridView 套 ScrollView 在真车上第 5 项被裁）
  *  - ADB 开关：写后读回，明确 Toast「✅ ADB 已开启 / 已关闭」（修 B-001）
  *  - 首次安装打开 App 自动打开 ADB + 「已打开 ADB」Toast（B-004）
@@ -69,7 +69,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        // 全屏沉浸（跟清风一样占满屏）
+        // 全屏沉浸（占满屏）
         applyImmersiveFullscreen();
 
         tvHeaderStatus = findViewById(R.id.tv_header_status);

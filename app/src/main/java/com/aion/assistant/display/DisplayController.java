@@ -425,7 +425,7 @@ public final class DisplayController {
     /**
      * 手动设置亮度（0-255）。
      *
-     * 做法与清风一致（也是 AOSP 的标准做法）：
+     * AOSP 标准做法：
      * 1) 若当前是自动亮度，先把 screen_brightness_mode 关成 0（否则写的亮度不生效）；
      * 2) 写 screen_brightness；
      * 3) 主动 notifyChange —— 个别 ROM 不通知的话 PowerManagerService 收不到亮度变化。

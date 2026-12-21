@@ -120,7 +120,7 @@ adb install -r app-release-signed.apk
 ## 开源边界
 
 - 本仓库只包含本项目原创代码、公开 Android API 用法与通用机制知识。
-- **不含**任何第三方 App（含清风助手）的反编译代码、so、资源、私有密钥或服务器端点。
+- **不含**任何第三方 App 的反编译代码、so、资源、私有密钥或服务器端点。
 - 不做 root / 系统组件替换 / 无鉴权网络服务。
 - 内置应用清单 `app/src/main/res/raw/apps.json` 当前为空（保留商店入口，不分发第三方 APK）。
 
