@@ -3,15 +3,15 @@ package com.aion.assistant.ui;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.BaseAdapter;
-import android.widget.GridView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -32,18 +32,22 @@ import java.util.List;
 /**
  * iOS / Apple 风格主界面 —— 横屏车机首页（分类排版）。
  *
- * 三个分类：
- *  - 系统控制：ADB 开关 / 系统工具 / 系统信息
- *  - 应用：应用管理 / 本地商店
- *  - 任务与终端：开机任务 / Shell 终端
- *
- * 注意：昼夜自动跟随已改为「后台隐藏」功能（默认开启、无 UI 入口），
- * 由 onCreate 自动拉起 LampObserverService。
+ * v0.3.4 改动：
+ *  - 全屏沉浸（跟清风一样占满屏）：theme windowFullscreen + 沉浸 flags（onCreate/onWindowFocusChanged）
+ *  - 分类格子改用「按行 LinearLayout」拼（修 B-003：GridView 套 ScrollView 在真车上第 5 项被裁）
+ *  - ADB 开关：写后读回，明确 Toast「✅ ADB 已开启 / 已关闭」（修 B-001）
+ *  - 首次安装打开 App 自动打开 ADB + 「已打开 ADB」Toast（B-004）
+ *  - 回到车机主页：系统控制里加「⌂ 回主页」入口；MainActivity 双击返回键退到车机主页
  */
 public class MainActivity extends AppCompatActivity {
 
+    private static final String PREFS_NAME = "aion_assistant_prefs";
+    private static final String KEY_FIRST_ADB_DONE = "first_adb_auto_done";
+    private static final long DOUBLE_BACK_INTERVAL_MS = 2000L;
+
     private TextView tvHeaderStatus;
     private TextView tvAdbSummary;
+    private long lastBackTime = 0L;
 
     /** 一个功能入口 */
     private static class Feature {
@@ -65,8 +69,14 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        // 全屏沉浸（跟清风一样占满屏）
+        applyImmersiveFullscreen();
+
         tvHeaderStatus = findViewById(R.id.tv_header_status);
         tvAdbSummary = findViewById(R.id.tv_adb_summary);
+
+        // B-004：首次安装后第一次打开 App → 自动打开 ADB +「已打开 ADB」Toast（约 2 秒）
+        autoEnableAdbOnFirstRun();
 
         // 昼夜自动跟随：后台隐藏服务，无 UI 入口；App 启动时自动拉起（默认开启）
         if (DayNightController.isAutoFollowEnabled(this)) {
@@ -81,9 +91,72 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
-    protected void onResume() {
-        super.onResume();
-        refreshAdbStatus();
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyImmersiveFullscreen();
+        }
+    }
+
+    /** 沉浸全屏：隐藏状态栏/导航栏，内容铺满（车机顶部 SystemUI 状态栏可隐藏；底部空调栏为 OEM 悬浮层无法隐藏）。 */
+    private void applyImmersiveFullscreen() {
+        View decor = getWindow().getDecorView();
+        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        decor.setSystemUiVisibility(flags);
+    }
+
+    /**
+     * B-004：首次安装后第一次打开 App 自动把 ADB 打开，Toast「已打开 ADB」（LENGTH_SHORT ≈ 2 秒）；
+     * 只做一次（SharedPreferences 标记），之后由用户自己用「ADB 开关」控制。
+     */
+    private void autoEnableAdbOnFirstRun() {
+        SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (sp.getBoolean(KEY_FIRST_ADB_DONE, false)) {
+            return;
+        }
+        AdbController.enableAdb(this);
+        int now = AdbController.readAdbEnabled(this);
+        if (now == 1) {
+            Toast.makeText(this, "已打开 ADB", Toast.LENGTH_SHORT).show();
+            sp.edit().putBoolean(KEY_FIRST_ADB_DONE, true).apply();
+            refreshAdbStatusLater();
+        } else {
+            Toast.makeText(this, "自动打开 ADB 失败（adb_enabled=" + now + "）", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void refreshAdbStatusLater() {
+        getWindow().getDecorView().post(this::refreshAdbStatus);
+    }
+
+    @Override
+    public void onBackPressed() {
+        // 双击返回键：2 秒内再按一次 → 回原车机主页（退出本 App）
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastBackTime < DOUBLE_BACK_INTERVAL_MS) {
+            lastBackTime = 0L;
+            goHome();
+        } else {
+            lastBackTime = now;
+            Toast.makeText(this, "再按一次返回车机主页", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** 回到原车机主页（桌面 launcher）。 */
+    private void goHome() {
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN);
+            home.addCategory(Intent.CATEGORY_HOME);
+            home.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(home);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法回主页：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
     }
 
     /** 按分类构建首页功能块。 */
@@ -97,6 +170,7 @@ public class MainActivity extends AppCompatActivity {
         sys.add(new Feature("ⓘ", "系统信息", R.color.ios_purple, this::showSystemInfoDialog));
         sys.add(new Feature("♪", "媒体监听", R.color.ios_orange, this::openMedia));
         sys.add(new Feature("←", "返回键", R.color.ios_red, this::showBackKeyDialog));
+        sys.add(new Feature("⌂", "回主页", R.color.ios_indigo, this::goHome));
         addSection(container, "系统控制", sys);
 
         List<Feature> apps = new ArrayList<>();
@@ -110,7 +184,11 @@ public class MainActivity extends AppCompatActivity {
         addSection(container, "任务与终端", tasks);
     }
 
-    /** 添加一个分类卡片（标题 + 4 列 GridView）。 */
+    /**
+     * 添加一个分类卡片（标题 + 4 列图标行）。
+     * v0.3.4：不再用 GridView（它在 ScrollView 里 wrap_content 测量不稳，真车上第 5 项被裁掉 = B-003），
+     * 改成按行 LinearLayout 拼，每行最多 4 个格子（weight 均分）。
+     */
     private void addSection(LinearLayout container, String title, List<Feature> features) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -129,20 +207,72 @@ public class MainActivity extends AppCompatActivity {
         tv.setTypeface(null, Typeface.BOLD);
         card.addView(tv);
 
-        GridView gv = new GridView(this);
-        gv.setNumColumns(4);
-        gv.setHorizontalSpacing(dp(16));
-        gv.setVerticalSpacing(dp(16));
-        gv.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        gv.setVerticalScrollBarEnabled(false);
-        gv.setAdapter(new FeatureAdapter(this, features));
-        gv.setOnItemClickListener((parent, view, position, id) -> features.get(position).action.run());
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        glp.topMargin = dp(12);
-        card.addView(gv, glp);
+        final int columns = 4;
+        for (int start = 0; start < features.size(); start += columns) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = (start == 0) ? dp(12) : dp(16);
+            row.setLayoutParams(rlp);
+
+            for (int col = 0; col < columns; col++) {
+                final int idx = start + col;
+                if (idx < features.size()) {
+                    final Feature f = features.get(idx);
+                    View cell = buildCell(f);
+                    LinearLayout.LayoutParams ccl = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                    cell.setLayoutParams(ccl);
+                    cell.setOnClickListener(v -> f.action.run());
+                    row.addView(cell);
+                } else {
+                    // 占位，让不足 4 个的行保持列对齐
+                    View spacer = new View(this);
+                    spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+                    row.addView(spacer);
+                }
+            }
+            card.addView(row);
+        }
 
         container.addView(card);
+    }
+
+    /** 单个功能格子：彩色圆角图标块（96dp）+ 白色符号 + 下方标题。 */
+    private View buildCell(Feature f) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(8, 8, 8, 8);
+
+        TextView icon = new TextView(this);
+        int size = dp(96);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(size, size);
+        ip.gravity = Gravity.CENTER_HORIZONTAL;
+        icon.setLayoutParams(ip);
+        icon.setGravity(Gravity.CENTER);
+        icon.setTextColor(0xFFFFFFFF);
+        icon.setTextSize(40f);
+        icon.setText(f.symbol);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(ContextCompat.getColor(this, f.colorRes));
+        gd.setCornerRadius(dp(22));
+        icon.setBackground(gd);
+
+        TextView label = new TextView(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        label.setLayoutParams(lp);
+        label.setTextColor(ContextCompat.getColor(this, R.color.ios_text));
+        label.setTextSize(15f);
+        label.setGravity(Gravity.CENTER);
+        label.setText(f.title);
+
+        cell.addView(icon);
+        cell.addView(label);
+        return cell;
     }
 
     private void openTools() {
@@ -183,9 +313,9 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** ADB 对话框：显示真实状态并提供打开/关闭按钮，操作后读回刷新。 */
+    /** ADB 对话框：显示真实状态并提供打开/关闭按钮；写后读回，明确提示成功/失败（B-001）。 */
     private void showAdbDialog() {
-        int enabled = AdbController.readAdbEnabled(this);
+        final int enabled = AdbController.readAdbEnabled(this);
         String port = AdbController.readTcpPort(this);
         String portText = port == null || port.isEmpty() ? "未设置" : port;
         String message = "adb_enabled = " + enabled + (enabled == 1 ? "（开启）" : "（关闭）")
@@ -196,12 +326,22 @@ public class MainActivity extends AppCompatActivity {
                 .setMessage(message)
                 .setNeutralButton("刷新状态", null)
                 .setPositiveButton(enabled == 1 ? "关闭 ADB" : "打开 ADB", (dialog, which) -> {
-                    boolean ok = enabled == 1
-                            ? AdbController.disableAdb(this)
-                            : AdbController.enableAdb(this);
-                    Toast.makeText(this,
-                            ok ? "指令已写入，正在读回确认" : "操作失败（权限不足？）",
-                            Toast.LENGTH_SHORT).show();
+                    final boolean wantEnable = (enabled != 1);
+                    if (wantEnable) {
+                        AdbController.enableAdb(this);
+                    } else {
+                        AdbController.disableAdb(this);
+                    }
+                    final int now = AdbController.readAdbEnabled(this);
+                    if (now == (wantEnable ? 1 : 0)) {
+                        Toast.makeText(this,
+                                wantEnable ? "✅ ADB 已开启" : "✅ ADB 已关闭",
+                                Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this,
+                                "❌ 写入未生效（当前 adb_enabled=" + now + "）",
+                                Toast.LENGTH_LONG).show();
+                    }
                     refreshAdbStatus();
                 })
                 .setNegativeButton("取消", null)
@@ -248,88 +388,5 @@ public class MainActivity extends AppCompatActivity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    /** 网格适配器：彩色圆角图标块 + 白色符号 + 标题文字。 */
-    private static class FeatureAdapter extends BaseAdapter {
-        private final Context context;
-        private final List<Feature> data;
-
-        FeatureAdapter(Context context, List<Feature> data) {
-            this.context = context;
-            this.data = data;
-        }
-
-        @Override
-        public int getCount() {
-            return data.size();
-        }
-
-        @Override
-        public Object getItem(int position) {
-            return data.get(position);
-        }
-
-        @Override
-        public long getItemId(int position) {
-            return position;
-        }
-
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            LinearLayout cell;
-            if (convertView instanceof LinearLayout) {
-                cell = (LinearLayout) convertView;
-            } else {
-                cell = buildCell();
-            }
-            Feature f = data.get(position);
-            TextView icon = (TextView) cell.getChildAt(0);
-            TextView label = (TextView) cell.getChildAt(1);
-            icon.setText(f.symbol);
-            GradientDrawable gd = new GradientDrawable();
-            gd.setColor(ContextCompat.getColor(context, f.colorRes));
-            gd.setCornerRadius(dp(22));
-            icon.setBackground(gd);
-            label.setText(f.title);
-            return cell;
-        }
-
-        private LinearLayout buildCell() {
-            LinearLayout cell = new LinearLayout(context);
-            cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setGravity(Gravity.CENTER_HORIZONTAL);
-            cell.setPadding(8, 8, 8, 8);
-
-            TextView icon = new TextView(context);
-            int size = dp(96);
-            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(size, size);
-            ip.gravity = Gravity.CENTER_HORIZONTAL;
-            icon.setLayoutParams(ip);
-            icon.setGravity(Gravity.CENTER);
-            icon.setTextColor(0xFFFFFFFF);
-            icon.setTextSize(40f);
-            icon.setPadding(0, 0, 0, 4);
-
-            TextView label = new TextView(context);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(12);
-            lp.gravity = Gravity.CENTER_HORIZONTAL;
-            label.setLayoutParams(lp);
-            label.setTextColor(ContextCompat.getColor(context, R.color.ios_text));
-            label.setTextSize(15f);
-            label.setGravity(Gravity.CENTER);
-
-            cell.addView(icon);
-            cell.addView(label);
-            return cell;
-        }
-
-        private int dp(int value) {
-            float density = context.getResources().getDisplayMetrics().density;
-            return Math.round(value * density);
-        }
     }
 }

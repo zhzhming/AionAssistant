@@ -8,6 +8,8 @@
         <item name="colorAccent">@color/ios_blue</item>
         <item name="android:windowBackground">@color/ios_bg</item>
         <item name="android:textColorPrimary">@color/ios_text</item>
+        <!-- v0.3.4 全屏：隐藏状态栏，与清风一样占满屏（所有 Activity 都套 AppTheme） -->
+        <item name="android:windowFullscreen">true</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
