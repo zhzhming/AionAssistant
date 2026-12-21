@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  权限管理页布局（横屏车机，iOS 风格）。
-  同一页里两个状态，由 PermissionsActivity 切 visibility：
-    ① 应用列表：顶部返回 + 大标题「权限管理」+ 筛选 / 数量胶囊；中间白卡片里一个 ListView（复用 item_app.xml）
-    ② 权限详情：顶部返回 + 应用名标题 + 摘要；下面应用信息卡 + 权限开关卡片（ScrollView 里动态塞 item_perm 行）
+  权限管理页布局（横屏车机，iOS 风格）。同页两态，由 PermissionsActivity 切 visibility：
+    ① 应用列表：顶部返回 + 大标题「权限管理」+ 筛选 / 数量胶囊
+       + 白话导语卡片（card_intro：「这个页面能干什么？」+ 术语解释）
+       + 白卡片 ListView（复用 item_app.xml）
+    ② 权限详情：顶部返回 + 应用名标题 + 摘要；应用信息卡
+       + 一句详情说明（tv_detail_intro）
+       + 权限开关卡片（ScrollView 里动态塞 item_perm 行，每行带白话解释，可滚动不挤）
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -62,7 +65,7 @@
                 android:layout_marginTop="4dp"
                 android:ellipsize="middle"
                 android:maxLines="1"
-                android:text="运行时权限 · 悬浮窗 / 修改系统设置 / 安装未知来源"
+                android:text="按 App 单独允许 / 禁止它的权限，点开关就生效"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
         </LinearLayout>
@@ -99,12 +102,45 @@
             android:textSize="13sp" />
     </LinearLayout>
 
+    <!-- ============ 列表页导语卡片（白话说明，详情页隐藏） ============ -->
+    <LinearLayout
+        android:id="@+id/card_intro"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:background="@drawable/bg_card"
+        android:elevation="2dp"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="12dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="这个页面能干什么？"
+            android:textColor="@color/ios_text"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_intro_body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:lineSpacingExtra="2dp"
+            android:text="· 给每个 App 单独开关它的「危险权限」（相机、麦克风、定位…）和「特殊权限」（悬浮窗、修改系统设置、安装未知来源）。\n· 开关打开 = 允许，关闭 = 禁止，点一下立即生效，不用重启。\n· 列表里「危险权限 2 项 · 已允许 0」= 这个 App 申请了 2 项危险权限，现在只允许了 0 项。\n· 标「关键」的是桌面、系统设置、输入法等核心系统应用，已锁定不让改，免得把车机弄坏。"
+            android:textColor="@color/ios_subtext"
+            android:textSize="13sp" />
+    </LinearLayout>
+
     <!-- ============ ① 应用列表卡片 ============ -->
     <FrameLayout
         android:id="@+id/card_list"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="24dp"
+        android:layout_marginTop="14dp"
         android:layout_weight="1"
         android:background="@drawable/bg_card"
         android:clipToOutline="true"
@@ -135,7 +171,7 @@
         android:id="@+id/detail_root"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="24dp"
+        android:layout_marginTop="14dp"
         android:layout_weight="1"
         android:orientation="vertical"
         android:visibility="gone">
@@ -204,11 +240,24 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- 权限开关卡片：白卡片 + ScrollView，行由代码从 item_perm.xml 动态添加 -->
+        <!-- 详情页的一句白话说明（正在改哪个 App、开关怎么用） -->
+        <TextView
+            android:id="@+id/tv_detail_intro"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:lineSpacingExtra="2dp"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:text="下面就是它的权限清单：开关打开 = 允许它用，关闭 = 禁止它用，点一下马上生效。每项下面都写了「这是干嘛的、禁了会怎样」。"
+            android:textColor="@color/ios_subtext"
+            android:textSize="13sp" />
+
+        <!-- 权限开关卡片：白卡片 + ScrollView，行由代码从 item_perm.xml 动态添加（内容多可上下滑） -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="10dp"
             android:layout_weight="1"
             android:background="@drawable/bg_card"
             android:clipToOutline="true"
@@ -226,7 +275,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:paddingTop="6dp"
-                    android:paddingBottom="6dp" />
+                    android:paddingBottom="10dp" />
             </ScrollView>
 
             <!-- 没有任何可管理项时的占位提示 -->
@@ -235,7 +284,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
-                android:text="该应用没有可管理的权限"
+                android:text="这个 App 没有可管理的权限"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp"
                 android:visibility="gone" />

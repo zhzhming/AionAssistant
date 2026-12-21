@@ -95,11 +95,62 @@
             android:textSize="14sp" />
     </LinearLayout>
 
+    <!-- ==================== 本页能干什么：白话导语（整块可点，点一下收起 / 展开） ==================== -->
+    <LinearLayout
+        android:id="@+id/ll_guide"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:background="@drawable/bg_card"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:paddingStart="18dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="本页能干什么"
+                android:textColor="@color/ios_text"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_guide_toggle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="收起说明 ▴"
+                android:textColor="@color/ios_blue"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 导语正文：小字灰色，白话解释三个开关各管什么 + 徽标含义 -->
+        <TextView
+            android:id="@+id/tv_guide_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:lineSpacingExtra="2dp"
+            android:text="· 「开机自启」：这些 App 向系统登记了「开机广播」（平时叫「开机启动项」），车机一开机就会自己跑起来。关掉开关 → 开机时不再自动启动，能减轻开机卡顿、省内存；你想用它时手动点开照样能用。\n· 「桌面图标」：关掉开关 → 把这个 App 的桌面图标藏起来（没有卸载，App 还在，也能从别处打开）。\n· 「一键恢复」：把本页改过的全部还原成改之前的样子，其它 App 与系统设置一律不动。\n· 徽标：用户 = 你自己装的 App；系统 = 车机自带 App（改之前会再问你一次）；已改 = 本页改过的。"
+            android:textColor="@color/ios_subtext"
+            android:textSize="12sp" />
+    </LinearLayout>
+
     <!-- ==================== 分段控件：开机自启 / 桌面图标 ==================== -->
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
+        android:layout_marginTop="12dp"
         android:orientation="horizontal">
 
         <TextView
@@ -158,7 +209,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="正在扫描开机广播接收器…"
+            android:text="正在查找「会开机自启」的 App…"
             android:textColor="@color/ios_subtext"
             android:textSize="15sp" />
 

@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  权限详情里的一行：左侧「中文可读名 + 原始权限名/AppOps 说明」，右侧开关。
-  整行可点（关键系统应用时点整行只弹 Toast）；开关用 androidx SwitchCompat（appcompat 自带）。
+  权限详情里的一行（白话解释版）：
+    左侧竖排三段：
+      tv_perm_name    中文可读名，加粗（如「相机」「悬浮窗」）
+      tv_perm_detail  原始权限名 / AppOps op（小字灰，技术对照用）
+      tv_perm_explain 白话解释：这项权限能干嘛 + 禁止后会怎样（可折多行）
+    右侧：SwitchCompat 开关（打开=允许，关闭=禁止）
+  整行可点（关键系统应用时点整行只弹提示，开关置灰锁定）。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -10,9 +15,9 @@
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingStart="20dp"
-    android:paddingTop="12dp"
+    android:paddingTop="14dp"
     android:paddingEnd="20dp"
-    android:paddingBottom="12dp">
+    android:paddingBottom="14dp">
 
     <LinearLayout
         android:layout_width="0dp"
@@ -38,7 +43,16 @@
             android:ellipsize="middle"
             android:maxLines="1"
             android:textColor="@color/ios_subtext"
-            android:textSize="12sp" />
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/tv_perm_explain"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:lineSpacingExtra="2dp"
+            android:textColor="@color/ios_text"
+            android:textSize="13sp" />
     </LinearLayout>
 
     <androidx.appcompat.widget.SwitchCompat

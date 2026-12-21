@@ -59,7 +59,7 @@ public final class PermController {
     private static final String TAG = "AionPerms";
 
     /** 关键系统应用被拦下时的统一提示（UI 的置灰 / 点整行 Toast 也引用它，保证文案一致） */
-    public static final String BLOCKED_MESSAGE = "关键系统应用，已禁止修改权限";
+    public static final String BLOCKED_MESSAGE = "关键系统应用已锁定，不能改它的权限";
 
     /** 本模块只管这几类 AppOps 项（都不是运行时权限，只能走 AppOps） */
     private static final String PERM_SYSTEM_ALERT_WINDOW = "android.permission.SYSTEM_ALERT_WINDOW";
@@ -76,15 +76,21 @@ public final class PermController {
     private static final OpSpec[] OP_SPECS = {
             new OpSpec(PERM_SYSTEM_ALERT_WINDOW,
                     opStr("OPSTR_SYSTEM_ALERT_WINDOW", "android:system_alert_window"),
-                    "悬浮窗"),
+                    "悬浮窗",
+                    "能在别的 App 或桌面上面浮一个窗口（小窗、悬浮球、悬浮按钮）。"
+                            + "禁止后，该 App 的悬浮窗不会显示。"),
             new OpSpec(PERM_WRITE_SETTINGS,
                     opStr("OPSTR_WRITE_SETTINGS", "android:write_settings"),
-                    "修改系统设置"),
+                    "修改系统设置",
+                    "能自己改系统设置（比如亮度、铃声、自动旋转、屏幕超时）。"
+                            + "禁止后，它改系统设置的请求会被系统忽略。"),
             // OPSTR_REQUEST_INSTALL_PACKAGES 在 SDK stub 里是 @hide（API 31 也没有 public 常量），
             // 运行期先反射拿常量，拿不到用 AOSP 里的字面值兜底
             new OpSpec(PERM_REQUEST_INSTALL_PACKAGES,
                     opStr("OPSTR_REQUEST_INSTALL_PACKAGES", "android:request_install_packages"),
-                    "安装未知来源应用"),
+                    "安装未知来源应用",
+                    "能安装不是从应用商店下载的 APK（比如别人发来的安装包）。"
+                            + "禁止后，点安装包会装不上。"),
     };
 
     /**
@@ -156,6 +162,103 @@ public final class PermController {
         KNOWN_TITLES.put("ACCEPT_HANDOVER", "通话切换");
     }
 
+    /**
+     * 常见危险权限的「白话解释」（key 同 KNOWN_TITLES 的短名）：这项权限能干嘛 + 禁止后会怎样。
+     *
+     * <p>给看不懂权限名的用户看：详情页每一行都会显示。没收录的权限走
+     * {@link #permissionExplain} 里的通用解释。</p>
+     */
+    private static final Map<String, String> KNOWN_EXPLAINS = new HashMap<>(64);
+
+    static {
+        KNOWN_EXPLAINS.put("CAMERA",
+                "能用来拍照、录像、扫一扫。禁止后，App 里的拍照 / 扫一扫会打不开或识别不了。");
+        KNOWN_EXPLAINS.put("RECORD_AUDIO",
+                "能用麦克风录音、语音识别。禁止后，语音输入、语音唤醒、录音这类功能会失效。");
+        KNOWN_EXPLAINS.put("ACCESS_FINE_LOCATION",
+                "能拿到你的精确位置（GPS）。禁止后，导航、附近推荐、打卡定位会不准或不能用。");
+        KNOWN_EXPLAINS.put("ACCESS_COARSE_LOCATION",
+                "能拿到大致位置（按网络/基站估算）。禁止后，只靠粗略位置的天气、本地服务会失效。");
+        KNOWN_EXPLAINS.put("ACCESS_BACKGROUND_LOCATION",
+                "退到后台、没开着界面时也能定位。禁止后，后台行程记录、到点提醒这类功能会停。");
+        KNOWN_EXPLAINS.put("READ_CONTACTS",
+                "能读取通讯录里的姓名和电话。禁止后，导入联系人、按联系人显示名称会看不到。");
+        KNOWN_EXPLAINS.put("WRITE_CONTACTS",
+                "能修改或删除通讯录联系人。禁止后，保存联系人、通讯录同步会失败。");
+        KNOWN_EXPLAINS.put("GET_ACCOUNTS",
+                "能读取手机上登录过的账号列表。禁止后，账号自动登录、账号同步可能用不了。");
+        KNOWN_EXPLAINS.put("READ_CALENDAR",
+                "能读取日历里的日程。禁止后，日历提醒、行程查看会看不到内容。");
+        KNOWN_EXPLAINS.put("WRITE_CALENDAR",
+                "能在日历里新建或修改日程。禁止后，添加日程、行程提醒会失败。");
+        KNOWN_EXPLAINS.put("READ_CALL_LOG",
+                "能读取通话记录。禁止后，查看或识别历史通话的功能会失败。");
+        KNOWN_EXPLAINS.put("WRITE_CALL_LOG",
+                "能修改或删除通话记录。禁止后，给号码加备注之类的功能会失败。");
+        KNOWN_EXPLAINS.put("PROCESS_OUTGOING_CALLS",
+                "能知道你要拨的号码并改写/拦下。禁止后，拨号辅助、号码纠正类功能失效。");
+        KNOWN_EXPLAINS.put("READ_PHONE_STATE",
+                "能读取手机状态（网络、信号、设备编号等）。禁止后，可能影响通话和联网状态判断。");
+        KNOWN_EXPLAINS.put("READ_PHONE_NUMBERS",
+                "能读取本机手机号。禁止后，自动填写本机号码会失败。");
+        KNOWN_EXPLAINS.put("CALL_PHONE",
+                "能直接拨出电话（不经你手动点确认）。禁止后，点一下号码拨号会变成跳转到拨号盘。");
+        KNOWN_EXPLAINS.put("ANSWER_PHONE_CALLS",
+                "能接听或挂断来电。禁止后，自动接听类功能用不了。");
+        KNOWN_EXPLAINS.put("ADD_VOICEMAIL",
+                "能往语音信箱里添加留言。禁止后，语音信箱相关功能不能用。");
+        KNOWN_EXPLAINS.put("USE_SIP",
+                "能用网络电话（SIP）通话。禁止后，SIP 网络通话不能用。");
+        KNOWN_EXPLAINS.put("READ_SMS",
+                "能读取短信内容。禁止后，验证码自动填写、短信读取类功能会失败。");
+        KNOWN_EXPLAINS.put("RECEIVE_SMS",
+                "能收到短信。禁止后，短信提醒、验证码识别用不了。");
+        KNOWN_EXPLAINS.put("SEND_SMS",
+                "能发送短信。禁止后，自动发短信的功能会失败。");
+        KNOWN_EXPLAINS.put("RECEIVE_WAP_PUSH",
+                "能收到 WAP 推送消息。禁止后，运营商推送类消息收不到。");
+        KNOWN_EXPLAINS.put("RECEIVE_MMS",
+                "能收到彩信。禁止后，彩信收不到。");
+        KNOWN_EXPLAINS.put("READ_EXTERNAL_STORAGE",
+                "能读取手机存储里的文件（照片、下载、音乐）。禁止后，选图片、读文件会失败。");
+        KNOWN_EXPLAINS.put("WRITE_EXTERNAL_STORAGE",
+                "能把文件存进手机存储或修改它。禁止后，下载、保存图片、缓存会失败。");
+        KNOWN_EXPLAINS.put("MANAGE_EXTERNAL_STORAGE",
+                "能访问存储里的全部文件。禁止后，文件管理类功能会看不到文件。");
+        KNOWN_EXPLAINS.put("BODY_SENSORS",
+                "能读取心率这类身体传感器数据。禁止后，健康检测类功能用不了。");
+        KNOWN_EXPLAINS.put("ACTIVITY_RECOGNITION",
+                "能识别走路、跑步等运动状态。禁止后，计步、运动记录会失效。");
+        KNOWN_EXPLAINS.put("POST_NOTIFICATIONS",
+                "能弹出通知消息。禁止后，这个 App 的消息提醒不会显示。");
+        KNOWN_EXPLAINS.put("BLUETOOTH_SCAN",
+                "能搜索附近的蓝牙设备。禁止后，搜不到蓝牙设备。");
+        KNOWN_EXPLAINS.put("BLUETOOTH_CONNECT",
+                "能连接蓝牙设备。禁止后，蓝牙连接会失败。");
+        KNOWN_EXPLAINS.put("BLUETOOTH_ADVERTISE",
+                "能让附近设备发现本机。禁止后，对外广播类蓝牙功能不可用。");
+        KNOWN_EXPLAINS.put("BLUETOOTH",
+                "能使用蓝牙。禁止后，蓝牙相关功能不可用。");
+        KNOWN_EXPLAINS.put("ACCESS_MEDIA_LOCATION",
+                "能读取照片里记录的拍摄地点。禁止后，照片位置信息看不到。");
+        KNOWN_EXPLAINS.put("READ_MEDIA_IMAGES",
+                "能读取相册里的图片。禁止后，选图片时会看不到相册内容。");
+        KNOWN_EXPLAINS.put("READ_MEDIA_VIDEO",
+                "能读取相册里的视频。禁止后，选视频时会看不到相册内容。");
+        KNOWN_EXPLAINS.put("READ_MEDIA_AUDIO",
+                "能读取手机里的音频文件。禁止后，本地音乐扫描会失败。");
+        KNOWN_EXPLAINS.put("NEARBY_WIFI_DEVICES",
+                "能发现附近的 Wi-Fi 设备。禁止后，Wi-Fi 扫描类功能不可用。");
+        KNOWN_EXPLAINS.put("UWB_RANGING",
+                "能用超宽带（UWB）测距。禁止后，UWB 相关功能不可用。");
+        KNOWN_EXPLAINS.put("ACCEPT_HANDOVER",
+                "能把正在进行的通话切到另一台设备继续。禁止后，通话接力不可用。");
+    }
+
+    /** 没收录的危险权限用通用解释（前面拼上中文名） */
+    private static final String GENERIC_EXPLAIN_SUFFIX =
+            " 这是系统标为「危险」的权限：允许后该 App 才能用这项能力；禁止后，它里面用到这项能力的功能会打不开或直接失败。";
+
     /** 纯静态工具类，禁止实例化 */
     private PermController() {
     }
@@ -164,17 +267,20 @@ public final class PermController {
     // 数据结构
     // ------------------------------------------------------------------
 
-    /** AppOps 开关定义：清单权限 + op 字符串 + 中文名（副标题由 op 拼出来） */
+    /** AppOps 开关定义：清单权限 + op 字符串 + 中文名 + 白话解释（副标题由 op 拼出来） */
     private static final class OpSpec {
         final String manifestPermission;
         final String op;
         final String title;
+        /** 白话解释：这项权限能干嘛 + 禁止后会怎样（给看不懂权限名的用户看） */
+        final String explain;
         final String detail;
 
-        OpSpec(String manifestPermission, String op, String title) {
+        OpSpec(String manifestPermission, String op, String title, String explain) {
             this.manifestPermission = manifestPermission;
             this.op = op;
             this.title = title;
+            this.explain = explain;
             this.detail = "AppOps · " + op;
         }
     }
@@ -189,27 +295,30 @@ public final class PermController {
         public final String title;
         /** 副标题：原始权限名 / AppOps 说明 */
         public final String detail;
+        /** 白话解释：这项权限能干嘛 + 禁止后会怎样（详情页每行都显示，给看不懂权限名的用户看） */
+        public final String explain;
         /** true = AppOps 开关；false = 运行时危险权限 */
         public final boolean appOp;
         /** 快照：true = 已授予（checkPermission==GRANTED）/ 已允许（AppOps mode==ALLOWED） */
         public final boolean enabled;
 
         private PermItem(String permission, String op, String title, String detail,
-                         boolean appOp, boolean enabled) {
+                         String explain, boolean appOp, boolean enabled) {
             this.permission = permission == null ? "" : permission;
             this.op = op == null ? "" : op;
             this.title = title == null ? "" : title;
             this.detail = detail == null ? "" : detail;
+            this.explain = explain == null ? "" : explain;
             this.appOp = appOp;
             this.enabled = enabled;
         }
 
-        static PermItem runtime(String permission, String title, boolean enabled) {
-            return new PermItem(permission, null, title, permission, false, enabled);
+        static PermItem runtime(String permission, String title, String explain, boolean enabled) {
+            return new PermItem(permission, null, title, permission, explain, false, enabled);
         }
 
         static PermItem appOp(OpSpec spec, boolean enabled) {
-            return new PermItem(null, spec.op, spec.title, spec.detail, true, enabled);
+            return new PermItem(null, spec.op, spec.title, spec.detail, spec.explain, true, enabled);
         }
 
         @Override
@@ -288,9 +397,9 @@ public final class PermController {
         /** 列表项里显示的一句话摘要 */
         public String summaryText() {
             StringBuilder sb = new StringBuilder();
-            sb.append("权限 ").append(runtimeTotal).append(" 项 · 已授予 ").append(runtimeGranted);
+            sb.append("危险权限 ").append(runtimeTotal).append(" 项 · 已允许 ").append(runtimeGranted);
             if (opTotal > 0) {
-                sb.append("　｜　特殊 ").append(opTotal).append(" 项 · 已允许 ").append(opAllowed);
+                sb.append("　｜　特殊权限 ").append(opTotal).append(" 项 · 已允许 ").append(opAllowed);
             }
             return sb.toString();
         }
@@ -433,7 +542,8 @@ public final class PermController {
                 // 1) 运行时危险权限：protectionLevel 基础级别 == PROTECTION_DANGEROUS(1)
                 if (protectionLevel(pm, perm, levelCache) == PermissionInfo.PROTECTION_DANGEROUS) {
                     final boolean granted = isRuntimeGranted(pm, pkg, perm);
-                    runtime.add(PermItem.runtime(perm, permissionTitle(pm, perm), granted));
+                    runtime.add(PermItem.runtime(perm, permissionTitle(pm, perm),
+                            permissionExplain(pm, perm), granted));
                 }
             }
         }
@@ -495,11 +605,28 @@ public final class PermController {
         return level;
     }
 
+    /**
+     * 权限的白话解释：这项权限能干嘛 + 禁止后会怎样（详情页每行显示）。
+     * 内置表没有的权限给通用解释（用中文名拼一句，保证任何权限都不会「看不懂」）。
+     */
+    private static String permissionExplain(PackageManager pm, String permission) {
+        final String shortName = shortPermissionName(permission);
+        String known = KNOWN_EXPLAINS.get(shortName);
+        if (known != null) {
+            return known;
+        }
+        return "「" + permissionTitle(pm, permission) + "」" + GENERIC_EXPLAIN_SUFFIX;
+    }
+
+    /** 去掉 "android.permission." 前缀后的短名（内置表 key 用这种形式） */
+    private static String shortPermissionName(String permission) {
+        final String prefix = "android.permission.";
+        return permission.startsWith(prefix) ? permission.substring(prefix.length()) : permission;
+    }
+
     /** 权限的中文可读名：先查内置表，再问 PermissionInfo.loadLabel（系统资源带中文），最后兜底短名 */
     private static String permissionTitle(PackageManager pm, String permission) {
-        final String prefix = "android.permission.";
-        final String shortName = permission.startsWith(prefix)
-                ? permission.substring(prefix.length()) : permission;
+        final String shortName = shortPermissionName(permission);
         String known = KNOWN_TITLES.get(shortName);
         if (known != null) {
             return known;
@@ -666,10 +793,10 @@ public final class PermController {
         // 读回校验：不管 API 有没有抛异常，都问系统现在的真实状态
         final boolean after = isRuntimeGranted(pm, packageName, permission);
         if (after == grant) {
-            return Result.ok((grant ? "已授予：" : "已撤销：") + title + "（" + packageName + "）", after);
+            return Result.ok((grant ? "已允许：" : "已禁止：") + title + "（" + packageName + "）", after);
         }
         final String reason = err != null ? err : "读回校验未生效";
-        return Result.fail((grant ? "授予失败：" : "撤销失败：") + title + "（" + reason + "）", after);
+        return Result.fail((grant ? "没能允许：" : "没能禁止：") + title + "（" + reason + "）", after);
     }
 
     // ------------------------------------------------------------------
@@ -726,7 +853,7 @@ public final class PermController {
             return Result.ok((allow ? "已允许：" : "已禁止：") + name + "（" + packageName + "）", now);
         }
         final String reason = err != null ? err : ("读回 mode=" + modeText(mode));
-        return Result.fail((allow ? "允许失败：" : "禁止失败：") + name + "（" + reason + "）", now);
+        return Result.fail((allow ? "没能允许：" : "没能禁止：") + name + "（" + reason + "）", now);
     }
 
     /**

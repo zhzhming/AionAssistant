@@ -26,15 +26,21 @@ import java.util.List;
  * 「开机自启管理 / 桌面图标隐藏」页。
  *
  * <p>界面结构（横屏车机 iOS 风格）：顶部 ‹ 返回 + 大标题「开机自启管理」+ 应用数量胶囊 +
- * 「一键恢复」按钮；下面一行分段控件切换两个 Tab：</p>
+ * 「一键恢复」按钮；下面是一块「本页能干什么」白话导语（整块可点，点一下收起 / 展开），
+ * 再下面一行分段控件切换两个 Tab：</p>
  * <ul>
- *   <li><b>开机自启</b>：每个应用一行（应用名 + 「N 个开机接收器 · 当前状态」+ 包名），
+ *   <li><b>开机自启</b>：每个应用一行（应用名 + 「开机启动项 ×N · 已启用/已禁用」+ 包名），
  *       右侧一个开关。关 = 把该应用名下所有 BOOT_COMPLETED / LOCKED_BOOT_COMPLETED /
  *       USER_UNLOCKED / QUICKBOOT_POWERON 接收器置 DISABLED（开机不再拉起它）；
  *       开 = 恢复原始状态（通常是 DEFAULT）。</li>
  *   <li><b>桌面图标</b>：每个有 LAUNCHER 入口的第三方应用一行，开关关 = 把它的 LAUNCHER activity
  *       置 DISABLED（从桌面消失），开 = 恢复（通常是 DEFAULT）。</li>
  * </ul>
+ *
+ * <p><b>文案原则（v0.4.0 用户反馈「完全看不懂」后统一改过）</b>：界面上不出现 receiver / 组件 /
+ * 生效 这类术语，一律说人话 ——「开机启动项」「已启用 / 已禁用」「一键恢复」；
+ * 每个术语在顶部导语里都有一句白话解释，徽标（用户 / 系统 / 已改）也在导语末尾给了图例，
+ * 点某一行弹出的明细对话框开头还会再解释一遍「这些是什么、开关管什么」。</p>
  *
  * <p>逻辑全在 {@link AutoStartManager} 里，本类只做：后台线程调用 → 主线程 Toast + 刷新列表。
  * 每次操作后都会 <b>重新扫描一遍</b>（读回真实状态），所以开关显示的一定是系统里的真实值，
@@ -74,6 +80,15 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
     private TextView tvTabLauncher;
     private TextView tvLoading;
     private TextView tvEmpty;
+    /** 顶部「本页能干什么」导语容器（点一下可收起 / 展开） */
+    private View llGuide;
+    /** 导语正文（收起时隐藏） */
+    private TextView tvGuideText;
+    /** 导语右上角的「收起 ▴ / 展开 ▾」小字 */
+    private TextView tvGuideToggle;
+
+    /** 导语是否处于收起状态（默认展开；只存内存，重进页面恢复展开，避免用户忘记有说明） */
+    private boolean guideCollapsed = false;
 
     private GroupAdapter adapter;
 
@@ -93,6 +108,13 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         tvLoading = findViewById(R.id.tv_loading);
         tvEmpty = findViewById(R.id.tv_empty);
         lvAutoStart = findViewById(R.id.lv_autostart);
+
+        // 「本页能干什么」导语：整块可点，点一下收起 / 展开（给列表腾地方）
+        llGuide = findViewById(R.id.ll_guide);
+        tvGuideText = findViewById(R.id.tv_guide_text);
+        tvGuideToggle = findViewById(R.id.tv_guide_toggle);
+        llGuide.setOnClickListener(v -> toggleGuide());
+        applyGuideState();
 
         // Tab 切换
         tvTabBoot.setOnClickListener(v -> switchTab(AutoStartManager.KIND_BOOT));
@@ -124,6 +146,25 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         return currentTab == AutoStartManager.KIND_BOOT ? bootGroups : launcherGroups;
     }
 
+    // ------------------------------------------------------------------
+    // 顶部「本页能干什么」导语
+    // ------------------------------------------------------------------
+
+    /** 点导语 → 收起 / 展开（收起后列表能多显示好几行）。 */
+    private void toggleGuide() {
+        guideCollapsed = !guideCollapsed;
+        applyGuideState();
+    }
+
+    /** 把导语的收起 / 展开状态刷到界面上。 */
+    private void applyGuideState() {
+        if (tvGuideText == null || tvGuideToggle == null) {
+            return;
+        }
+        tvGuideText.setVisibility(guideCollapsed ? View.GONE : View.VISIBLE);
+        tvGuideToggle.setText(guideCollapsed ? "展开说明 ▾" : "收起说明 ▴");
+    }
+
     /** 切换 Tab：改高亮 + 重绑列表 + 刷新顶部文案，不重新扫描（两份数据都在内存里）。 */
     private void switchTab(int tab) {
         currentTab = tab;
@@ -133,7 +174,7 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         tvTabLauncher.setBackgroundResource(boot ? 0 : R.drawable.bg_card);
         tvTabBoot.setTextColor(ContextCompat.getColor(this, boot ? R.color.ios_blue : R.color.ios_subtext));
         tvTabLauncher.setTextColor(ContextCompat.getColor(this, boot ? R.color.ios_subtext : R.color.ios_blue));
-        tvLoading.setText(boot ? "正在扫描开机广播接收器…" : "正在扫描桌面入口…");
+        tvLoading.setText(boot ? "正在查找「会开机自启」的 App…" : "正在查找桌面图标…");
         if (adapter != null) {
             adapter.notifyDataSetChanged();
             updateHeader();
@@ -179,8 +220,8 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         tvCount.setText("共 " + count + " 个应用");
 
         String subtitle = boot
-                ? "开机广播接收器 · 关闭后该应用不会随车机启动"
-                : "桌面图标隐藏 · 关闭后图标从桌面消失";
+                ? "开机自启 · 关掉开关 = 开机时不再自己启动"
+                : "桌面图标 · 关掉开关 = 图标从桌面隐藏（不卸载）";
         if (modifiedCount > 0) {
             subtitle = subtitle + " · 已改动 " + modifiedCount + " 项";
         }
@@ -190,7 +231,9 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         tvRestore.setAlpha(snapshotCount > 0 ? 1f : 0.45f);
 
         if (count == 0) {
-            tvEmpty.setText(boot ? "没有找到带开机广播的应用" : "没有可隐藏图标的第三方应用");
+            tvEmpty.setText(boot
+                    ? "没有找到「车机开机时会自动启动」的 App"
+                    : "没有找到可以隐藏桌面图标的第三方 App");
             tvEmpty.setVisibility(View.VISIBLE);
         } else {
             tvEmpty.setVisibility(View.GONE);
@@ -219,8 +262,10 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         }
         // 关闭「系统应用」的开机自启：多一道 ⚠ 二次确认（车机上有些系统服务很关键）
         if (!checked && group.systemApp) {
-            confirmDialog("⚠ 关闭系统应用自启",
-                    "「" + group.label + "」是系统应用，关闭它的开机广播可能影响车机功能。\n\n确定继续？",
+            confirmDialog("⚠ 这是车机自带 App",
+                    "「" + group.label + "」是车机自带的系统 App，关掉它的开机自启"
+                            + "可能影响某些车机功能（比如后台服务、蓝牙、导航等）。\n\n"
+                            + "确定要关掉吗？（随时可以在本页再打开，或点「一键恢复」）",
                     () -> doToggle(group, false),
                     () -> adapter.notifyDataSetChanged());
             return;
@@ -267,9 +312,9 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
             Toast.makeText(this, "本页还没有改动过任何组件", Toast.LENGTH_SHORT).show();
             return;
         }
-        confirmDialog("一键恢复全部原始状态",
-                "将把本页改动过的 " + snapshotCount + " 个组件恢复成操作前的原始状态"
-                        + "（其它应用、其它设置一律不动）。\n\n确定继续？",
+        confirmDialog("一键恢复",
+                "把本页改过的 " + snapshotCount + " 项全部还原成改之前的样子"
+                        + "（开关回到原来的开/关状态；其它 App、其它系统设置一律不动）。\n\n确定继续？",
                 this::doRestore,
                 null);
     }
@@ -302,36 +347,66 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
     // 详情对话框
     // ------------------------------------------------------------------
 
-    /** 组件明细对话框：每个 receiver / activity 当前的 setting、是否生效、原始 setting。 */
+    /**
+     * 组件明细对话框：先用一段白话说明「这些是什么、开关管什么」，
+     * 再列出每个 receiver / activity 当前的 setting、是否生效、原始 setting。
+     */
     private void showDetailDialog(final AutoStartManager.Group group) {
         final boolean boot = (group.kind == AutoStartManager.KIND_BOOT);
         final StringBuilder sb = new StringBuilder();
-        sb.append("包名：").append(group.packageName).append('\n');
-        sb.append("类型：").append(boot ? "开机自启（广播接收器）" : "桌面图标（LAUNCHER 入口）").append('\n');
-        sb.append("应用类型：").append(group.systemApp ? "系统应用" : "用户应用").append('\n');
-        sb.append("组件数：").append(group.totalCount())
-                .append("（生效 ").append(group.enabledCount())
-                .append(" / 不生效 ").append(group.disabledCount()).append("）").append('\n');
-        if (!group.appEnabled) {
-            sb.append("⚠ 该应用本身已被停用，组件开着也不会生效").append('\n');
+
+        // ---- 开头：白话解释（用户看不懂术语，这里把话说透） ----
+        if (boot) {
+            sb.append("【这是什么】 App 注册的「开机广播接收器」，也就是平时说的「开机启动项」：")
+                    .append("车机一开机，系统就会挨个通知它们，对应的 App 于是自己跑起来。")
+                    .append("把它关掉，开机时系统就不再通知它 → 这个 App 不会自动启动")
+                    .append("（你手动点开它照样能用）。\n");
+        } else {
+            sb.append("【这是什么】 这个 App 在桌面上的图标入口（有的 App 不止一个）。")
+                    .append("把它关掉，桌面就不显示这个图标了；App 并没有被卸载，")
+                    .append("其它 App 或系统服务照样能调用它。\n");
         }
         sb.append('\n');
+
+        // ---- 基本信息 ----
+        sb.append("包名：").append(group.packageName).append('\n');
+        sb.append("类别：").append(boot ? "开机自启（开机启动项）" : "桌面图标").append('\n');
+        sb.append("来源：").append(group.systemApp ? "车机自带 App（系统应用）" : "你自己装的 App（用户应用）").append('\n');
+        if (boot) {
+            sb.append("启动项：").append(group.totalCount()).append(" 个（开着 ")
+                    .append(group.enabledCount()).append(" / 已关 ")
+                    .append(group.disabledCount()).append("）").append('\n');
+        } else {
+            sb.append("桌面图标：").append(group.totalCount()).append(" 个（显示中 ")
+                    .append(group.enabledCount()).append(" / 已隐藏 ")
+                    .append(group.disabledCount()).append("）").append('\n');
+        }
+        if (!group.appEnabled) {
+            sb.append("⚠ 这个 App 本身已被停用，下面这些开关就是全开着它也不会跑").append('\n');
+        }
+        sb.append('\n');
+
+        // ---- 逐个组件 ----
         for (int i = 0; i < group.entries.size(); i++) {
             final AutoStartManager.Entry e = group.entries.get(i);
-            sb.append("· ").append(e.shortClassName()).append('\n');
-            sb.append("    当前：").append(AutoStartManager.describeSetting(e.setting))
-                    .append(e.enabled ? "（生效中）" : "（不生效）").append('\n');
+            sb.append(i + 1).append(". ").append(e.shortClassName()).append('\n');
+            sb.append("    现在：").append(AutoStartManager.describeSetting(e.setting))
+                    .append(e.enabled ? " → 现在能用" : " → 现在不生效").append('\n');
             if (e.original != AutoStartManager.ORIGINAL_UNKNOWN) {
-                sb.append("    原始：").append(AutoStartManager.describeSetting(e.original)).append('\n');
+                sb.append("    原来：").append(AutoStartManager.describeSetting(e.original))
+                        .append("（点顶部「一键恢复」会回到这个状态）").append('\n');
             }
         }
         sb.append('\n');
+
+        // ---- 结尾：开关怎么用 ----
         sb.append(boot
-                ? "开关打开 = 允许该应用随车机启动；关闭 = 屏蔽它的开机广播（开机后不会被拉起）。"
-                : "开关打开 = 桌面显示图标；关闭 = 隐藏图标（应用本身仍可被其它应用/服务调用）。");
+                ? "【开关怎么用】 打开 = 允许这个 App 开机自动启动；关闭 = 禁止它开机自动启动"
+                        + "（能减轻开机卡顿、省点内存）。"
+                : "【开关怎么用】 打开 = 桌面重新显示图标；关闭 = 把图标从桌面藏起来（不卸载 App）。");
 
         appCompatImmersiveBuilder()
-                .setTitle(group.label + (group.modified() ? "（已改动）" : ""))
+                .setTitle(group.label + (group.modified() ? "（已被本页改过）" : ""))
                 .setMessage(sb.toString().trim())
                 .setNegativeButton("关闭", null)
                 .show();
@@ -447,27 +522,33 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         }
     }
 
-    /** 组的小字状态文案（不同 Tab 说法不一样）。 */
+    /**
+     * 组的小字状态文案（不同 Tab 说法不一样）。
+     *
+     * <p>文案尽量说人话：「开机启动项」= 上面导语里解释过的「开机广播接收器」，
+     * 不再出现 receiver / 生效 / 组件 这类术语。</p>
+     */
     private String buildSubtitle(AutoStartManager.Group group) {
         final StringBuilder sb = new StringBuilder();
         if (group.kind == AutoStartManager.KIND_BOOT) {
-            sb.append(group.totalCount()).append(" 个开机接收器 · ");
+            // 例：开机启动项 ×2 · 已启用 / 开机启动项 ×2 · 部分禁用（关了 1 个） / 开机启动项 ×1 · 已禁用（开机不会自动启动）
+            sb.append("开机启动项 ×").append(group.totalCount()).append(" · ");
             if (group.allEnabled()) {
-                sb.append("全部生效");
+                sb.append("已启用（开机会自动启动）");
             } else if (group.partialDisabled()) {
-                sb.append("部分禁用（生效 ").append(group.enabledCount())
-                        .append("/").append(group.totalCount()).append("）");
+                sb.append("部分禁用（关了 ").append(group.disabledCount()).append(" 个）");
             } else {
-                sb.append("已全部禁用");
+                sb.append("已禁用（开机不会自动启动）");
             }
             if (!group.appEnabled) {
-                sb.append(" · 应用本身已停用");
+                sb.append(" · App 本身已停用");
             }
         } else {
-            sb.append(group.totalCount()).append(" 个桌面入口 · ")
-                    .append(group.allEnabled() ? "图标显示中" : "图标已隐藏");
+            // 例：桌面图标 ×1 · 显示中 / 桌面图标 ×1 · 已隐藏（桌面看不到）
+            sb.append("桌面图标 ×").append(group.totalCount()).append(" · ")
+                    .append(group.allEnabled() ? "显示中" : "已隐藏（桌面看不到）");
             if (!group.appEnabled) {
-                sb.append(" · 应用本身已停用");
+                sb.append(" · App 本身已停用");
             }
         }
         return sb.toString();

@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -65,6 +66,8 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
     private TextView tvSubtitle;
     private TextView tvBack;
     private FrameLayout cardList;
+    /** 列表页的白话导语卡片（「这个页面能干什么？」，进详情就隐藏） */
+    private LinearLayout cardIntro;
     private LinearLayout detailRoot;
     private LinearLayout llPermList;
     private TextView tvPermEmpty;
@@ -72,6 +75,8 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
     private TextView tvDetailPkg;
     private TextView tvDetailStats;
     private TextView tvDetailBadge;
+    /** 详情页顶部一句说明（正在看哪个 App、开关怎么用） */
+    private TextView tvDetailIntro;
 
     private AppPermAdapter adapter;
 
@@ -88,7 +93,7 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
     private boolean suppressSwitchCallback = false;
 
     /** 列表默认副标题 */
-    private static final String LIST_SUBTITLE = "运行时权限 · 悬浮窗 / 修改系统设置 / 安装未知来源";
+    private static final String LIST_SUBTITLE = "按 App 单独允许 / 禁止它的权限，点开关就生效";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -113,13 +118,30 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         tvDetailPkg = findViewById(R.id.tv_detail_pkg);
         tvDetailStats = findViewById(R.id.tv_detail_stats);
         tvDetailBadge = findViewById(R.id.tv_detail_badge);
+        tvDetailIntro = findViewById(R.id.tv_detail_intro);
+        cardIntro = findViewById(R.id.card_intro);
+
+        // 「这个页面能干什么？」导语：从 XML 里摘出来挂成 ListView 的头部
+        // （跟着列表一起滚；屏幕矮时不会把列表挤没）
+        ViewGroup introParent = (ViewGroup) cardIntro.getParent();
+        if (introParent != null) {
+            introParent.removeView(cardIntro);          // 先从原来的位置摘掉
+        }
+        cardIntro.setBackgroundResource(android.R.color.transparent);   // 本来就在白色卡片里，别再套一层白底
+        cardIntro.setElevation(0f);
+        // ListView 的 header 必须是 AbsListView.LayoutParams，否则 setupChild 强转会崩
+        cardIntro.setLayoutParams(new AbsListView.LayoutParams(
+                AbsListView.LayoutParams.MATCH_PARENT, AbsListView.LayoutParams.WRAP_CONTENT));
 
         // 列表
         adapter = new AppPermAdapter(this, apps);
+        lvApps.addHeaderView(cardIntro, null, false);   // false = 头部不可点
         lvApps.setAdapter(adapter);
         lvApps.setOnItemClickListener((parent, view, position, id) -> {
-            if (position >= 0 && position < apps.size()) {
-                openDetail(apps.get(position));
+            // 有 1 个 header，点击下标要减掉头部数量才是 apps 的下标
+            final int dataPos = position - lvApps.getHeaderViewsCount();
+            if (dataPos >= 0 && dataPos < apps.size()) {
+                openDetail(apps.get(dataPos));
             }
         });
 
@@ -240,6 +262,7 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         cardList.setVisibility(View.GONE);
         detailRoot.setVisibility(View.VISIBLE);
         tvFilter.setVisibility(View.GONE);
+        setDetailIntro(app.label);
 
         // 先按快照渲染
         renderPermRows(app);
@@ -264,10 +287,17 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
                 current = fresh;
                 tvDetailLabel.setText(fresh.label);
                 tvDetailPkg.setText(fresh.packageName);
+                setDetailIntro(fresh.label);
                 updateBadge(fresh);
                 renderPermRows(fresh);
             });
         }, "perms-detail").start();
+    }
+
+    /** 详情页顶部那句白话说明：正在看哪个 App、开关怎么用、每行写了什么 */
+    private void setDetailIntro(String label) {
+        tvDetailIntro.setText("下面就是「" + label + "」的权限清单：开关打开 = 允许它用，"
+                + "关闭 = 禁止它用，点一下马上生效，不用重启。每项下面都写了「这是干嘛的、禁了会怎样」。");
     }
 
     /** 应用信息卡右侧的 系统 / 用户 / 关键 标记 */
@@ -290,9 +320,9 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         currentRows.clear();
 
         // ---- 分组 1：运行时危险权限 ----
-        addSectionHeader("运行时危险权限（授予 / 撤销）");
+        addSectionHeader("① 危险权限（相机、麦克风、定位这类，打开=允许，关闭=禁止）");
         if (app.runtime.isEmpty()) {
-            addHintRow("该应用没有声明危险运行时权限");
+            addHintRow("这个 App 没有申请危险权限（相机、麦克风、定位这类）。");
         } else {
             for (int i = 0; i < app.runtime.size(); i++) {
                 addPermRow(app.runtime.get(i), app);
@@ -300,9 +330,9 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         }
 
         // ---- 分组 2：AppOps 特殊权限 ----
-        addSectionHeader("特殊权限（AppOps 开关）");
+        addSectionHeader("② 特殊权限（悬浮窗 / 修改系统设置 / 安装未知来源，打开=允许，关闭=禁止）");
         if (app.ops.isEmpty()) {
-            addHintRow("该应用没有声明悬浮窗 / 修改系统设置 / 安装未知来源");
+            addHintRow("这个 App 没有申请特殊权限（悬浮窗、修改系统设置、安装未知来源）。");
         } else {
             for (int i = 0; i < app.ops.size(); i++) {
                 addPermRow(app.ops.get(i), app);
@@ -310,7 +340,8 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         }
 
         if (app.critical) {
-            addHintRow("关键系统应用：开关已锁定，禁止修改权限");
+            addHintRow("🔒 关键系统应用，开关已锁定：它管着桌面 / 系统设置 / 电话这类核心功能，"
+                    + "权限被乱改可能让车机出错甚至打不开，所以这里一律不让改。");
         }
 
         // 空态提示
@@ -347,8 +378,12 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         final TextView detail = row.findViewById(R.id.tv_perm_detail);
         final SwitchCompat sw = row.findViewById(R.id.sw_perm);
 
+        final TextView explain = row.findViewById(R.id.tv_perm_explain);
+
         name.setText(item.title);
         detail.setText(item.detail);
+        // 白话解释：这项权限能干嘛 + 禁止后会怎样（看不懂权限名也能看这句）
+        explain.setText(item.explain);
         setSwitchQuietly(sw, item.enabled);
 
         if (app.critical) {
@@ -356,6 +391,7 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
             sw.setEnabled(false);
             sw.setAlpha(0.4f);
             name.setTextColor(ContextCompat.getColor(this, R.color.ios_subtext));
+            explain.setTextColor(ContextCompat.getColor(this, R.color.ios_subtext));
             row.setClickable(true);
             row.setOnClickListener(v -> toast(PermController.BLOCKED_MESSAGE, false));
         } else {
@@ -413,9 +449,10 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
                 }
             }
         }
-        tvDetailStats.setText("运行时权限 " + rtOn + " / " + rtTotal + " 已授予　·　特殊权限 "
-                + opOn + " / " + opTotal + " 已允许");
-        tvCount.setText("已授权 " + (rtOn + opOn) + " / " + (rtTotal + opTotal));
+        // 统计用白话：已允许几项 / 共几项（危险权限、特殊权限各多少）
+        tvDetailStats.setText("已允许 " + (rtOn + opOn) + " / " + (rtTotal + opTotal) + " 项"
+                + "（危险权限 " + rtOn + "/" + rtTotal + "，特殊权限 " + opOn + "/" + opTotal + "）");
+        tvCount.setText("已允许 " + (rtOn + opOn) + " / " + (rtTotal + opTotal));
     }
 
     // ------------------------------------------------------------------
@@ -436,9 +473,9 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         }
         // 撤销 / 禁止：二次确认，取消则把开关弹回「开」
         appCompatImmersiveBuilder()
-                .setTitle(item.appOp ? "禁止该权限？" : "撤销该权限？")
-                .setMessage((item.appOp ? "禁止「" : "撤销「") + item.title + "」\n"
-                        + app.label + "（" + app.packageName + "）\n\n操作立即生效，撤销后应用相关功能可能不可用。")
+                .setTitle("要禁止「" + item.title + "」吗？")
+                .setMessage(app.label + "（" + app.packageName + "）\n\n"
+                        + item.explain + "\n\n点「确定」立即禁止；之后随时可以再打开。")
                 .setPositiveButton("确定", (dialog, which) -> applyChange(item, false, sw, app))
                 .setNegativeButton("取消", (dialog, which) -> setSwitchQuietly(sw, true))
                 .setOnCancelListener(dialog -> setSwitchQuietly(sw, true))
@@ -567,10 +604,10 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
             // 包名
             holder.pkg.setText(app.packageName);
             // 权限数量 / 已授予数
-            holder.version.setText("权限 " + app.runtimeTotal + " 项 · 已授予 " + app.runtimeGranted);
+            holder.version.setText("危险权限 " + app.runtimeTotal + " 项 · 已允许 " + app.runtimeGranted);
             // 特殊权限（AppOps）数量 / 已允许数
             if (app.opTotal > 0) {
-                holder.size.setText("特殊 " + app.opTotal + " 项 · 已允许 " + app.opAllowed);
+                holder.size.setText("特殊权限 " + app.opTotal + " 项 · 已允许 " + app.opAllowed);
             } else {
                 holder.size.setText("");
             }

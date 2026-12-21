@@ -628,9 +628,10 @@ public final class AutoStartManager {
         if (failCount == 0) {
             String extra = "";
             if (group.kind == KIND_BOOT) {
-                extra = "（" + okCount + " 个接收器）";
+                // 文案说人话：不叫「接收器」，叫「开机启动项」（和页面导语保持一致）
+                extra = "（" + okCount + " 个开机启动项）";
             } else if (okCount > 1) {
-                extra = "（" + okCount + " 个入口）";
+                extra = "（" + okCount + " 个桌面图标）";
             }
             return OpResult.ok(action + group.label + extra);
         }
@@ -845,7 +846,7 @@ public final class AutoStartManager {
         return count;
     }
 
-    /** 把 setting 数值翻译成中文（详情对话框里显示）。 */
+    /** 把 setting 数值翻译成中文（详情对话框里显示；括号里顺手解释一下，别说术语）。 */
     public static String describeSetting(int setting) {
         switch (setting) {
             case PackageManager.COMPONENT_ENABLED_STATE_ENABLED:
@@ -853,11 +854,11 @@ public final class AutoStartManager {
             case PackageManager.COMPONENT_ENABLED_STATE_DISABLED:
                 return "已禁用";
             case PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER:
-                return "用户禁用";
+                return "被用户禁用";
             case PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED:
                 return "禁用（首次使用前）";
             case PackageManager.COMPONENT_ENABLED_STATE_DEFAULT:
-                return "默认";
+                return "默认（跟 App 自带设置一样）";
             case ORIGINAL_UNKNOWN:
                 return "未记录";
             default:
