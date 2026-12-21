@@ -5,6 +5,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
@@ -48,10 +49,20 @@ import java.util.Locale;
  * 安装回调本身已在主线程（AppInstaller 内部用主线程 Handler / 系统广播），
  * 这里仍然统一 post 一次，避免未来改动引入线程问题。</p>
  *
+ * <p>安装锁（mInstallingName）带 90 秒超时：postDelayed 定时巡检 + onResume 巡检，
+ * 回调丢失时自动解锁并 Toast 提示，不会把页面永久锁死在「正在安装…」（审查 P2-14）。</p>
+ *
  * <p>注意：本类只依赖 store 包的公开 API（getInstance / loadApps / getXxx /
  * installFromUrl / openUnknownSourcesSettings），不修改任何已有文件。</p>
  */
 public class StoreActivity extends AppCompatActivity {
+
+    /**
+     * 安装锁超时时间（毫秒）。超过这么久还没收到 AppInstaller 的安装回调
+     * （广播没来 / 系统把会话丢了 / 安装界面被用户划掉等），就认为回调已经丢失，
+     * 自动把锁解开，避免页面永久卡在「正在安装…」点不动别的应用（审查 P2-14）。
+     */
+    private static final long INSTALL_TIMEOUT_MS = 90L * 1000L;
 
     /** 主线程 Handler：后台线程算完后 post 回来刷新 UI。 */
     private final Handler mUiHandler = new Handler(Looper.getMainLooper());
@@ -76,6 +87,30 @@ public class StoreActivity extends AppCompatActivity {
 
     /** 正在安装的应用名（非 null 表示有一次下载/安装进行中，用来防止重复点击）。 */
     private String mInstallingName;
+
+    /** 本次安装开始的时间戳（SystemClock.elapsedRealtime，单调时钟，不受改系统时间影响）。 */
+    private long mInstallStartTime;
+
+    /**
+     * 安装代次编号：每发起一次安装就 +1。
+     * 这样上一次超时解锁后、旧的迟到回调才回来时，不会误清掉新一次安装的锁（P2-14）。
+     */
+    private int mInstallSeq;
+
+    /**
+     * 安装锁的超时巡检任务（由 mUiHandler.postDelayed 定时触发，也在 onResume 里手动跑一次）。
+     * 到点若仍未收到安装回调，就自动解锁并 Toast 提示「可能已超时」。
+     */
+    private final Runnable mInstallTimeoutChecker = new Runnable() {
+        @Override
+        public void run() {
+            if (checkInstallTimeout()) {
+                // 还没到超时时间（说明锁被一次新的安装刷新过）：按剩余时间再挂一次
+                long elapsed = SystemClock.elapsedRealtime() - mInstallStartTime;
+                mUiHandler.postDelayed(this, Math.max(INSTALL_TIMEOUT_MS - elapsed, 0L));
+            }
+        }
+    };
 
     private EditText mEtSearch;
     private TextView mTvCount;
@@ -135,6 +170,18 @@ public class StoreActivity extends AppCompatActivity {
 
         // 进入页面就开始后台加载内置清单
         loadApps();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // P2-14：回到页面时巡检一次安装锁。若上一次安装的回调丢了（超过 90 秒没回），
+        // 这里会立刻解锁并 Toast 提示，用户不用退出重进也能继续点别的应用；
+        // 若还没超时，mInstallTimeoutChecker 会按剩余时间把定时器重新挂上。
+        if (mInstallingName != null) {
+            mUiHandler.removeCallbacks(mInstallTimeoutChecker);
+            mInstallTimeoutChecker.run();
+        }
     }
 
     @Override
@@ -287,13 +334,22 @@ public class StoreActivity extends AppCompatActivity {
      * 结果通过 InstallCallback 回主线程，这里只负责 Toast 提示。
      */
     private void startInstall(final AppInfo app) {
-        // 同一时间只允许一次安装流程，避免重复点击产生多个下载线程
-        if (mInstallingName != null) {
+        // P2-14：先巡检一次——上一次安装的回调如果丢了（超过 90 秒没回），
+        // 这里会先把锁解开，避免用户因为一次丢回调永远点不动商店；
+        // 若确实还在安装中（未超时），checkInstallTimeout 返回 true，走下面的提示分支。
+        if (checkInstallTimeout()) {
+            // 同一时间只允许一次安装流程，避免重复点击产生多个下载线程
             Toast.makeText(this, "正在安装「" + mInstallingName + "」，请稍候…",
                     Toast.LENGTH_SHORT).show();
             return;
         }
+
         mInstallingName = app.getName();
+        mInstallStartTime = SystemClock.elapsedRealtime();
+        final int seq = ++mInstallSeq;
+        // P2-14：挂一个 90 秒的超时巡检，到点还没收到回调就自动解锁 + Toast 提示
+        mUiHandler.removeCallbacks(mInstallTimeoutChecker);
+        mUiHandler.postDelayed(mInstallTimeoutChecker, INSTALL_TIMEOUT_MS);
         Toast.makeText(this, "开始下载「" + app.getName() + "」…", Toast.LENGTH_SHORT).show();
 
         mInstaller.installFromUrl(this, app, new AppInstaller.InstallCallback() {
@@ -301,7 +357,10 @@ public class StoreActivity extends AppCompatActivity {
             public void onSuccess(final AppInfo installed) {
                 // 回调可能来自广播接收器，统一 post 到主线程再操作 UI
                 mUiHandler.post(() -> {
-                    mInstallingName = null;
+                    // 只有「当前这一次」安装的回调才清锁：迟到的旧回调不影响新一次安装（P2-14）
+                    if (seq == mInstallSeq) {
+                        clearInstallLock();
+                    }
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
@@ -313,7 +372,9 @@ public class StoreActivity extends AppCompatActivity {
             @Override
             public void onFailure(final AppInfo failed, final String message) {
                 mUiHandler.post(() -> {
-                    mInstallingName = null;
+                    if (seq == mInstallSeq) {
+                        clearInstallLock();
+                    }
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
@@ -327,6 +388,38 @@ public class StoreActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    /**
+     * P2-14：安装锁超时巡检。
+     *
+     * <p>返回 true 表示仍处于「安装中」（锁还在、且未超时）；
+     * 返回 false 表示当前没有安装锁，或者锁已经超时被这里解开了。</p>
+     */
+    private boolean checkInstallTimeout() {
+        if (mInstallingName == null) {
+            return false;
+        }
+        final long elapsed = SystemClock.elapsedRealtime() - mInstallStartTime;
+        if (elapsed < INSTALL_TIMEOUT_MS) {
+            return true;
+        }
+        // 超时：回调大概率丢了（广播没来 / 会话被系统回收 / 安装界面被划掉），自动解锁
+        final String name = mInstallingName;
+        clearInstallLock();
+        if (!isFinishing() && !isDestroyed()) {
+            Toast.makeText(StoreActivity.this,
+                    "「" + name + "」安装结果超时未返回，已解除锁定（可能仍在后台安装，可重新选择应用）",
+                    Toast.LENGTH_LONG).show();
+        }
+        return false;
+    }
+
+    /** 清掉安装锁：复位应用名 / 时间戳，并撤掉还没触发的超时巡检（P2-14）。 */
+    private void clearInstallLock() {
+        mInstallingName = null;
+        mInstallStartTime = 0L;
+        mUiHandler.removeCallbacks(mInstallTimeoutChecker);
     }
 
     /** 未知来源授权引导：点「去设置」调 AppInstaller.openUnknownSourcesSettings。 */

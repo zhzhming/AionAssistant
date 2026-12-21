@@ -6,6 +6,8 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
@@ -18,6 +20,10 @@ import java.text.DecimalFormatSymbols;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 系统工具 / 调优模块 —— 纯静态工具类，不持有 Context，不引第三方库。
@@ -374,34 +380,84 @@ public final class SystemTools {
     }
 
     /**
-     * 写一个动画倍率设置项（Settings.Global.putFloat）。
-     * 需要 WRITE_SECURE_SETTINGS 权限；system uid 下直接生效。
+     * 写一个动画倍率设置项。
      *
-     * @param scale 倍率，负数按 0 处理（0 表示关闭动画）
-     * @return true 表示写入成功
+     * 执行策略（P2-09 整改：主线程绝不 fork + wait）：
+     * 1) 先走 Java 直写 Settings.Global.putFloat —— 同步的轻量 binder 调用，很快，可在主线程执行；
+     * 2) 直写失败（个别 ROM 会拦）才退回 shell 兜底，而 shell 兜底**一定在后台线程**执行，
+     *    完成后回主线程回调，不会把 UI 线程卡住。
+     *
+     * @param scale    倍率，负数按 0 处理（0 表示关闭动画）
+     * @param callback 结果回调，可为 null；回调保证在【主线程】执行
      */
-    public static boolean setAnimationScale(Context context, String key, float scale) {
+    public static void setAnimationScale(Context context, String key, float scale,
+                                         ResultCallback callback) {
         float value = scale < 0f ? 0f : scale;
+        if (putAnimationScaleDirect(context, key, value)) {
+            notifyResult(callback, true);
+            return;
+        }
+        // 兜底：settings 命令后台线程跑（同样是本 App 的 system uid 身份执行）
+        runShellAsync("settings put global " + key + " " + formatNumber(value), callback);
+    }
+
+    /** Java 层直写一个动画倍率（同步、轻量）。返回 false 表示需要走 shell 兜底。 */
+    private static boolean putAnimationScaleDirect(Context context, String key, float value) {
         try {
             boolean ok = Settings.Global.putFloat(context.getContentResolver(), key, value);
             if (ok) {
                 Log.i(TAG, "setAnimationScale: " + key + " = " + value);
-                return true;
+            } else {
+                Log.w(TAG, "setAnimationScale: putFloat 返回 false, key=" + key);
             }
-            Log.w(TAG, "setAnimationScale: putFloat 返回 false, key=" + key);
+            return ok;
         } catch (Exception e) {
             Log.w(TAG, "setAnimationScale(" + key + ") 异常: " + e.getMessage());
+            return false;
         }
-        // 兜底：个别 ROM 会拦 Java 层写入，改走 settings 命令（同样是 system uid 执行）
-        return runShell("settings put global " + key + " " + formatNumber(value));
     }
 
-    /** 同时设置三档动画倍率（0 = 关闭全部动画）。 */
-    public static boolean setAllAnimationScales(Context context, float scale) {
-        boolean okWindow = setAnimationScale(context, KEY_WINDOW_ANIMATION_SCALE, scale);
-        boolean okTransition = setAnimationScale(context, KEY_TRANSITION_ANIMATION_SCALE, scale);
-        boolean okAnimator = setAnimationScale(context, KEY_ANIMATOR_DURATION_SCALE, scale);
-        return okWindow && okTransition && okAnimator;
+    /**
+     * 同时设置三档动画倍率（0 = 关闭全部动画）。
+     * 第一轮先逐项 Java 直写；只有直写失败的那些才排进后台线程用 shell 兜底，
+     * 全部兜底任务结束后在主线程回调一次最终结果。
+     */
+    public static void setAllAnimationScales(Context context, float scale,
+                                             final ResultCallback callback) {
+        final float value = scale < 0f ? 0f : scale;
+        String[] keys = {
+                KEY_WINDOW_ANIMATION_SCALE,
+                KEY_TRANSITION_ANIMATION_SCALE,
+                KEY_ANIMATOR_DURATION_SCALE
+        };
+
+        // 第一轮：全部尝试 Java 直写（同步、快）
+        final List<String> fallbackKeys = new ArrayList<>();
+        for (String key : keys) {
+            if (!putAnimationScaleDirect(context, key, value)) {
+                fallbackKeys.add(key);
+            }
+        }
+        if (fallbackKeys.isEmpty()) {
+            // 三个都直写成功：直接回调，不再碰 shell
+            notifyResult(callback, true);
+            return;
+        }
+
+        // 第二轮：直写失败的逐项走后台 shell 兜底，全部结束后统一回调一次
+        final AtomicInteger pending = new AtomicInteger(fallbackKeys.size());
+        final AtomicBoolean allOk = new AtomicBoolean(true);
+        for (String key : fallbackKeys) {
+            runShellAsync("settings put global " + key + " " + formatNumber(value), ok -> {
+                if (!ok) {
+                    allOk.set(false);
+                }
+                // 最后一个兜底任务结束时，把汇总结果交回主线程
+                if (pending.decrementAndGet() == 0) {
+                    notifyResult(callback, allOk.get());
+                }
+            });
+        }
     }
 
     /** 三档动画是否全部为 0（即「关闭动画」）。 */
@@ -430,27 +486,37 @@ public final class SystemTools {
     }
 
     /**
-     * 设置「自动旋转屏幕」开关（Settings.System.putInt）。
-     * 写 Settings.System 在 Android 6+ 受 appops 管控，本 App 为 system uid + 持有
-     * WRITE_SECURE_SETTINGS，正常可直接写入；若被 ROM 拦截则退回 settings 命令兜底。
+     * 设置「自动旋转屏幕」开关。
      *
-     * @return true 表示写入成功
+     * 写 Settings.System 在 Android 6+ 受 appops 管控，本 App 为 system uid + 持有
+     * WRITE_SECURE_SETTINGS，正常直接写入成功；若被 ROM 拦截则退回 settings 命令兜底 ——
+     * 兜底同样在后台线程执行，完成后回主线程回调（主线程不会 fork + wait）。
+     *
+     * @param callback 结果回调，可为 null；回调保证在【主线程】执行
      */
-    public static boolean setAutoRotateEnabled(Context context, boolean enabled) {
+    public static void setAutoRotateEnabled(Context context, boolean enabled,
+                                            ResultCallback callback) {
         int value = enabled ? 1 : 0;
+        boolean direct = false;
         try {
-            boolean ok = Settings.System.putInt(context.getContentResolver(),
+            direct = Settings.System.putInt(context.getContentResolver(),
                     Settings.System.ACCELEROMETER_ROTATION, value);
-            if (ok) {
+            if (direct) {
                 Log.i(TAG, "setAutoRotateEnabled: " + value);
-                return true;
+            } else {
+                Log.w(TAG, "setAutoRotateEnabled: putInt 返回 false");
             }
-            Log.w(TAG, "setAutoRotateEnabled: putInt 返回 false");
         } catch (Exception e) {
             Log.w(TAG, "setAutoRotateEnabled 异常: " + e.getMessage());
+            direct = false;
         }
-        // 兜底：用 settings 命令写（仍是本 App 的 system uid 身份执行）
-        return runShell("settings put system " + Settings.System.ACCELEROMETER_ROTATION + " " + value);
+        if (direct) {
+            notifyResult(callback, true);
+            return;
+        }
+        // 兜底：settings 命令在后台线程执行（仍是本 App 的 system uid 身份）
+        runShellAsync("settings put system " + Settings.System.ACCELEROMETER_ROTATION + " " + value,
+                callback);
     }
 
     // =====================================================================
@@ -557,26 +623,147 @@ public final class SystemTools {
         return value == null ? "" : value;
     }
 
+    // =====================================================================
+    // 异步 shell 兜底基础设施（P2-09 整改重点）
+    // =====================================================================
+    //
+    // 背景：Settings 写入被 ROM 拦截时，兜底手段是执行 `settings put ...` 命令。
+    // 原实现直接在调用线程（= 主线程，按钮点击回调）里 Runtime.exec + waitFor，
+    // 一旦走到兜底分支，主线程就会 fork + 阻塞等待（三档动画还要来 3 次）→ 有 ANR 风险。
+    // 现在改成：主线程只提交任务，fork 与 waitFor 全部在后台守护线程完成，
+    // 结果经主线程 Handler 投递回 UI 线程；同时给 waitFor 加 3 秒超时强杀。
+    // =====================================================================
+
+    /** shell 兜底命令的超时时间：超时就强杀子进程，避免后台任务被挂死的子进程拖住 */
+    private static final long SHELL_TIMEOUT_MS = 3000L;
+
     /**
-     * 执行一条 shell 命令（仅作为 Settings 写入失败时的兜底手段）。
+     * 写入结果回调。
+     * 约定：回调保证运行在【主线程】，实现方可以直接操作 UI（Toast / 刷新控件）。
+     */
+    public interface ResultCallback {
+        /**
+         * @param success true 表示这次写入（Java 直写或 shell 兜底）最终成功
+         */
+        void onResult(boolean success);
+    }
+
+    /** 主线程 Handler（懒加载），只用于把 shell 兜底结果投递回 UI 线程 */
+    private static Handler sMainHandler;
+
+    /** shell 兜底专用单线程执行器（懒加载）：串行执行命令，守护线程，不阻止进程退出 */
+    private static ExecutorService sShellExecutor;
+
+    private static synchronized Handler mainHandler() {
+        if (sMainHandler == null) {
+            // 显式指定主线程 Looper，避免依赖已废弃的无参构造
+            sMainHandler = new Handler(Looper.getMainLooper());
+        }
+        return sMainHandler;
+    }
+
+    private static synchronized ExecutorService shellExecutor() {
+        if (sShellExecutor == null) {
+            sShellExecutor = Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "aion-shell");
+                // 守护线程：即使还有任务在排队，也不会拖住进程退出
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
+        return sShellExecutor;
+    }
+
+    /**
+     * 提交一条 shell 兜底命令到后台线程执行，结果回到主线程回调。
+     * 调用方可以放心在主线程调用本方法 —— 它只做一次任务提交就立刻返回。
+     */
+    private static void runShellAsync(final String command, final ResultCallback callback) {
+        shellExecutor().execute(new Runnable() {
+            @Override
+            public void run() {
+                boolean ok = runShellBlocking(command, SHELL_TIMEOUT_MS);
+                notifyResult(callback, ok);
+            }
+        });
+    }
+
+    /** 把结果投递到主线程执行（当前已在主线程则直接执行）；callback 为 null 时什么都不做。 */
+    private static void notifyResult(final ResultCallback callback, final boolean success) {
+        if (callback == null) {
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            // 已经在主线程（例如 Java 直写成功的情况），直接回调，省一次 post
+            callback.onResult(success);
+        } else {
+            // 后台线程：post 回主线程，保证回调线程语义一致
+            mainHandler().post(new Runnable() {
+                @Override
+                public void run() {
+                    callback.onResult(success);
+                }
+            });
+        }
+    }
+
+    /**
+     * 执行一条 shell 命令（仅作为 Settings 写入失败时的兜底手段），带超时强杀。
+     *
+     * 实现要点：
+     * - 【禁止主线程调用】：方法开头直接拒绝主线程调用，杜绝 fork + wait 卡 UI（ANR）；
+     * - 解释器用绝对路径 "/system/bin/sh"，不依赖 PATH；
+     * - 阻塞的 process.waitFor() 放到独立线程里跑，本方法用 Thread.join(超时) 等它 ——
+     *   不用 process.waitFor(超时, 单位) 是因为那是 API 26+ 才有的方法，本项目 minSdk 24；
+     * - 超时直接 process.destroy() 并按失败返回，子进程不会变僵尸或挂死。
+     *
      * 用 java.lang.Process 全限定名，避免和 android.os.Process 冲突。
      *
-     * @return true 表示命令退出码为 0
+     * @return true 表示命令在超时内结束且退出码为 0
      */
-    private static boolean runShell(String command) {
+    private static boolean runShellBlocking(String command, long timeoutMs) {
+        // 防御：兜底命令绝不允许在主线程执行（主线程 fork + wait = ANR）
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            Log.e(TAG, "runShellBlocking 被主线程调用，已拒绝执行: " + command);
+            return false;
+        }
+
         java.lang.Process process = null;
         try {
-            process = Runtime.getRuntime().exec(new String[]{"sh", "-c", command});
+            process = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", command});
             // 不向子进程写输入，直接关掉输入管道
             process.getOutputStream().close();
-            // settings 命令通常几十到几百毫秒返回，这里同步等待退出码
-            int code = process.waitFor();
-            if (code != 0) {
-                Log.w(TAG, "runShell 退出码 " + code + ": " + command);
+
+            // 单独开线程做阻塞的 waitFor，当前线程只按超时 join
+            final java.lang.Process target = process;
+            final int[] exitCode = {-1};
+            Thread waiter = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        exitCode[0] = target.waitFor();
+                    } catch (InterruptedException e) {
+                        // 被打断就按失败处理（退出码保持 -1），并恢复中断标记
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }, "aion-shell-wait");
+            waiter.setDaemon(true);
+            waiter.start();
+            waiter.join(timeoutMs);
+
+            if (waiter.isAlive()) {
+                // 超时：强杀子进程，避免它挂死后把后台线程也一起拖住
+                Log.w(TAG, "runShellBlocking 超时(" + timeoutMs + "ms)，强制结束: " + command);
+                process.destroy();
+                return false;
             }
-            return code == 0;
+            if (exitCode[0] != 0) {
+                Log.w(TAG, "runShellBlocking 退出码 " + exitCode[0] + ": " + command);
+            }
+            return exitCode[0] == 0;
         } catch (Exception e) {
-            Log.w(TAG, "runShell 异常: " + command + " -> " + e.getMessage());
+            Log.w(TAG, "runShellBlocking 异常: " + command + " -> " + e.getMessage());
             return false;
         } finally {
             if (process != null) {

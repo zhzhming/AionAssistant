@@ -34,7 +34,8 @@ import android.widget.Toast;
  * 悬浮返回键前台服务。
  *
  * 作用：给没有实体/虚拟返回键的车机加一个常驻的悬浮球，点一下 = 发送系统 BACK 键
- * （实际注入由 {@link BackKey#performBack(Context)} 完成）；按住可拖动位置。
+ * （实际注入由 {@link BackKey#performBackAsync(Context, BackKey.Callback)} 在后台线程完成，
+ * 结果回主线程提示）；按住可拖动位置。
  *
  * 实现要点（参考本项目 daynight/LampObserverService.java 的前台服务写法）：
  *  1. Android 8.0+ 后台服务限制：必须 startForegroundService() 启动 + 服务创建后 5 秒内
@@ -533,14 +534,11 @@ public class BackKeyService extends Service {
                     } else if (destroyed) {
                         Log.w(TAG, "service destroyed, skip performBack");
                     } else {
-                        // 没怎么移动（< touchSlop）：当成点击 → 发送系统 BACK
-                        Log.i(TAG, "tap -> performBack");
-                        boolean ok = BackKey.performBack(BackKeyService.this);
-                        if (!ok) {
-                            Toast.makeText(getApplicationContext(),
-                                    "返回失败：未拿到 INJECT_EVENTS 注入权限",
-                                    Toast.LENGTH_SHORT).show();
-                        }
+                        // 没怎么移动（< touchSlop）：当成点击 → 发送系统 BACK。
+                        // 注入（反射 + 可能的 Runtime.exec 兜底 + 等退出码）全部交给 BackKey 的
+                        // 单线程执行器在后台跑，结果 post 回主线程再提示，绝不在 UI 线程阻塞。
+                        Log.i(TAG, "tap -> BackKey.performBackAsync");
+                        requestBack();
                     }
                     dragging = false;
                     return true;
@@ -555,6 +553,30 @@ public class BackKeyService extends Service {
             }
         }
     };
+
+    /**
+     * 点击悬浮球时调用：异步发送一次系统 BACK。
+     *
+     * 线程模型：{@link BackKey#performBackAsync(Context, BackKey.Callback)} 在后台单线程执行器里
+     * 完成注入（反射失败时的 Runtime.exec 兜底也在那里跑，并有 2 秒超时），
+     * 结果回调被 post 回主线程 —— 成功只记日志，失败（两条路径都失败）才 Toast 告知用户。
+     */
+    private void requestBack() {
+        final Context appContext = getApplicationContext();
+        BackKey.performBackAsync(appContext, new BackKey.Callback() {
+            @Override
+            public void onResult(boolean success) {
+                if (success) {
+                    Log.i(TAG, "performBack ok");
+                    return;
+                }
+                Log.e(TAG, "performBack failed: InputManager + shell fallback both failed");
+                Toast.makeText(appContext,
+                        "返回失败：未拿到 INJECT_EVENTS 注入权限",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
 
     private void safeUpdateLayout() {
         if (!viewAdded || floatingView == null || layoutParams == null) {

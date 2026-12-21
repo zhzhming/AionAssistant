@@ -171,18 +171,45 @@ public final class MediaMonitor {
     }
 
     /**
-     * 取「当前正在播放」的那一条媒体信息。
+     * 取「当前正在播放」的那一条媒体信息（{@link #readNowPlaying(Context)} 的简化版）。
      *
-     * <p>策略：遍历所有活动会话，<b>优先返回 playbackState == STATE_PLAYING 的</b>；
+     * <p><b>注意</b>：本方法只返回 {@code MediaInfo}，调用方没法区分「无权限/读取失败」和
+     * 「当前没有会话 / 有会话但没元数据」。界面需要给出不同提示时请用
+     * {@link #readNowPlaying(Context)}，它会把这几种情况分开告诉你。</p>
+     *
+     * @param context 任意 Context
+     * @return 媒体信息；无权限 / 没有可用会话 / 会话没有元数据时都返回 null
+     */
+    public static MediaInfo getNowPlaying(Context context) {
+        return readNowPlaying(context).getInfo();
+    }
+
+    /**
+     * 读取当前播放信息，并把「读取失败（无权限 / 异常）」「没有会话」「有会话但没元数据」区分开。
+     *
+     * <p>返回值永远非 null，调用方看 {@link PlaybackResult#getState()} 分支处理：</p>
+     * <ul>
+     *   <li>{@link PlaybackResult#STATE_UNAVAILABLE}：{@link #getActiveSessions} 两条路全失败
+     *       （没给通知使用权 / 被系统拒绝 / 系统异常）；</li>
+     *   <li>{@link PlaybackResult#STATE_NO_SESSION}：读取成功，但当前没有任何活动媒体会话；</li>
+     *   <li>{@link PlaybackResult#STATE_NO_METADATA}：有会话，但一条元数据都读不到；</li>
+     *   <li>{@link PlaybackResult#STATE_OK}：读到了，{@link PlaybackResult#getInfo()} 非 null。</li>
+     * </ul>
+     *
+     * <p>挑选策略：遍历所有活动会话，<b>优先返回 playbackState == STATE_PLAYING 的</b>；
      * 都不在播放就返回第一条能读到元数据的会话（这样暂停时界面也能显示上一首的歌名）。</p>
      *
      * @param context 任意 Context
-     * @return 媒体信息；无权限 / 没有可用会话 / 会话没有元数据时返回 null
+     * @return 读取结果，永不为 null
      */
-    public static MediaInfo getNowPlaying(Context context) {
+    public static PlaybackResult readNowPlaying(Context context) {
         List<MediaController> sessions = getActiveSessions(context);
-        if (sessions == null || sessions.isEmpty()) {
-            return null;
+        if (sessions == null) {
+            // null 专指「读取失败 / 无权限」，必须和「空列表 = 有权限但没人放」严格区分开
+            return PlaybackResult.unavailable();
+        }
+        if (sessions.isEmpty()) {
+            return PlaybackResult.noSession();
         }
 
         MediaInfo fallback = null;
@@ -194,13 +221,86 @@ public final class MediaMonitor {
             }
             if (info.isPlaying()) {
                 // 正在播放的直接返回，不用再看后面的
-                return info;
+                return PlaybackResult.ok(info, sessions.size());
             }
             if (fallback == null) {
                 fallback = info;
             }
         }
-        return fallback;
+        if (fallback != null) {
+            return PlaybackResult.ok(fallback, sessions.size());
+        }
+        // 有会话，但一条元数据都读不到
+        return PlaybackResult.noMetadata(sessions.size());
+    }
+
+    /**
+     * {@link #readNowPlaying(Context)} 的读取结果 —— 专门用来区分「读取失败」和「没有会话」。
+     *
+     * <p>不可变对象：后台线程创建、主线程读取都安全。</p>
+     */
+    public static final class PlaybackResult {
+
+        /** 读取失败：无权限（没给通知使用权）/ 被系统拒绝 / 系统异常 —— {@link #getActiveSessions} 返回 null */
+        public static final int STATE_UNAVAILABLE = 0;
+        /** 读取成功，但当前没有任何活动的媒体会话（没有 App 提供播放会话） */
+        public static final int STATE_NO_SESSION = 1;
+        /** 有媒体会话，但都读不到元数据（会话没填 MediaMetadata，通常是非播放器的会话） */
+        public static final int STATE_NO_METADATA = 2;
+        /** 成功拿到媒体信息 */
+        public static final int STATE_OK = 3;
+
+        private final int state;
+        private final MediaInfo info;
+        private final int sessionCount;
+
+        private PlaybackResult(int state, MediaInfo info, int sessionCount) {
+            this.state = state;
+            this.info = info;
+            this.sessionCount = sessionCount;
+        }
+
+        static PlaybackResult unavailable() {
+            return new PlaybackResult(STATE_UNAVAILABLE, null, 0);
+        }
+
+        static PlaybackResult noSession() {
+            return new PlaybackResult(STATE_NO_SESSION, null, 0);
+        }
+
+        static PlaybackResult noMetadata(int sessionCount) {
+            return new PlaybackResult(STATE_NO_METADATA, null, sessionCount);
+        }
+
+        static PlaybackResult ok(MediaInfo info, int sessionCount) {
+            return new PlaybackResult(STATE_OK, info, sessionCount);
+        }
+
+        /** @return 上面四个 {@code STATE_*} 之一 */
+        public int getState() {
+            return state;
+        }
+
+        /** @return 仅 {@link #STATE_OK} 时非 null，其余情况一律 null */
+        public MediaInfo getInfo() {
+            return info;
+        }
+
+        /** @return 本次读到的活动媒体会话数量（{@link #STATE_UNAVAILABLE} 时为 0） */
+        public int getSessionCount() {
+            return sessionCount;
+        }
+
+        /** @return true 表示读到了媒体信息（等价于 state == STATE_OK） */
+        public boolean isOk() {
+            return state == STATE_OK;
+        }
+
+        @Override
+        public String toString() {
+            return "PlaybackResult{state=" + state + ", sessionCount=" + sessionCount
+                    + ", info=" + info + '}';
+        }
     }
 
     /**

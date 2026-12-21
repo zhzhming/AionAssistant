@@ -8,9 +8,9 @@ import android.util.Log;
 /**
  * 开机自启接收器：昼夜自动跟随模块。
  *
- * 机制：开机广播到达时，只有用户在 SharedPreferences 中显式开启过自动跟随
- * （DayNightController.isAutoFollowEnabled == true）才启动 LampObserverService，
- * 避免默认情况下无谓地占用前台通知和电量。
+ * 机制：开机广播到达时，只要 DayNightController.isAutoFollowEnabled 为 true
+ * （当前默认开启，可被用户关闭）就启动 LampObserverService；关闭后不再拉起服务，
+ * 避免无谓占用前台通知和电量。
  *
  * 注意：Android 8.0+ 后台服务限制由 LampObserverService.start() 内部统一处理
  * （startForegroundService + startForeground + NotificationChannel）。

@@ -210,12 +210,14 @@ public class MainActivity extends AppCompatActivity {
 
     /** 系统信息：只读，使用 Build 类。 */
     private void showSystemInfoDialog() {
+        String abi = (Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0)
+                ? Build.SUPPORTED_ABIS[0] : "未知";
         String info = "设备：" + Build.DEVICE
                 + "\n型号：" + Build.MODEL
                 + "\n品牌：" + Build.BRAND
                 + "\nAndroid 版本：" + Build.VERSION.RELEASE
                 + "\nSDK 等级：" + Build.VERSION.SDK_INT
-                + "\nCPU 架构：" + Build.SUPPORTED_ABIS[0];
+                + "\nCPU 架构：" + abi;
         new AlertDialog.Builder(this)
                 .setTitle("系统信息")
                 .setMessage(info)

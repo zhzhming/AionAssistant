@@ -19,7 +19,7 @@ import java.util.List;
  *   <li>{@code android.intent.action.USER_UNLOCKED} —— 用户解锁</li>
  * </ul>
  *
- * <p>三条机制要点：</p>
+ * <p>四条机制要点：</p>
  * <ol>
  *   <li><b>去重</b>：上述广播在同一次开机里往往几秒内先后到达，如果不去重，
  *       同一批命令会被执行 2~3 次。这里用「开机场次标识」
@@ -28,8 +28,12 @@ import java.util.List;
  *   <li><b>不阻塞主线程</b>：{@code onReceive} 只有约 10 秒就 ANR，
  *       所以用 {@link #goAsync()} 拿 PendingResult 延长生命周期，把真正的执行放到后台线程，
  *       执行完必须 {@code finish()}，否则系统会认为广播没处理完。</li>
- *   <li><b>异常兜底</b>：广播里抛异常会直接让进程崩溃（开机阶段崩溃尤其难看），
- *       因此整段执行逻辑包在 try/catch 里，失败信息写进「上次执行日志」供界面查看。</li>
+ *   <li><b>有时间上限</b>：{@code goAsync()} 的存活窗口大约 60 秒（超时判 ANR 直接杀进程），
+ *       所以整批任务给了 {@link BootTaskExecutor#TOTAL_BUDGET_MS} 的总时长预算，
+ *       到点就收手、剩余任务标记「跳过（超总时长）」，绝不拖到被系统杀掉。</li>
+ *   <li><b>异常兜底 + 先落盘后 finish</b>：广播里抛异常会直接让进程崩溃（开机阶段崩溃尤其难看），
+ *       因此整段执行逻辑包在 try/catch 里；并且日志必须在 {@code finish()} <b>之前</b>写进
+ *       SharedPreferences —— finish() 之后系统随时可能回收本进程，放在后面日志很可能丢。</li>
  * </ol>
  *
  * <p>注意：本类只负责「触发」，命令怎么执行、超时怎么处理都在 {@link BootTaskExecutor}；
@@ -91,11 +95,13 @@ public class BootTaskReceiver extends BroadcastReceiver {
         Thread worker = new Thread(new Runnable() {
             @Override
             public void run() {
-                String log;
+                String log = null;
                 try {
                     Log.i(TAG, "开始执行开机任务，共 " + tasks.size() + " 个；触发广播：" + action);
-                    log = BootTaskExecutor.executeTasks(
-                            tasks, action, BootTaskExecutor.BOOT_TASK_TIMEOUT_MS);
+                    // 单条 30 秒超时 + 整批 45 秒总预算：
+                    // 到预算就收手，剩余任务标「跳过（超总时长）」，保证不会拖到广播 ANR 被杀
+                    log = BootTaskExecutor.executeTasks(tasks, action,
+                            BootTaskExecutor.BOOT_TASK_TIMEOUT_MS, BootTaskExecutor.TOTAL_BUDGET_MS);
                     Log.i(TAG, "开机任务执行完毕");
                 } catch (Throwable t) {
                     // 兜底：任何异常都不能让广播进程崩溃
@@ -103,18 +109,19 @@ public class BootTaskReceiver extends BroadcastReceiver {
                     log = "执行开机任务出错：" + t.getClass().getSimpleName()
                             + (t.getMessage() == null ? "" : "（" + t.getMessage() + "）");
                 } finally {
-                    // 无论成功失败都要 finish()，否则系统会认为广播一直没处理完
+                    // ① 先落盘：finish() 之后系统随时可能回收本进程，
+                    //    日志必须在 finish() 之前写进 SharedPreferences，否则「上次执行」很可能丢
+                    try {
+                        store.saveLastRunLog(log == null ? "（本次没有产生日志）" : log);
+                    } catch (Exception e) {
+                        Log.w(TAG, "保存执行日志失败: " + e.getMessage());
+                    }
+                    // ② 最后才 finish()：无论成功失败都要调用，否则系统会认为广播一直没处理完
                     try {
                         pendingResult.finish();
                     } catch (Exception ignored) {
                         // 忽略重复 finish 之类的异常
                     }
-                }
-                // 把本次执行日志存下来，界面「上次执行」可以看到
-                try {
-                    store.saveLastRunLog(log);
-                } catch (Exception e) {
-                    Log.w(TAG, "保存执行日志失败: " + e.getMessage());
                 }
             }
         }, "boot-task-runner");

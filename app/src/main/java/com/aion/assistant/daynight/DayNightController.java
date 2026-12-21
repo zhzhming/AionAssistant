@@ -18,13 +18,16 @@ import android.util.Log;
  *    - intent.setPackage("com.autonavi.amapauto")：限定只发给高德
  *    - KEY_TYPE = 10048 (int)
  *    - EXTRA_DAY_NIGHT_MODE：0=自动, 1=日间, 2=夜间 (int)
- *    - addFlags(32)：清风源码中 flags=32，即
- *      FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT(0x20)。该常量在 SDK 中是隐藏的，
- *      因此这里直接使用数值 32，保持与实锤广播完全一致。
+ *    - addFlags(32)：清风源码中 flags=32（0x20）。0x20 实际是
+ *      Intent.FLAG_INCLUDE_STOPPED_PACKAGES（允许包含已停止的包），
+ *      并非 FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT（后者为 0x04000000）。
+ *      这里直接用标准常量 Intent.FLAG_INCLUDE_STOPPED_PACKAGES（值仍为 32），
+ *      既与清风源码数值一致，也不引入错误语义的魔法数。
  * 2) 车灯信号源：Settings.System 的 "key_lamp_status"，实测 0/1 变化：
  *    0 = 关灯 = 日间(1)；1 = 开灯 = 夜间(2)。
  * 3) 飞音协议备选：action "FLY.ANDROID.NAVI.MSG.SENDER"，
  *    putExtra("FLY_KEY_VALUE", "MODE_DAY" / "MODE_NIGHT")。
+ *    当前拿不到飞音包名，为避免隐式全网广播，暂不发送（详见 sendDayNightMode 注释）。
  *
  * 本类不依赖任何第三方库，仅使用 Android Framework API。
  */
@@ -40,12 +43,22 @@ public final class DayNightController {
     private static final int KEY_TYPE = 10048;
     /** 高德协议昼夜模式 extra 名 */
     private static final String EXTRA_MODE = "EXTRA_DAY_NIGHT_MODE";
-    /** 清风源码使用的 flags=32 = FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT */
-    private static final int AMAP_BROADCAST_FLAGS = 32;
+    /**
+     * 清风源码广播 flags=32（0x20）。注意 0x20 是 Intent.FLAG_INCLUDE_STOPPED_PACKAGES
+     * （广播也能送达已停止的包），不是 FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT（0x04000000）。
+     * 数值保持与清风源码一致，并改用标准常量表达。
+     */
+    private static final int AMAP_BROADCAST_FLAGS = Intent.FLAG_INCLUDE_STOPPED_PACKAGES;
 
-    /** 飞音协议备选广播 action */
+    /**
+     * 飞音协议备选广播 action（保留说明，当前不发送）。
+     * 格式：action "FLY.ANDROID.NAVI.MSG.SENDER"，
+     * putExtra("FLY_KEY_VALUE", "MODE_DAY" / "MODE_NIGHT")。
+     * 未获取到飞音车机版包名，发隐式广播会变成全网广播且 Android 8.0+ 后台收不到，
+     * 因此暂停发送，待确认包名后补 setPackage 再启用。
+     */
     private static final String ACTION_FLY = "FLY.ANDROID.NAVI.MSG.SENDER";
-    /** 飞音协议模式 extra 名 */
+    /** 飞音协议模式 extra 名（仅作文档保留，当前不发送） */
     private static final String FLY_KEY_VALUE = "FLY_KEY_VALUE";
 
     /** Settings.System 中车灯状态键（实测 0/1） */
@@ -116,7 +129,12 @@ public final class DayNightController {
     }
 
     private static SharedPreferences getPrefs(Context context) {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        // getApplicationContext() 在极少数场景（如某些系统进程/测试桩）可能返回 null，做兜底防 NPE
+        Context app = context.getApplicationContext();
+        if (app == null) {
+            app = context;
+        }
+        return app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
     /**
@@ -130,11 +148,12 @@ public final class DayNightController {
     /**
      * 发送昼夜模式广播。
      *
-     * 同时发送两路：
-     *  - 高德：AUTONAVI_STANDARD_BROADCAST_RECV + KEY_TYPE=10048 + EXTRA_DAY_NIGHT_MODE=mode，
-     *    限定包名 com.autonavi.amapauto，flags=32（清风源码实锤）。
-     *  - 飞音：FLY.ANDROID.NAVI.MSG.SENDER + FLY_KEY_VALUE="MODE_DAY"/"MODE_NIGHT"（备选协议）。
-     *    MODE_AUTO 在飞音协议中没有对应取值，仅记录日志、不发送。
+     * 当前仅发送高德广播：
+     *  - AUTONAVI_STANDARD_BROADCAST_RECV + KEY_TYPE=10048 + EXTRA_DAY_NIGHT_MODE=mode，
+     *    限定包名 com.autonavi.amapauto，flags=32（清风源码实锤，标准常量即
+     *    Intent.FLAG_INCLUDE_STOPPED_PACKAGES）。
+     *  - 飞音协议备选（FLY.ANDROID.NAVI.MSG.SENDER + FLY_KEY_VALUE）因未拿到飞音包名，
+     *    不能发隐式广播（会变成全网广播且 Android 8.0+ 后台收不到），暂不发送，仅保留日志/注释。
      *
      * @param mode MODE_AUTO(0) / MODE_DAY(1) / MODE_NIGHT(2)
      */
@@ -148,26 +167,17 @@ public final class DayNightController {
         amap.setPackage(AMAP_PACKAGE);
         amap.putExtra("KEY_TYPE", KEY_TYPE);
         amap.putExtra(EXTRA_MODE, mode);
-        amap.addFlags(AMAP_BROADCAST_FLAGS); // 32 = FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT
+        amap.addFlags(AMAP_BROADCAST_FLAGS); // 32 = 0x20 = Intent.FLAG_INCLUDE_STOPPED_PACKAGES
         context.sendBroadcast(amap);
         Log.i(TAG, "send AMAP day/night: action=" + ACTION_AMAP
                 + " pkg=" + AMAP_PACKAGE + " KEY_TYPE=" + KEY_TYPE
                 + " EXTRA_DAY_NIGHT_MODE=" + mode + " flags=" + AMAP_BROADCAST_FLAGS);
 
-        // 飞音协议备选：只定义日间/夜间两种取值
-        String flyValue;
-        if (mode == MODE_DAY) {
-            flyValue = "MODE_DAY";
-        } else if (mode == MODE_NIGHT) {
-            flyValue = "MODE_NIGHT";
-        } else {
-            Log.i(TAG, "skip FLY broadcast for MODE_AUTO (no defined value)");
-            return;
-        }
-        Intent fly = new Intent(ACTION_FLY);
-        fly.putExtra(FLY_KEY_VALUE, flyValue);
-        context.sendBroadcast(fly);
-        Log.i(TAG, "send FLY day/night: action=" + ACTION_FLY + " " + FLY_KEY_VALUE + "=" + flyValue);
+        // 飞音协议备选不发送：拿不到飞音包名，隐式广播会全网扩散且后台收不到。
+        // 待确认飞音车机版包名后，改为 new Intent(ACTION_FLY).setPackage(飞音包名)
+        // 并 putExtra(FLY_KEY_VALUE, MODE_DAY?"MODE_DAY":"MODE_NIGHT") 再发送。
+        Log.d(TAG, "FLY backup broadcast skipped (no package name): action=" + ACTION_FLY
+                + " extra=" + FLY_KEY_VALUE + " mode=" + mode);
     }
 
     /**

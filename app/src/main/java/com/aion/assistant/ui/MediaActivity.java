@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.View;
@@ -27,9 +28,10 @@ import com.aion.assistant.media.MediaMonitorService;
  * <p>界面元素：</p>
  * <ul>
  *   <li>顶部：返回按钮 + 标题「媒体监听」+ 右上角授权状态胶囊；</li>
- *   <li>中间：读到媒体信息就显示卡片（歌曲名 / 歌手 / 专辑 / 来源包名 / 播放状态），
- *       读不到就显示空状态文案（「暂无播放」或「未获得通知使用权」）；</li>
- *   <li>底部：「刷新」按钮（重新读一次）+「去授权通知使用权」按钮（跳系统设置页）。</li>
+ *   <li>中间：读到媒体信息就显示卡片（歌曲名 / 歌手 / 专辑 / 来源包名 / 播放状态）；
+ *       读不到则按原因显示不同文案 —— 未授权 / 读取失败（无权限或被拒）/ 暂无会话 / 有会话但没元数据；</li>
+ *   <li>底部：「刷新」按钮（重新读一次）+「去授权通知使用权」按钮（跳系统设置页，Action 用
+ *       {@code Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS}，API 22 起的公开常量）。</li>
  * </ul>
  *
  * <p>业务逻辑全在 {@link MediaMonitor} 里，本类只负责「读 → 显示 → 响应点击」。
@@ -41,12 +43,8 @@ public class MediaActivity extends AppCompatActivity {
 
     private static final String TAG = "MediaActivity";
 
-    /**
-     * 「通知使用权」系统设置页的 Action。
-     * 这个常量在 {@code android.provider.Settings} 里没有公开字段（是隐藏常量），所以直接写字符串。
-     */
-    private static final String ACTION_NOTIFICATION_LISTENER_SETTINGS =
-            "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS";
+    /** 没有在途请求时的请求序号 */
+    private static final int NO_REQUEST = 0;
 
     // ---- 顶部 ----
     /** 右上角授权状态胶囊：未授权 / 已授权 / 已授权 · 服务已连接 */
@@ -68,8 +66,17 @@ public class MediaActivity extends AppCompatActivity {
     /** 主线程 Handler：后台线程读完媒体信息后 post 回来更新界面 */
     private final Handler mHandler = new Handler(Looper.getMainLooper());
 
-    /** 是否正在读取中（防止连点「刷新」重复起线程） */
-    private boolean mRefreshing = false;
+    /**
+     * 请求序号：每发起一次读取就 +1，后台线程的回调只有带着<b>当前</b>序号才允许更新界面。
+     *
+     * <p>这里刻意不用布尔锁（一个「读取中 true/false」标记）：布尔锁的复位只写在回调里，一旦回调被丢掉
+     * （页面切走时 {@code isFinishing()} 提前 return，或 onDestroy 里 removeCallbacks 清掉），
+     * 锁就永远为 true、按钮永远卡在「读取中…」。用序号后，旧回调对不上号会被直接丢弃，
+     * 界面状态由新请求或 {@link #onResume()} 的复位接管，不存在卡死。</p>
+     */
+    private int mRequestSeq = NO_REQUEST;
+    /** 正在等待回调的请求序号；{@link #NO_REQUEST} 表示当前没有在途请求 */
+    private int mPendingSeq = NO_REQUEST;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -84,6 +91,9 @@ public class MediaActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 上一轮读取如果在页面切走时被打断（回调被 removeCallbacks 清掉 / 被 isFinishing 拦掉），
+        // 这里无条件复位「读取中」状态，保证按钮永远是可点的「刷新」，不会卡死
+        resetRefreshState();
         // 每次回到界面都重读一次：用户可能刚从系统设置里授权完返回
         refresh();
     }
@@ -145,20 +155,25 @@ public class MediaActivity extends AppCompatActivity {
 
     /**
      * 刷新：先看有没有「通知使用权」，有就后台读一次 MediaSession，没有就直接提示去授权。
+     *
+     * <p>每次调用都会领一个新的请求序号；只有序号仍然有效的那次回调才允许改界面，
+     * 所以无论回调被丢弃、被清掉还是被打断，界面状态都不会卡在「读取中」。</p>
      */
     private void refresh() {
-        if (mRefreshing) {
-            return;
-        }
-
         final boolean granted = MediaMonitor.isNotificationAccessGranted(this);
         updatePermissionView(granted);
 
         if (!granted) {
-            // 没授权：不用起线程，直接显示引导文案
+            // 没授权：不用起线程，直接显示引导文案（顺手作废在途请求 + 复位按钮）
+            resetRefreshState();
             showEmpty("未获得通知使用权\n\n"
                     + "点下方「去授权通知使用权」，在系统列表里找到「Aion Assistant」并打开开关，"
                     + "然后返回本页即可。");
+            return;
+        }
+
+        // 已有一次读取在途：不重复起线程（此时按钮本来就是禁用的，这里只是兜底）
+        if (mPendingSeq != NO_REQUEST) {
             return;
         }
 
@@ -167,38 +182,94 @@ public class MediaActivity extends AppCompatActivity {
             MediaMonitorService.requestRebind(this);
         }
 
-        // 起后台线程读：getActiveSessions 是跨进程调用，别放在主线程
-        mRefreshing = true;
-        mBtnRefresh.setEnabled(false);
-        mBtnRefresh.setText("读取中…");
+        // 领序号 + 进入「读取中」状态
+        final int seq = ++mRequestSeq;
+        mPendingSeq = seq;
+        setRefreshBusy(true);
 
+        // 起后台线程读：getActiveSessions 是跨进程调用，别放在主线程
         final Context appContext = getApplicationContext();
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final MediaInfo info = MediaMonitor.getNowPlaying(appContext);
+                final MediaMonitor.PlaybackResult result = MediaMonitor.readNowPlaying(appContext);
                 mHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (isFinishing() || isDestroyed()) {
+                        // 序号对不上 = 这次结果已经过期（页面切走时复位过 / 又发起了新请求）
+                        // → 直接丢弃，并且不要去动按钮状态（那个状态已经归新请求或复位逻辑管了）
+                        if (seq != mPendingSeq) {
                             return;
                         }
-                        mRefreshing = false;
-                        mBtnRefresh.setEnabled(true);
-                        mBtnRefresh.setText("刷新");
+                        mPendingSeq = NO_REQUEST;
+                        if (isFinishing() || isDestroyed()) {
+                            // 界面正在销毁：不再碰 View（下次 onResume 会自己复位按钮）
+                            return;
+                        }
+                        setRefreshBusy(false);
                         // 授权状态可能在读取过程中被用户改掉，顺手再刷一次胶囊
                         updatePermissionView(MediaMonitor.isNotificationAccessGranted(MediaActivity.this));
-                        if (info == null) {
-                            showEmpty("暂无播放\n\n"
-                                    + "打开任意音乐 App 播放一首歌，再回来点「刷新」。\n"
-                                    + "（已授权但读不到：可能是该 App 没有提供 MediaSession 元数据）");
-                        } else {
-                            showInfo(info);
-                        }
+                        showResult(result);
                     }
                 });
             }
         }, "media-monitor-refresh").start();
+    }
+
+    /**
+     * 把刷新按钮切成「读取中」/「可点」两种状态。
+     *
+     * @param busy true = 读取中（按钮禁用、文案「读取中…」）；false = 可点、文案「刷新」
+     */
+    private void setRefreshBusy(boolean busy) {
+        mBtnRefresh.setEnabled(!busy);
+        mBtnRefresh.setText(busy ? "读取中…" : "刷新");
+    }
+
+    /**
+     * 复位读取状态：作废所有在途请求（{@code mPendingSeq} 归位，旧回调回来后序号对不上会被丢弃），
+     * 并把刷新按钮恢复成可点的「刷新」。
+     *
+     * <p>在 {@link #onResume()} 开头和「未授权」分支里调用，保证按钮不会因为回调被丢掉而卡死。</p>
+     */
+    private void resetRefreshState() {
+        mPendingSeq = NO_REQUEST;
+        setRefreshBusy(false);
+    }
+
+    /**
+     * 按读取结果的状态分别给出界面反馈（四种状态文案各不相同）。
+     *
+     * @param result 读取结果，非 null
+     */
+    private void showResult(MediaMonitor.PlaybackResult result) {
+        switch (result.getState()) {
+            case MediaMonitor.PlaybackResult.STATE_OK:
+                showInfo(result.getInfo());
+                break;
+
+            case MediaMonitor.PlaybackResult.STATE_NO_SESSION:
+                // 读到了（有权限），但确实没有任何 App 在提供媒体会话
+                showEmpty("暂无播放\n\n"
+                        + "当前没有任何 App 提供媒体会话。\n"
+                        + "打开音乐 App 播放一首歌，再回来点「刷新」。");
+                break;
+
+            case MediaMonitor.PlaybackResult.STATE_NO_METADATA:
+                // 有会话，但对方没填歌曲信息（常见于非播放器的会话）
+                showEmpty("读到 " + result.getSessionCount() + " 个媒体会话，但都拿不到歌曲信息\n\n"
+                        + "这些会话没有提供 MediaMetadata（歌曲名 / 歌手 / 专辑）。\n"
+                        + "可能是该 App 没做适配，或者它只是占了个会话、并不真的在放歌。");
+                break;
+
+            case MediaMonitor.PlaybackResult.STATE_UNAVAILABLE:
+            default:
+                // 无权限 / 被系统拒绝 / 读取异常 —— 和「没有会话」是两码事，文案分开
+                showEmpty("读取失败：系统拒绝了 MediaSession 读取\n\n"
+                        + "明明已授权却还是读不到时，多半是通知使用权还没生效：\n"
+                        + "点下方「去授权通知使用权」确认开关是打开的，返回本页重试。");
+                break;
+        }
     }
 
     /**
@@ -256,12 +327,12 @@ public class MediaActivity extends AppCompatActivity {
      */
     private void openNotificationAccessSettings() {
         try {
-            // 直接按字符串 Action 起 Intent（该 Action 没有公开常量）
-            startActivity(new Intent(ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            // Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS 是 API 22 起的公开常量，直接用
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
         } catch (ActivityNotFoundException e) {
             Log.w(TAG, "系统没有「通知使用权」设置页，回退到系统设置首页", e);
             try {
-                startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
                 Toast.makeText(this, "没找到「通知使用权」页面，已打开系统设置，请手动查找",
                         Toast.LENGTH_LONG).show();
             } catch (Exception e2) {

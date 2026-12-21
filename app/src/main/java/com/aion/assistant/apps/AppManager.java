@@ -24,6 +24,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 应用管理核心逻辑（纯静态工具类，不含任何 UI）。
@@ -41,7 +43,8 @@ import java.util.Locale;
  *   <li>清除数据：框架没有"清别的应用数据"的公开 API（ActivityManager.clearApplicationUserData
  *       只能清自己），统一走 {@code pm clear}；</li>
  *   <li>卸载：公开 API PackageInstaller.uninstall(pkg, IntentSender)，持 DELETE_PACKAGES 权限时
- *       系统不弹确认框，结果通过 PendingIntent 广播异步回传；失败退回 {@code pm uninstall}。</li>
+ *       系统不弹确认框，结果通过 PendingIntent 广播异步回传（60 秒收不到回执会超时注销并回调失败）；
+ *       失败退回 {@code pm uninstall}。</li>
  * </ul>
  *
  * <p>注意：所有方法都会抛异常的地方都已 try/catch，统一返回 {@link OpResult}，
@@ -54,8 +57,17 @@ public final class AppManager {
     /** shell 命令最长等待时间：超时直接 destroy 进程，避免后台线程被卡死 */
     private static final long SHELL_TIMEOUT_MS = 8000L;
 
-    /** 卸载结果广播的 action 前缀（后面拼 System.nanoTime()，保证每次请求唯一） */
-    private static final String ACTION_UNINSTALL_RESULT = "com.aion.assistant.apps.UNINSTALL_RESULT.";
+    /**
+     * 卸载结果等待超时：超过这个时间还没收到系统广播，就注销接收器并回调失败。
+     * 不兜底的话，系统偶尔不回广播时接收器会一直挂在系统里，连带持有 callback（Activity）泄漏。
+     */
+    private static final long UNINSTALL_TIMEOUT_MS = 60000L;
+
+    /**
+     * 卸载 PendingIntent 的 requestCode 计数器。
+     * 不用 packageName.hashCode()：同一个包连续两次卸载 requestCode 相同，会覆盖上一个 PendingIntent。
+     */
+    private static final AtomicInteger UNINSTALL_REQUEST_CODE = new AtomicInteger(1000);
 
     /** 纯静态工具类，禁止实例化 */
     private AppManager() {
@@ -317,12 +329,24 @@ public final class AppManager {
     // ------------------------------------------------------------------
 
     /**
+     * 卸载结果广播的 action 前缀。
+     * 用本 App 包名拼出来，不写死 "com.aion.assistant"：换包名 / 多渠道包也不会串到别的 App。
+     */
+    private static String uninstallResultAction(Context appContext) {
+        return appContext.getPackageName() + ".apps.UNINSTALL_RESULT";
+    }
+
+    /**
      * 卸载应用（异步，结果通过 callback 回主线程）。
      *
      * <p>主路径：公开 API {@code PackageInstaller.uninstall(packageName, IntentSender)}。
      * 持 DELETE_PACKAGES 权限时系统直接删、不弹确认框；删除结果由系统通过 statusReceiver
      * 回传，里面带 {@link PackageInstaller#EXTRA_STATUS}（也带 sessionId 等）。这里用一条
-     * 包内广播（PendingIntent.getBroadcast）接收，收到后自动注销接收器。</p>
+     * 包内广播（PendingIntent.getBroadcast）接收。</p>
+     *
+     * <p>接收器的生命周期全交给 {@link UninstallReceiver}：注册后最多等
+     * {@link #UNINSTALL_TIMEOUT_MS} 毫秒 —— 收到广播就注销并回调真实结果；收不到就超时注销并
+     * 回调失败，不会把接收器（以及它持有的 callback / Activity）永久留在系统里。</p>
      *
      * <p>兜底：PackageInstaller 调用直接抛异常时，后台线程跑 {@code pm uninstall}。</p>
      *
@@ -333,32 +357,31 @@ public final class AppManager {
         final Context appContext = context.getApplicationContext();
         UninstallReceiver receiver = null;
         try {
-            // action 带纳秒时间戳：每次请求唯一，避免两次卸载互相收到对方的结果
-            final String action = ACTION_UNINSTALL_RESULT + System.nanoTime();
+            // requestCode 用递增计数器，action 里带上同一个序号：每次卸载请求都唯一，
+            // 同一个包连点两次「卸载」也不会互相覆盖 PendingIntent / 收到对方的结果
+            final int requestCode = UNINSTALL_REQUEST_CODE.incrementAndGet();
+            final String action = uninstallResultAction(appContext) + "." + requestCode;
+
             receiver = new UninstallReceiver(appContext, callback, packageName);
-            // 用主线程 Handler 注册：onReceive 就在主线程执行，回调可直接刷新 UI
-            appContext.registerReceiver(receiver, new IntentFilter(action),
-                    null, new Handler(Looper.getMainLooper()));
+            // 注册接收器 + 起 60 秒超时计时（内部都用主线程 Handler）
+            receiver.register(action);
 
             Intent resultIntent = new Intent(action).setPackage(appContext.getPackageName());
-            // PendingIntent 的 requestCode 用包名 hash，action 唯一，所以不会互相覆盖
+            // FLAG_IMMUTABLE：Android 12+ 要求 PendingIntent 必须显式声明可变性，否则 getBroadcast 抛
+            // IllegalArgumentException（该常量 API 23 就有，minSdk 24 可直接用）
             PendingIntent pendingIntent = PendingIntent.getBroadcast(
-                    appContext, packageName.hashCode(), resultIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT);
+                    appContext, requestCode, resultIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
             PackageInstaller installer = appContext.getPackageManager().getPackageInstaller();
             installer.uninstall(packageName, pendingIntent.getIntentSender());
-            Log.i(TAG, "PackageInstaller.uninstall 请求已发出: " + packageName);
+            Log.i(TAG, "PackageInstaller.uninstall 请求已发出: " + packageName + " action=" + action);
             return;
         } catch (Throwable t) {
             Log.w(TAG, "PackageInstaller.uninstall 失败，改用 pm uninstall: " + packageName, t);
-            // 注册过接收器的话要先注销，避免泄漏
+            // 请求没发出去：注销接收器 + 取消超时计时，避免泄漏（结果由下面的 pm uninstall 回调给出）
             if (receiver != null) {
-                try {
-                    appContext.unregisterReceiver(receiver);
-                } catch (Throwable ignored) {
-                    // 注销失败无所谓，接收器没被系统登记
-                }
+                receiver.cancel();
             }
         }
 
@@ -376,42 +399,90 @@ public final class AppManager {
         }, "apps-pm-uninstall").start();
     }
 
-    /** 卸载结果广播接收器：收到系统发回的结果后自动注销自己。 */
+    /**
+     * 卸载结果接收器：把「注册 → 等广播 / 等超时 → 注销 → 回调」整套生命周期收在一个类里。
+     *
+     * <p>三条结束路径，用 AtomicBoolean 保证只收尾一次、只回调一次：</p>
+     * <ol>
+     *   <li>收到系统发回的卸载结果广播 → 注销并回调真实结果；</li>
+     *   <li>超过 {@link #UNINSTALL_TIMEOUT_MS} 还没收到 → 注销并回调失败（系统有时不给回执，不兜底就泄漏）；</li>
+     *   <li>请求根本没发出去 → {@link #cancel()} 立即注销并取消计时，不回调（结果走 pm 兜底）。</li>
+     * </ol>
+     */
     private static final class UninstallReceiver extends BroadcastReceiver {
         private final Context appContext;
         private final OpCallback callback;
         private final String packageName;
+        /** 主线程 Handler：注册用它 → onReceive 在主线程；同时用它排超时任务 */
+        private final Handler mainHandler;
+        /** 超时兜底任务，60 秒后执行 */
+        private final Runnable timeoutTask;
+        /** 是否已经收尾（false → true 只有一次能成功） */
+        private final AtomicBoolean finished = new AtomicBoolean(false);
 
         UninstallReceiver(Context appContext, OpCallback callback, String packageName) {
             this.appContext = appContext;
             this.callback = callback;
             this.packageName = packageName;
+            this.mainHandler = new Handler(Looper.getMainLooper());
+            // 超时兜底：等了 UNINSTALL_TIMEOUT_MS 还没等到广播，就按失败收尾（同时注销接收器）
+            this.timeoutTask = () -> finish(OpResult.fail(
+                    "卸载超时（" + (UNINSTALL_TIMEOUT_MS / 1000L) + " 秒内系统未返回结果），请重新扫描确认："
+                            + packageName));
+        }
+
+        /** 注册接收器（主线程 Handler：onReceive 在主线程跑，回调可直接刷新 UI）并启动超时计时。 */
+        void register(String action) {
+            appContext.registerReceiver(this, new IntentFilter(action), null, mainHandler);
+            mainHandler.postDelayed(timeoutTask, UNINSTALL_TIMEOUT_MS);
+        }
+
+        /** 请求没发出去时立即撤销注册并取消计时，不回调。 */
+        void cancel() {
+            if (finished.compareAndSet(false, true)) {
+                mainHandler.removeCallbacks(timeoutTask);
+                safeUnregister();
+            }
         }
 
         @Override
         public void onReceive(Context context, Intent intent) {
-            // 只收一次，收到即注销（动态注册的接收器必须注销，否则持有 Activity/Context 泄漏）
-            try {
-                appContext.unregisterReceiver(this);
-            } catch (Throwable ignored) {
-                // 已注销过
-            }
+            finish(parseResult(intent));
+        }
 
+        /** 把系统回传的 Intent 解析成 OpResult。 */
+        private OpResult parseResult(Intent intent) {
             final int status = intent == null
                     ? PackageInstaller.STATUS_FAILURE
                     : intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             final String statusMessage = intent == null
                     ? null
                     : intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-
-            OpResult result;
             if (status == PackageInstaller.STATUS_SUCCESS) {
-                result = OpResult.ok("已卸载：" + packageName);
-            } else {
-                result = OpResult.fail("卸载失败（status=" + status + "）"
-                        + (statusMessage == null || statusMessage.isEmpty() ? "" : "：" + statusMessage));
+                return OpResult.ok("已卸载：" + packageName);
             }
+            return OpResult.fail("卸载失败（status=" + status + "）"
+                    + (statusMessage == null || statusMessage.isEmpty() ? "" : "：" + statusMessage));
+        }
+
+        /** 唯一的收尾入口：取消计时 + 注销接收器，且只回调一次。 */
+        private void finish(OpResult result) {
+            if (!finished.compareAndSet(false, true)) {
+                // 已经收过尾（超时后才收到广播 / 重复广播 / 已 cancel），直接忽略
+                return;
+            }
+            mainHandler.removeCallbacks(timeoutTask);
+            safeUnregister();
             deliverResult(callback, result);
+        }
+
+        /** 注销自己；重复注销或没注册过时系统会抛 IllegalArgumentException，忽略即可。 */
+        private void safeUnregister() {
+            try {
+                appContext.unregisterReceiver(this);
+            } catch (Throwable ignored) {
+                // 已注销过
+            }
         }
     }
 

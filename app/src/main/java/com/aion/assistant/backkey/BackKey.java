@@ -1,12 +1,18 @@
 package com.aion.assistant.backkey;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
+import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.KeyEvent;
 
-import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 
 /**
  * 系统返回键注入工具类（悬浮返回键功能的「动作」部分）。
@@ -24,7 +30,12 @@ import java.lang.reflect.Method;
  *
  * 【兜底】
  * 反射路径任何一步失败（ROM 改了 InputManager 签名、权限被收走等），退化为执行
- * /system/bin/sh -c "input keyevent 4"，由系统的 input 命令注入 BACK 键。
+ * /system/bin/sh -c "input keyevent 4"，并等待退出码：退出码 0 才算成功。
+ *
+ * 【线程约定 —— 重要】
+ * performBack() 会阻塞（兜底路径要等子进程退出，最长 SHELL_TIMEOUT_MS），**禁止在主线程调用**；
+ * UI 场景（如悬浮球点击）请用 {@link #performBackAsync(Context, Callback)}：
+ * 注入在单线程后台执行器里跑，结果 post 回主线程再 Toast / 记日志。
  *
  * 本类不依赖任何第三方库，只使用 Android Framework API。
  */
@@ -38,24 +49,63 @@ public final class BackKey {
     /** 兜底命令：系统自带的 input 命令，4 = KEYCODE_BACK */
     private static final String SHELL_FALLBACK_CMD = "input keyevent 4";
 
+    /** 等待 shell 兜底命令结束的超时：2 秒（input 命令正常 100~300ms 就退出） */
+    private static final long SHELL_TIMEOUT_MS = 2000L;
+
+    /** 轮询子进程退出码的间隔（ms） */
+    private static final long SHELL_POLL_INTERVAL_MS = 20L;
+
     /** InputManager 的全限定类名（隐藏类，反射用字符串，避免编译期依赖） */
     private static final String CLASS_INPUT_MANAGER = "android.hardware.input.InputManager";
+
+    /** 注入结果回调（主线程） */
+    public interface Callback {
+        /**
+         * @param success true = 确实注入成功（InputManager 路径返回 true，或 shell 兜底退出码为 0）；
+         *                false = 两条路径都失败，调用方应给出失败提示
+         */
+        void onResult(boolean success);
+    }
+
+    /** 单线程执行器：串行跑注入，避免连点时多个 shell 子进程并发 */
+    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "backkey-inject");
+            t.setDaemon(true);
+            return t;
+        }
+    });
+
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
     private BackKey() {
         // 工具类，禁止实例化
     }
 
+    // ------------------------------------------------------------------
+    // 对外入口
+    // ------------------------------------------------------------------
+
     /**
-     * 发送一次系统 BACK 键（等价于用户按了一下返回键）。
+     * 发送一次系统 BACK 键（等价于用户按了一下返回键）——同步阻塞版。
      *
      * 执行顺序：
      *  1. 主路径：反射 InputManager → injectInputEvent(ACTION_DOWN, KEYCODE_BACK) + (ACTION_UP, KEYCODE_BACK)；
-     *  2. 兜底：Runtime.exec("/system/bin/sh -c \"input keyevent 4\"")。
+     *  2. 兜底：Runtime.exec("/system/bin/sh -c \"input keyevent 4\"") 并取退出码，退出码 0 才算成功。
+     *
+     * ⚠️ 本方法会阻塞（兜底时最多等 SHELL_TIMEOUT_MS），不要在主线程调用；
+     * UI 场景请改用 {@link #performBackAsync(Context, Callback)}。
      *
      * @param context 任意 Context（用于 getSystemService 兜底获取 InputManager 实例），可为 null
-     * @return true 表示至少有一条路径发出成功；全部失败返回 false
+     * @return true = 至少有一条路径确实成功；false = 两条路径都失败
      */
     public static boolean performBack(Context context) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            // 主线程调用会卡 UI：只是告警（保持 API 可用），调用方应改用 performBackAsync
+            Log.w(TAG, "performBack called on main thread, may block UI; use performBackAsync instead");
+        }
+
         if (injectByInputManager(context)) {
             Log.i(TAG, "performBack: injected via InputManager");
             return true;
@@ -67,6 +117,58 @@ public final class BackKey {
         Log.e(TAG, "performBack: all injection paths failed");
         return false;
     }
+
+    /**
+     * 发送一次系统 BACK 键——异步版（推荐给 UI / 服务用）。
+     *
+     * 注入过程（反射 + 可能的 shell 兜底 + 等退出码）全部放到单线程后台执行器里跑，
+     * 绝不占用调用线程（主线程）；无论成功失败都会通过 callback 在主线程回调一次。
+     *
+     * @param context  任意 Context（内部转 ApplicationContext 避免持有 Activity 泄漏），可为 null
+     * @param callback 结果回调，可为 null
+     */
+    public static void performBackAsync(Context context, final Callback callback) {
+        final Context appContext = toAppContext(context);
+        try {
+            EXECUTOR.execute(new Runnable() {
+                @Override
+                public void run() {
+                    final boolean success = performBack(appContext);
+                    if (callback != null) {
+                        MAIN_HANDLER.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                callback.onResult(success);
+                            }
+                        });
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            // 执行器已关闭 / 任务被拒绝：如实报失败，不让调用方以为注入成功了
+            Log.e(TAG, "performBackAsync rejected: " + t);
+            if (callback != null) {
+                MAIN_HANDLER.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        callback.onResult(false);
+                    }
+                });
+            }
+        }
+    }
+
+    private static Context toAppContext(Context context) {
+        if (context == null) {
+            return null;
+        }
+        Context app = context.getApplicationContext();
+        return (app != null) ? app : context;
+    }
+
+    // ------------------------------------------------------------------
+    // 主路径：反射 InputManager
+    // ------------------------------------------------------------------
 
     /**
      * 主路径：反射 InputManager.injectInputEvent 注入 DOWN + UP 两个按键事件。
@@ -83,15 +185,30 @@ public final class BackKey {
             Method inject = inputManager.getClass().getMethod(
                     "injectInputEvent", InputEvent.class, int.class);
 
-            // 注意：必须是「DOWN 然后 UP」一对事件，只发 DOWN 会被系统当成按住不放
-            KeyEvent down = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK);
-            KeyEvent up = new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK);
+            // 必须是「DOWN 然后 UP」一对事件，只发 DOWN 会被系统当成按住不放。
+            //
+            // AOSP InputManager.injectInputEvent 的 javadoc 要求事件本身是完整的：
+            //  - eventTime / downTime 用当前 uptimeMillis（不能用 0，否则会被当失效事件）；
+            //  - source 必须是真实输入源（未设置时是 SOURCE_UNKNOWN=0，部分 ROM 直接丢弃）；
+            //  - UP 的 eventTime 必须 >= DOWN 的 eventTime。
+            long downTime = SystemClock.uptimeMillis();
+            long upTime = Math.max(downTime, SystemClock.uptimeMillis());
+
+            KeyEvent down = new KeyEvent(downTime, downTime,
+                    KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0 /* repeat */);
+            down.setSource(InputDevice.SOURCE_KEYBOARD);
+
+            KeyEvent up = new KeyEvent(downTime, upTime,
+                    KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0 /* repeat */);
+            up.setSource(InputDevice.SOURCE_KEYBOARD);
 
             boolean downOk = Boolean.TRUE.equals(
                     inject.invoke(inputManager, down, INJECT_MODE_ASYNC));
             boolean upOk = Boolean.TRUE.equals(
                     inject.invoke(inputManager, up, INJECT_MODE_ASYNC));
-            Log.i(TAG, "injectInputEvent: down=" + downOk + " up=" + upOk);
+            Log.i(TAG, "injectInputEvent: down=" + downOk + " up=" + upOk
+                    + " downTime=" + downTime + " upTime=" + upTime
+                    + " source=SOURCE_KEYBOARD");
             return downOk && upOk;
         } catch (Throwable t) {
             // NoSuchMethodException / InvocationTargetException(权限不足) / 隐藏 API 限制 都走这里
@@ -128,14 +245,21 @@ public final class BackKey {
         return null;
     }
 
+    // ------------------------------------------------------------------
+    // 兜底路径：shell input keyevent 4
+    // ------------------------------------------------------------------
+
     /**
-     * 兜底路径：执行系统 input 命令注入返回键。
-     * 不等待子进程结束（performBack 可能在主线程被点击回调触发），
-     * 另起一个短命线程把子进程输出读干并回收，避免 fd 泄漏。
+     * 兜底路径：执行系统 input 命令注入返回键，并**如实取退出码**：
+     * 退出码 0 → 成功；非 0 / 超时 / 抛异常 → 失败。
+     *
+     * 注意：会阻塞等待子进程（最长 SHELL_TIMEOUT_MS），只能从后台线程调用
+     * （performBackAsync 的执行器线程，或调用方自己的后台线程）。
      */
     private static boolean injectByShell() {
+        Process process = null;
         try {
-            final Process process = Runtime.getRuntime().exec(
+            process = Runtime.getRuntime().exec(
                     new String[]{"/system/bin/sh", "-c", SHELL_FALLBACK_CMD});
             // 不向子进程写数据，直接关掉它的 stdin
             try {
@@ -143,30 +267,47 @@ public final class BackKey {
             } catch (Throwable ignored) {
                 // 忽略：关闭失败不影响注入
             }
-            Thread drain = new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        InputStream in = process.getInputStream();
-                        byte[] buf = new byte[256];
-                        while (in.read(buf) != -1) {
-                            // 丢弃输出，只为把管道读干，防止子进程阻塞
-                        }
-                        int code = process.waitFor();
-                        if (code != 0) {
-                            Log.w(TAG, "input keyevent 4 exit=" + code);
-                        }
-                    } catch (Throwable ignored) {
-                        // 后台回收线程，异常无需处理
-                    }
-                }
-            }, "backkey-shell-drain");
-            drain.setDaemon(true);
-            drain.start();
-            return true;
+
+            int exitCode = waitForExit(process, SHELL_TIMEOUT_MS);
+            if (exitCode == 0) {
+                Log.i(TAG, "input keyevent 4 exit=0");
+                return true;
+            }
+            if (exitCode < 0) {
+                Log.e(TAG, "input keyevent 4 timeout after " + SHELL_TIMEOUT_MS + "ms");
+            } else {
+                Log.e(TAG, "input keyevent 4 failed, exit=" + exitCode);
+            }
+            return false;
         } catch (Throwable t) {
             Log.e(TAG, "injectByShell failed: " + t);
             return false;
+        } finally {
+            if (process != null) {
+                try {
+                    process.destroy();
+                } catch (Throwable ignored) {
+                    // 销毁失败忽略
+                }
+            }
         }
+    }
+
+    /**
+     * 轮询等待子进程结束并取退出码（不用 waitFor()，避免 _exit 状态下的无界阻塞）。
+     *
+     * @return 退出码；超时返回 -1
+     */
+    private static int waitForExit(Process process, long timeoutMs) {
+        long deadline = SystemClock.uptimeMillis() + timeoutMs;
+        while (SystemClock.uptimeMillis() < deadline) {
+            try {
+                return process.exitValue();
+            } catch (IllegalThreadStateException notYet) {
+                // 子进程还没结束，小睡一下再查
+                SystemClock.sleep(SHELL_POLL_INTERVAL_MS);
+            }
+        }
+        return -1;
     }
 }

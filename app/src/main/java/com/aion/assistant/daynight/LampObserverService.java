@@ -4,21 +4,32 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.database.ContentObserver;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Log;
 
 /**
  * 车灯状态监听前台服务。
  *
- * 机制来源：车灯信号来自 Settings.System "key_lamp_status"（实测 0/1 变化），
- * 该 key 不是标准 Android 广播，无法注册 receiver 监听变化，因此采用 Handler 定时轮询
- * （默认每 5 秒一次）；只有状态真正变化时才调用 DayNightController.applyByLamp() 发广播，
- * 避免每 5 秒重复给高德/飞音发送相同模式。
+ * 机制来源：车灯信号来自 Settings.System "key_lamp_status"（实测 0/1 变化）。
+ * 该 key 不是标准 Android 广播，不能静态注册 receiver；为了不在后台 5 秒空转耗电，
+ * 采用「ContentObserver 主监听 + 低频兜底轮询」：
+ *  1) 主监听：registerContentObserver 监听 Settings.System 的 key_lamp_status URI，
+ *     系统写入该值时立即收到 onChange 并检查，延迟通常在毫秒级；
+ *  2) 兜底轮询：亮屏 30 秒 / 灭屏 60 秒一次（部分 ROM 不 notify 时仍能跟上），
+ *     屏幕亮灭时立即校验一次并切换轮询间隔；
+ *  3) 只有车灯状态真正变化时才调用 DayNightController.applyByLamp() 发广播，
+ *     避免重复给高德发送相同模式。
  *
  * Android 8.0+ 后台服务限制：必须用 startForegroundService() 启动，并在服务创建后
  * 5 秒内调用 startForeground()；这里通过 NotificationChannel 发布常驻低优先级通知。
@@ -30,31 +41,64 @@ public class LampObserverService extends Service {
     private static final String CHANNEL_ID = "aion_daynight_channel";
     private static final CharSequence CHANNEL_NAME = "昼夜自动跟随";
     private static final int NOTIFICATION_ID = 20261221;
-    /** 轮询间隔：5 秒 */
-    private static final long POLL_INTERVAL_MS = 5000L;
 
-    /** 上一次已处理的车灯状态；-1 表示尚未初始化，首次轮询必然应用一次 */
+    /** Settings.System 中车灯状态键（与 DayNightController 保持一致，实测 0/1） */
+    private static final String KEY_LAMP_STATUS = "key_lamp_status";
+
+    /** 兜底轮询间隔：亮屏 30 秒（ContentObserver 正常工作时几乎用不到） */
+    private static final long POLL_INTERVAL_SCREEN_ON_MS = 30_000L;
+    /** 兜底轮询间隔：灭屏 60 秒，进一步降低空转 */
+    private static final long POLL_INTERVAL_SCREEN_OFF_MS = 60_000L;
+
+    /** 上一次已处理的车灯状态；-1 表示尚未初始化，首次检查必然应用一次 */
     private int lastLampStatus = -1;
+    private boolean observerRegistered = false;
+    private boolean screenReceiverRegistered = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+
+    /** 兜底轮询任务 */
     private final Runnable pollRunnable = new Runnable() {
         @Override
         public void run() {
-            // 用户随时可能关闭自动跟随；关闭后停止服务，不再占用前台通知
-            if (!DayNightController.isAutoFollowEnabled(LampObserverService.this)) {
-                Log.i(TAG, "auto follow disabled, stop service");
-                stopSelf();
-                return;
-            }
+            checkNow();
+        }
+    };
 
-            int current = DayNightController.readLampStatus(LampObserverService.this);
-            if (current != lastLampStatus) {
-                Log.i(TAG, "lamp status changed: " + lastLampStatus + " -> " + current);
-                lastLampStatus = current;
-                DayNightController.applyByLamp(LampObserverService.this);
-            }
-            // 持续轮询
-            handler.postDelayed(this, POLL_INTERVAL_MS);
+    /** 立即检查任务（ContentObserver / 亮灭屏触发时 post 到主线程执行） */
+    private final Runnable checkRunnable = new Runnable() {
+        @Override
+        public void run() {
+            checkNow();
+        }
+    };
+
+    /**
+     * ContentObserver：系统写入 key_lamp_status 时会回调 onChange，
+     * 立即检查车灯状态，不需要等兜底轮询。
+     */
+    private final ContentObserver lampObserver = new ContentObserver(handler) {
+        @Override
+        public void onChange(boolean selfChange) {
+            onChange(selfChange, null);
+        }
+
+        @Override
+        public void onChange(boolean selfChange, Uri uri) {
+            Log.d(TAG, "ContentObserver onChange: " + uri);
+            handler.removeCallbacks(checkRunnable);
+            handler.post(checkRunnable);
+        }
+    };
+
+    /** 亮/灭屏监听：立即校验一次，并按新的屏幕状态重排兜底轮询间隔 */
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String action = intent == null ? null : intent.getAction();
+            Log.d(TAG, "screen state changed: " + action);
+            handler.removeCallbacks(checkRunnable);
+            handler.post(checkRunnable);
         }
     };
 
@@ -81,16 +125,103 @@ public class LampObserverService extends Service {
         createNotificationChannel();
         // 必须在启动后短时间内调用，避免 Android 8+ 判定为 ANR / 后台服务违规
         startForeground(NOTIFICATION_ID, buildNotification());
+        registerLampObserver();
+        registerScreenReceiver();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.i(TAG, "onStartCommand");
-        // 防止重复 start 导致多个轮询任务叠加
+        // 防止重复 start 导致多个检查/轮询任务叠加
+        handler.removeCallbacks(checkRunnable);
         handler.removeCallbacks(pollRunnable);
-        handler.post(pollRunnable);
+        handler.post(checkRunnable);
         // 被系统杀死后自动重建；与开机自启开关配合
         return START_STICKY;
+    }
+
+    /** 核心检查逻辑：开关判断 → 读灯 → 变化才发广播 → 排下一次兜底轮询 */
+    private void checkNow() {
+        handler.removeCallbacks(pollRunnable);
+        if (!DayNightController.isAutoFollowEnabled(this)) {
+            Log.i(TAG, "auto follow disabled, stop service");
+            stopSelf();
+            return;
+        }
+
+        int current = DayNightController.readLampStatus(this);
+        if (current != lastLampStatus) {
+            Log.i(TAG, "lamp status changed: " + lastLampStatus + " -> " + current);
+            lastLampStatus = current;
+            DayNightController.applyByLamp(this);
+        }
+        scheduleNextPoll();
+    }
+
+    private void scheduleNextPoll() {
+        handler.removeCallbacks(pollRunnable);
+        handler.postDelayed(pollRunnable, nextPollInterval());
+    }
+
+    /** 根据屏幕状态选择兜底轮询间隔：亮屏 30s，灭屏 60s */
+    private long nextPollInterval() {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        boolean interactive = pm == null || pm.isInteractive();
+        return interactive ? POLL_INTERVAL_SCREEN_ON_MS : POLL_INTERVAL_SCREEN_OFF_MS;
+    }
+
+    private void registerLampObserver() {
+        if (observerRegistered) {
+            return;
+        }
+        try {
+            Uri uri = Settings.System.getUriFor(KEY_LAMP_STATUS);
+            getContentResolver().registerContentObserver(uri, false, lampObserver);
+            observerRegistered = true;
+            Log.i(TAG, "ContentObserver registered: " + uri);
+        } catch (Exception e) {
+            // 注册失败时仍由低频兜底轮询兜底
+            Log.w(TAG, "register ContentObserver failed: " + e.getMessage());
+        }
+    }
+
+    private void unregisterLampObserver() {
+        if (!observerRegistered) {
+            return;
+        }
+        try {
+            getContentResolver().unregisterContentObserver(lampObserver);
+        } catch (Exception e) {
+            Log.w(TAG, "unregister ContentObserver failed: " + e.getMessage());
+        }
+        observerRegistered = false;
+    }
+
+    private void registerScreenReceiver() {
+        if (screenReceiverRegistered) {
+            return;
+        }
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            registerReceiver(screenReceiver, filter);
+            screenReceiverRegistered = true;
+        } catch (Exception e) {
+            Log.w(TAG, "register screen receiver failed: " + e.getMessage());
+        }
+    }
+
+    private void unregisterScreenReceiver() {
+        if (!screenReceiverRegistered) {
+            return;
+        }
+        try {
+            unregisterReceiver(screenReceiver);
+        } catch (Exception e) {
+            Log.w(TAG, "unregister screen receiver failed: " + e.getMessage());
+        }
+        screenReceiverRegistered = false;
     }
 
     private void createNotificationChannel() {
@@ -129,13 +260,16 @@ public class LampObserverService extends Service {
     @Override
     public void onDestroy() {
         Log.i(TAG, "onDestroy");
+        handler.removeCallbacks(checkRunnable);
         handler.removeCallbacks(pollRunnable);
+        unregisterLampObserver();
+        unregisterScreenReceiver();
         super.onDestroy();
     }
 
     @Override
     public IBinder onBind(Intent intent) {
-        // 纯后台轮询服务，不提供绑定
+        // 纯后台监听服务，不提供绑定
         return null;
     }
 }

@@ -224,29 +224,44 @@ public class ToolsActivity extends AppCompatActivity {
         handler.postDelayed(delayedMemoryRefresh, CLEAN_REFRESH_DELAY_MS);
     }
 
-    /** 把三档动画倍率统一设为 scale，然后读回刷新显示。 */
-    private void applyAnimationScale(float scale) {
-        boolean ok = SystemTools.setAllAnimationScales(this, scale);
-        if (ok) {
-            Toast.makeText(this, "系统动画已设为 " + SystemTools.formatScale(scale),
-                    Toast.LENGTH_SHORT).show();
-        } else {
-            Toast.makeText(this, "设置失败（缺少 WRITE_SECURE_SETTINGS 权限？）",
-                    Toast.LENGTH_SHORT).show();
-        }
-        refreshAnimationScales();
+    /**
+     * 把三档动画倍率统一设为 scale，然后读回刷新显示。
+     *
+     * 注意（P2-09）：写设置走的是回调式 API ——
+     * - 正常情况（Java 直写 Settings.Global 成功）：回调在当前调用里同步返回，体验和以前一样；
+     * - 个别 ROM 拦了直写、需要走 shell 兜底：命令在 SystemTools 的后台线程 fork + 等待，
+     *   完成后经主线程 Handler 回调到这里，主线程全程不阻塞。
+     * 所以 Toast 和读回刷新都放进回调里做。
+     */
+    private void applyAnimationScale(final float scale) {
+        SystemTools.setAllAnimationScales(this, scale, success -> {
+            if (success) {
+                Toast.makeText(this, "系统动画已设为 " + SystemTools.formatScale(scale),
+                        Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "设置失败（缺少 WRITE_SECURE_SETTINGS 权限？）",
+                        Toast.LENGTH_SHORT).show();
+            }
+            // 读回真实值，避免「看着改了其实没改」
+            refreshAnimationScales();
+        });
     }
 
-    /** 切换自动旋转开关，然后读回刷新显示。 */
+    /**
+     * 切换自动旋转开关。
+     * 目标状态在点击瞬间算好；结果由回调告知（可能同步，也可能在 shell 兜底结束后
+     * 由主线程回调），最后统一读回刷新界面 —— 失败时按钮文案会回到真实状态。
+     */
     private void onRotateToggleClicked() {
-        boolean current = SystemTools.isAutoRotateEnabled(this);
-        boolean ok = SystemTools.setAutoRotateEnabled(this, !current);
-        if (ok) {
-            Toast.makeText(this, !current ? "已开启自动旋转" : "已关闭自动旋转",
-                    Toast.LENGTH_SHORT).show();
-        } else {
-            Toast.makeText(this, "设置失败（权限不足？）", Toast.LENGTH_SHORT).show();
-        }
-        refreshRotation();
+        final boolean target = !SystemTools.isAutoRotateEnabled(this);
+        SystemTools.setAutoRotateEnabled(this, target, success -> {
+            if (success) {
+                Toast.makeText(this, target ? "已开启自动旋转" : "已关闭自动旋转",
+                        Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "设置失败（权限不足？）", Toast.LENGTH_SHORT).show();
+            }
+            refreshRotation();
+        });
     }
 }
