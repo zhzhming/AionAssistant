@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标背景：iOS 蓝，自带 drawable 不依赖 colors.xml（避免跨任务依赖） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#007AFF"/>
+</shape>

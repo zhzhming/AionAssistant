@@ -2,6 +2,8 @@ package com.aion.assistant.store;
 
 import android.content.Context;
 
+import com.aion.assistant.R;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 

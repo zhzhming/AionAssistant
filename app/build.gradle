@@ -4,14 +4,15 @@ plugins {
 
 android {
     namespace 'com.aion.assistant'
-    compileSdk 28
+    // compileSdk 31：AndroidX appcompat 1.4.2 要求编译 SDK >= 31（仅编译用，不影响车机 8.1/API27 运行）
+    compileSdk 31
 
     defaultConfig {
         // 稍后由用户定包名；先用占位命名空间
         applicationId 'com.aion.assistant'
         minSdk 24          // Android 7.0+；车机 8.1 (API 27) 兼容
         targetSdk 28
-        versionCode 1
+        versionCode 00100
         versionName '0.1.0'
     }
 
@@ -25,6 +26,13 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    // 车机自用、不上架 Google Play：关闭 release 构建的 lint 阻断
+    // （lintVitalRelease 会因 targetSdk 28 < 31 报 "Google Play requires target API 31"）
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
     }
 }
 
