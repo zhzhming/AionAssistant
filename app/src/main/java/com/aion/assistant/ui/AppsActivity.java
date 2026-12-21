@@ -46,7 +46,7 @@ import java.util.List;
  *
  * <p>耗时工作（扫描应用列表、执行操作）全部丢后台线程，结果用主线程 Handler 回到 UI。</p>
  */
-public class AppsActivity extends AppCompatActivity {
+public class AppsActivity extends ImmersiveBaseActivity {
 
     /** 详情对话框里最多列出多少条权限，多了只显示数量 */
     private static final int MAX_PERMISSION_LINES = 10;

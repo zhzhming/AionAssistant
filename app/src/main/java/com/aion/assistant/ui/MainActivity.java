@@ -39,7 +39,7 @@ import java.util.List;
  *  - 首次安装打开 App 自动打开 ADB + 「已打开 ADB」Toast（B-004）
  *  - 回到车机主页：系统控制里加「⌂ 回主页」入口；MainActivity 双击返回键退到车机主页
  */
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends ImmersiveBaseActivity {
 
     private static final String PREFS_NAME = "aion_assistant_prefs";
     private static final String KEY_FIRST_ADB_DONE = "first_adb_auto_done";
@@ -98,26 +98,6 @@ public class MainActivity extends AppCompatActivity {
 
         buildSections();
         refreshAdbStatus();
-    }
-
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) {
-            applyImmersiveFullscreen();
-        }
-    }
-
-    /** 沉浸全屏：隐藏状态栏/导航栏，内容铺满（车机顶部 SystemUI 状态栏可隐藏；底部空调栏为 OEM 悬浮层无法隐藏）。 */
-    private void applyImmersiveFullscreen() {
-        View decor = getWindow().getDecorView();
-        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
-        decor.setSystemUiVisibility(flags);
     }
 
     /**

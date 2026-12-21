@@ -24,7 +24,7 @@ import com.aion.assistant.tools.SystemTools;
  *
  * 所有业务逻辑都在 {@link SystemTools} 里，本类只负责「读 → 显示 → 响应点击」。
  */
-public class ToolsActivity extends AppCompatActivity {
+public class ToolsActivity extends ImmersiveBaseActivity {
 
     /** 内存 / 进程数的自动刷新周期（毫秒） */
     private static final long REFRESH_INTERVAL_MS = 2000L;

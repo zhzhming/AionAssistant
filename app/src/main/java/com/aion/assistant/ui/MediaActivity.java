@@ -39,7 +39,7 @@ import com.aion.assistant.media.MediaMonitorService;
  *
  * <p>注意：本界面不做轮询（车机上省电），只在进入页面 / 从系统设置返回（onResume）和点「刷新」时读一次。</p>
  */
-public class MediaActivity extends AppCompatActivity {
+public class MediaActivity extends ImmersiveBaseActivity {
 
     private static final String TAG = "MediaActivity";
 

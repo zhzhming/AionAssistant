@@ -1,5 +1,6 @@
 package com.aion.assistant.backkey;
 
+import android.animation.ValueAnimator;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -11,7 +12,9 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -60,8 +63,8 @@ public class BackKeyService extends Service {
     private static final CharSequence CHANNEL_NAME = "悬浮返回键";
     private static final int NOTIFICATION_ID = 20261222;
 
-    /** 悬浮球直径：52dp（v0.3.5 美化：白底 iOS 风） */
-    private static final int BUTTON_SIZE_DP = 52;
+    /** 悬浮球直径：64dp（v0.3.6：立体玻璃球，参考车机语音助手唤醒按钮） */
+    private static final int BUTTON_SIZE_DP = 64;
     /** 默认纵向位置（px）：配置值 y=600 */
     private static final int DEFAULT_Y = 600;
     /** 贴右侧时离屏幕边缘的留白：8dp */
@@ -70,8 +73,8 @@ public class BackKeyService extends Service {
     private static final int BUTTON_COLOR = 0xF2FFFFFF;
     /** 悬浮球描边：淡灰，让白球在浅色底上也看得清 */
     private static final int BUTTON_STROKE_COLOR = 0x33000000;
-    /** 按钮文字颜色：iOS 蓝 #007AFF */
-    private static final int BUTTON_TEXT_COLOR = 0xFF007AFF;
+    /** 按钮文字颜色：白色（在彩色玻璃球上） */
+    private static final int BUTTON_TEXT_COLOR = 0xFFFFFFFF;
     /** 按钮符号：‹（U+2039，iOS 风格 chevron），用 Unicode 转义避免源文件编码问题 */
     private static final String BACK_SYMBOL = "\u2039";
     /** 符号字号（sp，v0.3.5 加大） */
@@ -93,6 +96,8 @@ public class BackKeyService extends Service {
     private boolean destroyed = false;
     /** 触发点击判定的系统滑动阈值（px） */
     private int touchSlop;
+    /** 悬浮球呼吸动效（scale 1.0 ↔ 1.06 循环） */
+    private ValueAnimator pulseAnimator;
 
     // ---- 触摸拖动用的临时状态 ----
     private float downRawX;
@@ -448,6 +453,7 @@ public class BackKeyService extends Service {
         try {
             windowManager.addView(floatingView, lp);
             viewAdded = true;
+            startPulse();
             Log.i(TAG, "floating button added: x=" + lp.x + " y=" + lp.y + " size=" + size);
         } catch (Throwable t) {
             // 权限被拒（BadTokenException）/ 窗口类型不允许 等
@@ -461,6 +467,7 @@ public class BackKeyService extends Service {
     }
 
     private void removeFloatingButton() {
+        stopPulse();
         if (floatingView != null && viewAdded && windowManager != null) {
             try {
                 windowManager.removeView(floatingView);
@@ -474,24 +481,101 @@ public class BackKeyService extends Service {
         viewAdded = false;
     }
 
-    /** 纯代码画一个圆形悬浮按钮：椭圆 GradientDrawable + 居中白色 ← 符号 */
+    /** 立体悬浮按钮：玻璃渐变球背景 + 白色 ‹ 符号（v0.3.6 美化） */
     private View buildButtonView() {
         TextView view = new TextView(this);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(BUTTON_COLOR);
-        bg.setStroke(Math.max(1, dp(1)), BUTTON_STROKE_COLOR);
-        view.setBackground(bg);
+        view.setBackground(buildOrbBackground());
         view.setText(BACK_SYMBOL);
         view.setTextColor(BUTTON_TEXT_COLOR);
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, SYMBOL_TEXT_SIZE_SP);
         view.setGravity(Gravity.CENTER);
         view.setIncludeFontPadding(false);
         view.setTypeface(Typeface.DEFAULT_BOLD);
+        // 文字阴影让白 ‹ 在渐变球上更立体
+        view.setShadowLayer(Math.max(1, dp(2)), 0, dp(1), 0x55000000);
         // 阴影（API 21+；overlay 窗口上可能不显示，无副作用）
         view.setElevation(dp(4));
         view.setContentDescription("悬浮返回键");
         return view;
+    }
+
+    /**
+     * 立体玻璃球背景（参考车机语音助手唤醒按钮的球体风格）：
+     *  ① 外发光：淡蓝径向渐变 → 透明
+     *  ② 球体：白高光 → 青蓝 → 紫 的径向渐变 + 银白描边
+     *  ③ 左上角白色高光斑
+     */
+    private Drawable buildOrbBackground() {
+        final int size = dp(BUTTON_SIZE_DP);
+
+        GradientDrawable halo = new GradientDrawable();
+        halo.setShape(GradientDrawable.OVAL);
+        halo.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        halo.setColors(new int[]{0x558FC8FF, 0x008FC8FF});
+        halo.setGradientRadius(size * 0.5f);
+
+        GradientDrawable orb = new GradientDrawable();
+        orb.setShape(GradientDrawable.OVAL);
+        orb.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        orb.setColors(new int[]{0xFFFFFFFF, 0xFFA9DCFF, 0xFF4E8DFF, 0xFF6B50FF, 0xFFB25CFF});
+        orb.setGradientCenter(0.34f, 0.30f);
+        orb.setGradientRadius(size * 0.72f);
+        orb.setStroke(Math.max(1, dp(1)), 0x99FFFFFF);
+
+        GradientDrawable gloss = new GradientDrawable();
+        gloss.setShape(GradientDrawable.OVAL);
+        gloss.setColor(0x99FFFFFF);
+
+        LayerDrawable layers = new LayerDrawable(new Drawable[]{halo, orb, gloss});
+        int inset = dp(3);
+        layers.setLayerInset(1, inset, inset, inset, inset);
+        int gw = Math.round(size * 0.36f);
+        int gh = Math.round(size * 0.22f);
+        int gx = Math.round(size * 0.22f);
+        int gy = Math.round(size * 0.16f);
+        layers.setLayerInset(2, gx, gy, size - gx - gw, size - gy - gh);
+        return layers;
+    }
+
+    /** 启动呼吸动效（悬浮球轻微放大缩小循环） */
+    private void startPulse() {
+        stopPulse();
+        if (floatingView == null) {
+            return;
+        }
+        try {
+            pulseAnimator = ValueAnimator.ofFloat(1.0f, 1.06f);
+            pulseAnimator.setDuration(1200L);
+            pulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            pulseAnimator.setRepeatMode(ValueAnimator.REVERSE);
+            pulseAnimator.addUpdateListener(animation -> {
+                if (floatingView == null) {
+                    return;
+                }
+                float v = (float) animation.getAnimatedValue();
+                floatingView.setScaleX(v);
+                floatingView.setScaleY(v);
+            });
+            pulseAnimator.start();
+        } catch (Throwable t) {
+            Log.w(TAG, "pulse animation failed: " + t);
+        }
+    }
+
+    /** 停止呼吸动效并复位缩放 */
+    private void stopPulse() {
+        try {
+            if (pulseAnimator != null) {
+                pulseAnimator.cancel();
+                pulseAnimator = null;
+            }
+        } catch (Throwable ignored) {
+            // 忽略
+        }
+        if (floatingView != null) {
+            floatingView.setScaleX(1.0f);
+            floatingView.setScaleY(1.0f);
+        }
     }
 
     /** 悬浮球触摸处理：轻点 = 返回，按住移动 = 拖动 */

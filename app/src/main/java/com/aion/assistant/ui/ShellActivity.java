@@ -34,7 +34,7 @@ import com.aion.assistant.boottask.BootTaskExecutor;
  *   <li>会话输出保存在内存里，旋转屏幕时通过 onSaveInstanceState 恢复。</li>
  * </ul>
  */
-public class ShellActivity extends AppCompatActivity {
+public class ShellActivity extends ImmersiveBaseActivity {
 
     private static final String TAG = "ShellActivity";
 

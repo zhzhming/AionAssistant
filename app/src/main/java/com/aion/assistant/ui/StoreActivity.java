@@ -55,7 +55,7 @@ import java.util.Locale;
  * <p>注意：本类只依赖 store 包的公开 API（getInstance / loadApps / getXxx /
  * installFromUrl / openUnknownSourcesSettings），不修改任何已有文件。</p>
  */
-public class StoreActivity extends AppCompatActivity {
+public class StoreActivity extends ImmersiveBaseActivity {
 
     /**
      * 安装锁超时时间（毫秒）。超过这么久还没收到 AppInstaller 的安装回调

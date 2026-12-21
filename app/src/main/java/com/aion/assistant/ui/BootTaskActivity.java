@@ -45,7 +45,7 @@ import java.util.List;
  * <p>说明：任务行是代码动态构建的（没有单独的 item 布局文件），
  * 所以本模块只需要 activity_boot_task.xml 一个布局。</p>
  */
-public class BootTaskActivity extends AppCompatActivity {
+public class BootTaskActivity extends ImmersiveBaseActivity {
 
     private static final String TAG = "BootTaskActivity";
 
