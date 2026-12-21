@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aion Assistant</string>
+
+    <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">#007AFF</item>
+        <item name="colorPrimaryDark">#0056CC</item>
+        <item name="colorAccent">#007AFF</item>
+        <item name="android:windowBackground">#F2F2F7</item>
+        <item name="android:textColorPrimary">#1C1C1E</item>
+    </style>
+</resources>

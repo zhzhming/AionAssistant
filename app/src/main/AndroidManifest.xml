@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AionAssistant 车机助手 - 应用清单骨架
+
+  重要：本 App 设计为 platform 签名的 system app（sharedUserId=android.uid.system），
+  以获得 WRITE_SECURE_SETTINGS 权限来开 ADB。签名密钥不入库，构建时由本地/服务器提供。
+  下面APPLICATION_ID占位，实际打包时替换为最终包名。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 写系统设置（开 ADB 的核心权限） -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- 安装应用（本地商店静默安装） -->
+    <uses-permission android:name="android.permission.INSTALL_PACKAGES" />
+    <!-- 读取外部存储（商店 APK 缓存） -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <!-- 接收开机广播（ADB 状态保活） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 前台服务 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- 网络（下载应用） -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!--
+      sharedUserId 使本 App 以 system uid 运行；
+      要求签名与车机 ROM 的 platform key 一致（本项目为 AOSP testkey，车机已验证信任）。
+    -->
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/AppTheme"
+        android:sharedUserId="android.uid.system">
+
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 开机保活：确保 ADB 开关状态持续 -->
+        <receiver
+            android:name=".core.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 昼夜自动跟随：开机后按开关状态启动车灯监听前台服务 -->
+        <receiver
+            android:name=".daynight.LampBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 昼夜自动跟随：轮询车灯状态并切换导航昼夜模式的前台服务 -->
+        <service
+            android:name=".daynight.LampObserverService"
+            android:exported="false" />
+
+    </application>
+</manifest>
