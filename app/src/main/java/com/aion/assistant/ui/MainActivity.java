@@ -160,7 +160,6 @@ public class MainActivity extends ImmersiveBaseActivity {
         sys.add(new Feature("ⓘ", "系统信息", R.color.ios_purple, this::showSystemInfoDialog));
         sys.add(new Feature("♪", "媒体监听", R.color.ios_orange, this::openMedia));
         sys.add(new Feature("←", "悬浮返回键", R.color.ios_red, this::showBackKeyDialog));
-        sys.add(new Feature("☰", "系统设置", R.color.ios_gray, this::openSystemSettings));
         addSection(container, "系统控制", sys);
 
         List<Feature> apps = new ArrayList<>();
@@ -273,9 +272,6 @@ public class MainActivity extends ImmersiveBaseActivity {
         startActivity(new Intent(this, MediaActivity.class));
     }
 
-    private void openSystemSettings() {
-        startActivity(new Intent(this, SystemSettingsActivity.class));
-    }
 
     private void openApps() {
         startActivity(new Intent(this, AppsActivity.class));

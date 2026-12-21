@@ -12,8 +12,8 @@ android {
         applicationId 'com.aion.assistant'
         minSdk 24          // Android 7.0+；车机 8.1 (API 27) 兼容
         targetSdk 28
-        versionCode 00310
-        versionName '0.3.10'
+        versionCode 00311
+        versionName '0.3.11'
     }
 
     buildTypes {

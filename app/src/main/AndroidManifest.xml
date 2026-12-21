@@ -124,12 +124,6 @@
             android:label="本地商店"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- 系统设置：可开关功能（iOS 分组卡片 + 绿色开关） -->
-        <activity
-            android:name=".ui.SystemSettingsActivity"
-            android:exported="false"
-            android:label="系统设置" />
-
         <!-- 媒体监听页面 -->
         <activity
             android:name=".ui.MediaActivity"
