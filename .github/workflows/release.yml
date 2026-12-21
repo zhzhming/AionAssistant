@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 'v*'
+    branches:
+      - 'feature/**'
   workflow_dispatch:
 
 permissions:
@@ -53,7 +55,7 @@ jobs:
           echo "$PLATFORM_PK8_B64" | base64 -d > /tmp/platform.pk8
           echo "$PLATFORM_CERT_B64" | base64 -d > /tmp/platform.x509.pem
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          NAME="AionAssistant-${GITHUB_REF_NAME}.apk"
+          NAME="AionAssistant-${GITHUB_REF_NAME//\//-}.apk"
           "$BT/apksigner" sign \
             --key /tmp/platform.pk8 \
             --cert /tmp/platform.x509.pem \
