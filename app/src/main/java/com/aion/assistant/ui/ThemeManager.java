@@ -244,9 +244,11 @@ public final class ThemeManager {
         if (v instanceof androidx.appcompat.widget.SwitchCompat) {
             androidx.appcompat.widget.SwitchCompat sw =
                     (androidx.appcompat.widget.SwitchCompat) v;
-            sw.setThumbTintList(android.content.res.ColorStateList.valueOf(p.accent));
-            sw.setTrackTintList(android.content.res.ColorStateList.valueOf(
-                    (p.accent & 0x00FFFFFF) | 0x66000000));
+            int[][] states = {{android.R.attr.state_checked}, {}};
+            sw.setThumbTintList(new android.content.res.ColorStateList(states,
+                    new int[]{p.accent, p.sub}));
+            sw.setTrackTintList(new android.content.res.ColorStateList(states,
+                    new int[]{(p.accent & 0x00FFFFFF) | 0x66000000, p.divider}));
         }
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
