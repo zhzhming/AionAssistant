@@ -62,8 +62,8 @@ public class PillSwitch extends SwitchCompat {
     }
 
     @Override
-    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        setMeasuredDimension(dp(88), dp(56));
+    public void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        setMeasuredDimension(Math.round(dp(88)), Math.round(dp(56)));
     }
 
     @Override
