@@ -394,7 +394,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (weight > 0) card.setMinimumHeight(dp(470));
         card.setElevation(dp(2));
         LinearLayout.LayoutParams clp = weight > 0
-                ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
+                ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weight)
                 : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         if (weight > 0) clp.rightMargin = dp(10);
         else clp.bottomMargin = dp(8);
@@ -424,9 +424,11 @@ public class MainActivity extends ImmersiveBaseActivity {
         for (int start = 0; start < features.size(); start += columns) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = (start == 0) ? dp(14) : dp(12);
+            LinearLayout.LayoutParams rlp = weight > 0
+                    ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                    : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = (start == 0) ? dp(10) : dp(6);
             row.setLayoutParams(rlp);
 
             for (int col = 0; col < columns; col++) {
@@ -487,11 +489,11 @@ public class MainActivity extends ImmersiveBaseActivity {
     private View buildCell(Feature f) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
-        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setGravity(Gravity.CENTER);
         cell.setPadding(dp(4), dp(8), dp(4), dp(8));
         cell.setMinimumHeight(dp(128));
         addRipple(cell);
-        cell.addView(buildIcon(f, 88, 38f));
+        cell.addView(buildIcon(f, 92, 38f));
 
         TextView label = new TextView(this);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
