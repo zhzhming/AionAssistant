@@ -577,58 +577,68 @@ public class BackKeyService extends Service {
             float shadowInset = dp(3);
             float r = Math.min(w, h) / 2f - shadowInset;
 
-            // 深色投影环（略下移，浅色桌面上托出轮廓）
+            // 柔和投影（下移略放大，浅色桌面上托出轮廓）
             paint.setStyle(Paint.Style.FILL);
             paint.setShader(null);
             paint.setColor(ORB_SHADOW_COLOR);
-            canvas.drawCircle(cx, cy + dp(2), r, paint);
+            canvas.drawCircle(cx, cy + dp(3), r, paint);
 
-            // 实心蓝渐变球体（注意复位 alpha：投影环的半透明 alpha 会乘进渐变把球洗淡）
+            // 暗底柔和球：深蓝灰纵向渐变（参照主人认可的悬浮 home 键）
             paint.setAlpha(255);
-            paint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
-                    ThemeManager.orbColors(getContext())[0],
-                    ThemeManager.orbColors(getContext())[1], Shader.TileMode.CLAMP));
+            paint.setShader(new LinearGradient(cx, cy - r, cx, cy + r,
+                    0xFF3A4E6B, 0xFF16202F, Shader.TileMode.CLAMP));
             canvas.drawCircle(cx, cy, r, paint);
             paint.setShader(null);
 
-            // 左上高光（保留一点质感，但不再靠透明度）
-            paint.setColor(0x33FFFFFF);
-            canvas.drawOval(new RectF(cx - r * 0.55f, cy - r * 0.78f,
-                    cx + r * 0.15f, cy - r * 0.30f), paint);
+            // 顶部柔光（大而淡，不做硬高光块）
+            paint.setColor(0x1FFFFFFF);
+            canvas.drawOval(new RectF(cx - r * 0.72f, cy - r * 0.92f,
+                    cx + r * 0.72f, cy - r * 0.18f), paint);
 
-            // 白色描边
+            // 边缘细描边 + 顶部边缘提亮弧（home 键的标志性 rim light）
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2) + 1f);
-            paint.setColor(ORB_STROKE_COLOR);
+            paint.setStrokeWidth(Math.max(1f, dp(1)));
+            paint.setColor(0x59FFFFFF);
             canvas.drawCircle(cx, cy, r - paint.getStrokeWidth() / 2f, paint);
+            paint.setStrokeWidth(Math.max(1.5f, dp(1) + 0.5f));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(0xB3DCE9F7);
+            float rimInset = paint.getStrokeWidth() / 2f + 0.5f;
+            canvas.drawArc(new RectF(cx - r + rimInset, cy - r + rimInset,
+                    cx + r - rimInset, cy + r - rimInset), 195f, 150f, false, paint);
 
-            // 白色粗线图标
+            // 图标外淡圆环（圆形图标感）
+            paint.setStrokeWidth(Math.max(1f, dp(1)));
+            paint.setColor(0x33FFFFFF);
+            canvas.drawCircle(cx, cy, r * 0.64f, paint);
+
+            // 白色线条图标（比旧版收细，与暗球配平）
             paint.setColor(ORB_ICON_COLOR);
-            paint.setStrokeWidth(Math.max(dp(4), r * 0.14f));
+            paint.setStrokeWidth(Math.max(dp(3), r * 0.11f));
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
             int action = BackKeyPrefs.getBallAction(getContext());
             path.reset();
             if (action == BackKeyPrefs.ACTION_HOME) {
                 // 房子：屋顶 + 墙体
-                path.moveTo(cx - r * 0.42f, cy + r * 0.05f);
-                path.lineTo(cx, cy - r * 0.40f);
-                path.lineTo(cx + r * 0.42f, cy + r * 0.05f);
-                path.moveTo(cx - r * 0.28f, cy - r * 0.02f);
-                path.lineTo(cx - r * 0.28f, cy + r * 0.38f);
-                path.lineTo(cx + r * 0.28f, cy + r * 0.38f);
-                path.lineTo(cx + r * 0.28f, cy - r * 0.02f);
+                path.moveTo(cx - r * 0.36f, cy + r * 0.04f);
+                path.lineTo(cx, cy - r * 0.34f);
+                path.lineTo(cx + r * 0.36f, cy + r * 0.04f);
+                path.moveTo(cx - r * 0.24f, cy - r * 0.02f);
+                path.lineTo(cx - r * 0.24f, cy + r * 0.32f);
+                path.lineTo(cx + r * 0.24f, cy + r * 0.32f);
+                path.lineTo(cx + r * 0.24f, cy - r * 0.02f);
             } else if (action == BackKeyPrefs.ACTION_CLOSE) {
-                float d = r * 0.30f;
+                float d = r * 0.26f;
                 path.moveTo(cx - d, cy - d);
                 path.lineTo(cx + d, cy + d);
                 path.moveTo(cx + d, cy - d);
                 path.lineTo(cx - d, cy + d);
             } else {
                 // 返回：粗 chevron，略左偏补偿视觉重心
-                path.moveTo(cx + r * 0.22f, cy - r * 0.42f);
-                path.lineTo(cx - r * 0.24f, cy);
-                path.lineTo(cx + r * 0.22f, cy + r * 0.42f);
+                path.moveTo(cx + r * 0.18f, cy - r * 0.34f);
+                path.lineTo(cx - r * 0.20f, cy);
+                path.lineTo(cx + r * 0.18f, cy + r * 0.34f);
             }
             canvas.drawPath(path, paint);
         }
