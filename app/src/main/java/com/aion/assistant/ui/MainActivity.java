@@ -374,7 +374,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBg());
         card.setPadding(dp(24), dp(18), dp(24), dp(16));
-        if (weight > 0) card.setMinimumHeight(dp(360));
+        if (weight > 0) card.setMinimumHeight(dp(400));
         card.setElevation(dp(2));
         LinearLayout.LayoutParams clp = weight > 0
                 ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
@@ -445,7 +445,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         cell.setPadding(dp(4), dp(8), dp(4), dp(8));
         cell.setMinimumHeight(dp(120));
         addRipple(cell);
-        cell.addView(buildIcon(f, 80, 34f));
+        cell.addView(buildIcon(f, 92, 38f));
 
         TextView label = new TextView(this);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
