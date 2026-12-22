@@ -31,7 +31,7 @@ import com.aion.assistant.display.DisplayController;
  *      v0.5.2 / B-005：滑条上限跟着「本机真实档位上限」走 ——
  *      车机（德赛 sv 亮度服务，persist.sv.brightness.*）是 0-15 级，标准 AOSP 是 0-255。
  *      以前固定 0-255，车机上写进去的值远超档位被裁剪 / 覆盖 → 用户拖滑条「不生效」。
- * 4. 熄屏时间：screen_off_timeout 五档预设（30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟）
+ * 4. 熄屏时间：screen_off_timeout 六档预设（30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟）
  *
  * 两条硬规矩（本页所有写入都遵守）：
  * - 【写后读回校验】写入成功后一定再读一次真实值；
@@ -68,7 +68,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
 
     // ---- ④ 熄屏时间卡片 ----
     private TextView tvTimeoutCurrent;
-    /** 五档熄屏按钮，下标与 DisplayController.SCREEN_OFF_OPTIONS 一一对应 */
+    /** 六档熄屏按钮，下标与 DisplayController.SCREEN_OFF_OPTIONS 一一对应 */
     private TextView[] timeoutButtons;
 
     /** 正在把「系统真实值」写进控件：此期间控件回调一律忽略，避免自己触发自己写 */
@@ -166,7 +166,8 @@ public class DisplayActivity extends ImmersiveBaseActivity {
                 findViewById(R.id.btn_timeout_1m),
                 findViewById(R.id.btn_timeout_2m),
                 findViewById(R.id.btn_timeout_5m),
-                findViewById(R.id.btn_timeout_10m)
+                findViewById(R.id.btn_timeout_10m),
+                findViewById(R.id.btn_timeout_never)
         };
     }
 
@@ -230,7 +231,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
             }
         });
 
-        // ④ 五档熄屏时间
+        // ④ 六档熄屏时间
         for (int i = 0; i < timeoutButtons.length; i++) {
             final int millis = DisplayController.SCREEN_OFF_OPTIONS[i];
             timeoutButtons[i].setOnClickListener(v -> applyScreenOffTimeout(millis));
@@ -337,13 +338,15 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         }
     }
 
-    /** ④ 熄屏时间：当前值 + 五档按钮高亮。 */
+    /** ④ 熄屏时间：当前值 + 六档按钮高亮。 */
     private void refreshTimeout() {
         final int timeout = DisplayController.readScreenOffTimeout(this);
         final int index = DisplayController.findScreenOffOptionIndex(timeout);
 
         if (index >= 0) {
-            tvTimeoutCurrent.setText("当前：" + DisplayController.SCREEN_OFF_LABELS[index]
+            tvTimeoutCurrent.setText(timeout >= DisplayController.SCREEN_OFF_NEVER
+                    ? "当前：永不（不熄屏）"
+                    : "当前：" + DisplayController.SCREEN_OFF_LABELS[index]
                     + "（" + timeout + " ms）");
         } else {
             // 不是预设档位（比如车机自己设的 15 秒）：如实显示，不高亮任何按钮
@@ -533,7 +536,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     // 点击处理：④ 熄屏时间
     // =====================================================================
 
-    /** 五档熄屏时间：写 screen_off_timeout，写后读回校验。 */
+    /** 六档熄屏时间：写 screen_off_timeout，写后读回校验。 */
     private void applyScreenOffTimeout(final int millis) {
         DisplayController.setScreenOffTimeout(this, millis, success -> {
             if (!success) {

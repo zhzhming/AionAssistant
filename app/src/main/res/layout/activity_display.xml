@@ -483,7 +483,7 @@
                 android:textColor="@color/ios_subtext"
                 android:textSize="13sp" />
 
-            <!-- 五档预设：30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟（当前档位高亮） -->
+            <!-- 六档预设：30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟 / 不熄屏（当前档位高亮） -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -578,6 +578,25 @@
                     android:textColor="@color/ios_blue"
                     android:textSize="14sp"
                     android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btn_timeout_never"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:gravity="center"
+                    android:paddingTop="12dp"
+                    android:paddingBottom="12dp"
+                    android:text="不熄屏"
+                    android:textColor="@color/ios_blue"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

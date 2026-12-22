@@ -95,10 +95,12 @@ public final class DisplayController {
     /** 亮度模式：自动 */
     public static final int BRIGHTNESS_MODE_AUTO = 1;
 
-    /** 熄屏时间预设档位（毫秒）：30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟 */
-    public static final int[] SCREEN_OFF_OPTIONS = {30000, 60000, 120000, 300000, 600000};
+    /** 熄屏「永不」档：写 Integer.MAX_VALUE（约 24.8 天），等同不熄屏 */
+    public static final int SCREEN_OFF_NEVER = Integer.MAX_VALUE;
+    /** 熄屏时间预设档位（毫秒）：30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟 / 永不 */
+    public static final int[] SCREEN_OFF_OPTIONS = {30000, 60000, 120000, 300000, 600000, SCREEN_OFF_NEVER};
     /** 熄屏时间预设档位对应的界面文字（与 SCREEN_OFF_OPTIONS 一一对应） */
-    public static final String[] SCREEN_OFF_LABELS = {"30 秒", "1 分钟", "2 分钟", "5 分钟", "10 分钟"};
+    public static final String[] SCREEN_OFF_LABELS = {"30 秒", "1 分钟", "2 分钟", "5 分钟", "10 分钟", "永不（不熄屏）"};
     /** 熄屏时间读取失败时的默认值（1 分钟，AOSP 默认） */
     public static final int DEFAULT_SCREEN_OFF_TIMEOUT = 60000;
 
@@ -643,6 +645,9 @@ public final class DisplayController {
 
     /** 把毫秒格式化成界面文字：「30 秒」「1 分钟」「1 分 30 秒」等。 */
     public static String formatTimeout(int millis) {
+        if (millis >= SCREEN_OFF_NEVER) {
+            return "永不（不熄屏）";
+        }
         if (millis <= 0) {
             return "未知";
         }
