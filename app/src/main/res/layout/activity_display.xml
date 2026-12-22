@@ -304,7 +304,7 @@
                         android:textSize="14sp" />
                 </LinearLayout>
 
-                <androidx.appcompat.widget.SwitchCompat
+                <com.aion.assistant.ui.PillSwitch
                     android:id="@+id/sw_auto_rotate"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -479,7 +479,7 @@
                         android:textSize="14sp" />
                 </LinearLayout>
 
-                <androidx.appcompat.widget.SwitchCompat
+                <com.aion.assistant.ui.PillSwitch
                     android:id="@+id/sw_auto_brightness"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

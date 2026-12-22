@@ -121,7 +121,7 @@
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
-                <androidx.appcompat.widget.SwitchCompat
+                <com.aion.assistant.ui.PillSwitch
                     android:id="@+id/sw_service_enabled"
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"
@@ -281,7 +281,7 @@
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
-                <androidx.appcompat.widget.SwitchCompat
+                <com.aion.assistant.ui.PillSwitch
                     android:id="@+id/sw_browse"
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"
@@ -322,7 +322,7 @@
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
-                <androidx.appcompat.widget.SwitchCompat
+                <com.aion.assistant.ui.PillSwitch
                     android:id="@+id/sw_download"
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"
@@ -363,7 +363,7 @@
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
-                <androidx.appcompat.widget.SwitchCompat
+                <com.aion.assistant.ui.PillSwitch
                     android:id="@+id/sw_upload"
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"
@@ -404,7 +404,7 @@
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
-                <androidx.appcompat.widget.SwitchCompat
+                <com.aion.assistant.ui.PillSwitch
                     android:id="@+id/sw_delete"
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"
@@ -445,7 +445,7 @@
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
-                <androidx.appcompat.widget.SwitchCompat
+                <com.aion.assistant.ui.PillSwitch
                     android:id="@+id/sw_rename"
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"

@@ -220,7 +220,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         row.addView(texts);
 
         // ---- 右侧：启用开关 ----
-        SwitchCompat switchView = new SwitchCompat(this);
+        SwitchCompat switchView = new PillSwitch(this);
         switchView.setSwitchMinWidth(dp(112));
         switchView.setMinHeight(dp(56));
         switchView.setTrackResource(R.drawable.switch_track_big);

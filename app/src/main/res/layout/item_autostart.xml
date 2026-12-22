@@ -79,7 +79,7 @@
         android:textColor="@color/ios_green"
         android:textSize="13sp" />
 
-    <androidx.appcompat.widget.SwitchCompat
+    <com.aion.assistant.ui.PillSwitch
         android:id="@+id/sw_item_toggle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
