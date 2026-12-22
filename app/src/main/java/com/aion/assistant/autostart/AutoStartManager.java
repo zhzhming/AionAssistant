@@ -1,5 +1,6 @@
 package com.aion.assistant.autostart;
 
+import android.app.ActivityManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -111,6 +112,10 @@ public final class AutoStartManager {
      *   <li>{@code ACTION_LOCKED_BOOT_COMPLETED}：直接启动（FBE 设备）阶段的开机广播（API 24+）</li>
      *   <li>{@code ACTION_USER_UNLOCKED}：用户解锁后广播（API 24+，很多国产 ROM 用它代替开机广播）</li>
      *   <li>{@code QUICKBOOT_POWERON}：高通/部分国产 ROM 的「快速开机」广播（两个写法都收录）</li>
+     *   <li>{@code ACTION_USER_PRESENT} / {@code ACTION_TIME_CHANGED} /
+     *       {@code ACTION_TIMEZONE_CHANGED}：休眠唤醒、解锁、校时后常用的「伪开机」触发，
+     *       很多 App 拿它们当自启时机（只禁 BOOT 类会漏）</li>
+     *   <li>{@code ACTION_MY_PACKAGE_REPLACED}：自身升级后被拉起的触发</li>
      * </ul>
      */
     private static final String[] BOOT_ACTIONS = {
@@ -118,7 +123,11 @@ public final class AutoStartManager {
             Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_USER_UNLOCKED,
             "android.intent.action.QUICKBOOT_POWERON",
-            "com.htc.intent.action.QUICKBOOT_POWERON"
+            "com.htc.intent.action.QUICKBOOT_POWERON",
+            Intent.ACTION_USER_PRESENT,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_MY_PACKAGE_REPLACED
     };
 
     /** 操作被保护策略拦下时的统一提示（UI 侧的置灰提示也引用它，保证文案一致） */
@@ -804,7 +813,15 @@ public final class AutoStartManager {
             }
         }
 
-        // ---- 3) 汇总提示 ----
+        // ---- 3) 禁止自启时强停该包 ----
+        // 只禁接收器拦不住已经在跑的进程（动态注册的接收器/常驻服务照样触发），
+        // 车机休眠唤醒又不算真重启；强停后禁用立刻生效，下次开机也不会被拉起。
+        boolean forceStopped = false;
+        if (group.kind == KIND_BOOT && !enabled && okCount > 0) {
+            forceStopped = forceStopPackage(appContext, group.packageName);
+        }
+
+        // ---- 4) 汇总提示 ----
         final String action = (group.kind == KIND_BOOT)
                 ? (enabled ? "已允许开机自启：" : "已禁止开机自启：")
                 : (enabled ? "已恢复桌面图标：" : "已隐藏桌面图标：");
@@ -812,7 +829,8 @@ public final class AutoStartManager {
             String extra = "";
             if (group.kind == KIND_BOOT) {
                 // 文案说人话：不叫「接收器」，叫「开机启动项」（和页面导语保持一致）
-                extra = "（" + okCount + " 个开机启动项）";
+                extra = "（" + okCount + " 个开机启动项"
+                        + (forceStopped ? "，已强停该应用" : "") + "）";
             } else if (okCount > 1) {
                 extra = "（" + okCount + " 个桌面图标）";
             }
@@ -862,6 +880,27 @@ public final class AutoStartManager {
         // 兜底：偶尔厂商 ROM 上 API 没落地，用同 uid 的 pm 命令再试一次
         shellSetComponentEnabled(cn, target == PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
         return readSetting(pm, cn) == target;
+    }
+
+    /**
+     * 强停一个包（反射隐藏 API {@code ActivityManager.forceStopPackage}，platform 签名 uid1000 可用，
+     * 写法同后台管理）。任何异常都吞掉返回 false，不让禁用操作整体失败。
+     */
+    private static boolean forceStopPackage(Context context, String pkg) {
+        try {
+            ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) {
+                return false;
+            }
+            java.lang.reflect.Method method = am.getClass().getMethod("forceStopPackage", String.class);
+            method.setAccessible(true);
+            method.invoke(am, pkg);
+            Log.i(TAG, "forceStopPackage ok: " + pkg);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "forceStopPackage failed for " + pkg + ": " + t);
+            return false;
+        }
     }
 
     /**

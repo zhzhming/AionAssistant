@@ -45,8 +45,9 @@ public final class DayNightController {
     private static final String AMAP_PACKAGE = "com.autonavi.amapauto";
     /** 高德车机版备用包名（部分 ROM / 版本改过包名），主包不存在时使用 */
     private static final String AMAP_PACKAGE_BACKUP = "com.autonavi.amapautp";
-    /** 开机重试发广播的延时：0 / 3 / 8 / 15 秒（等高德进程起来） */
-    private static final long[] BOOT_RETRY_DELAYS_MS = {0L, 3000L, 8000L, 15000L};
+    /** 开机重试发广播的延时：0 / 3 / 8 / 15 / 30 / 60 / 120 秒（等高德进程起来，晚启动也覆盖） */
+    private static final long[] BOOT_RETRY_DELAYS_MS =
+            {0L, 3000L, 8000L, 15000L, 30000L, 60000L, 120000L};
     /** 高德协议固定 KEY_TYPE 值 */
     private static final int KEY_TYPE = 10048;
     /** 高德协议昼夜模式 extra 名 */
@@ -160,42 +161,50 @@ public final class DayNightController {
     }
 
     // ------------------------------------------------------------------
-    // v0.3.5：跟车机昼夜设置走（不看车灯）
-    //   - 主：Configuration.uiMode 的 UI_MODE_NIGHT_YES / NO（系统当前生效状态）
-    //   - 兜底：Settings.Secure "ui_night_mode"（2=夜间, 1=日间, 0=自动）
+    // v0.3.5：跟车机昼夜设置走（不看车灯）；v0.5.3 调整读取优先级
+    //   - 主：Settings.Secure "ui_night_mode" 明确值（2=夜间, 1=日间）
+    //   - 自动（0）时：Configuration.uiMode 的 UI_MODE_NIGHT_YES / NO（实际生效状态）
     //   - 夜间 → MODE_NIGHT(2)；日间 → MODE_DAY(1)
     // ------------------------------------------------------------------
 
     /**
      * 读取车机当前是否处于夜间模式（跟车机设置走，不看车灯）。
-     * 优先 Configuration.uiMode（系统实际生效的昼夜）；读不到再回退 Settings.Secure ui_night_mode。
+     * Settings.Secure ui_night_mode 为明确值（1=日间 / 2=夜间）时以它为准——
+     * 那是车机/用户的明确选择；为 0（自动）或读不到时看 Configuration.uiMode
+     * 的实际生效状态。两者不一致时（部分 ROM 只写 setting 不刷 config）以 setting 为准。
      */
     public static boolean isSystemNight(Context context) {
         if (context == null) {
             return false;
         }
+        // 两个原始值都读出来打进同一行日志：实车出现「延迟切换」时靠它定根因
+        // （setting 先变还是 config 先变、唤醒时读到的是不是旧值）
+        int setting = -1;
         try {
-            int uiMode = context.getResources().getConfiguration().uiMode
+            setting = Settings.Secure.getInt(context.getContentResolver(), KEY_UI_NIGHT_MODE, -1);
+        } catch (Throwable t) {
+            Log.w(TAG, "isSystemNight ui_night_mode read failed: " + t);
+        }
+        int uiModeNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
+        try {
+            uiModeNight = context.getResources().getConfiguration().uiMode
                     & Configuration.UI_MODE_NIGHT_MASK;
-            if (uiMode == Configuration.UI_MODE_NIGHT_YES) {
-                Log.d(TAG, "isSystemNight: uiMode=UI_MODE_NIGHT_YES");
-                return true;
-            }
-            if (uiMode == Configuration.UI_MODE_NIGHT_NO) {
-                Log.d(TAG, "isSystemNight: uiMode=UI_MODE_NIGHT_NO");
-                return false;
-            }
         } catch (Throwable t) {
             Log.w(TAG, "isSystemNight uiMode read failed: " + t);
         }
-        try {
-            int v = Settings.Secure.getInt(context.getContentResolver(), KEY_UI_NIGHT_MODE, -1);
-            Log.d(TAG, "isSystemNight: ui_night_mode=" + v);
-            return v == 2;
-        } catch (Throwable t) {
-            Log.w(TAG, "isSystemNight ui_night_mode fallback failed: " + t);
-            return false;
+        boolean night;
+        if (setting == 2) {
+            night = true;
+        } else if (setting == 1) {
+            night = false;
+        } else {
+            night = uiModeNight == Configuration.UI_MODE_NIGHT_YES;
         }
+        Log.d(TAG, "isSystemNight: ui_night_mode=" + setting
+                + " uiModeNight=" + (uiModeNight == Configuration.UI_MODE_NIGHT_YES ? "YES"
+                        : uiModeNight == Configuration.UI_MODE_NIGHT_NO ? "NO" : "UNDEFINED")
+                + " -> night=" + night);
+        return night;
     }
 
     /** 车机昼夜 → 高德模式：夜间 → MODE_NIGHT(2)，日间 → MODE_DAY(1)。 */
@@ -287,7 +296,7 @@ public final class DayNightController {
     }
 
     /**
-     * 开机后重试补发昼夜广播：0 / 3 / 8 / 15 秒各发一次，等高德导航进程起来。
+     * 开机后重试补发昼夜广播：0 / 3 / 8 / 15 / 30 / 60 / 120 秒各发一次，等高德导航进程起来。
      * 每次都重新读车机当前昼夜状态（applyBySystem），不破坏现有 ui_night_mode / 车灯逻辑。
      * 由 BootReceiver / LampBootReceiver 在开机时调用即可（本次不改这些模块）。
      */
