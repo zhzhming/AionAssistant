@@ -12,6 +12,8 @@ import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -55,10 +57,12 @@ public class MainActivity extends ImmersiveBaseActivity {
         final String title;
         final String desc;
         final int colorRes;
+        final int iconRes;
         final Runnable action;
 
-        Feature(String symbol, String title, String desc, int colorRes, Runnable action) {
+        Feature(String symbol, String title, String desc, int colorRes, int iconRes, Runnable action) {
             this.symbol = symbol;
+            this.iconRes = iconRes;
             this.title = title;
             this.desc = desc;
             this.colorRes = colorRes;
@@ -166,32 +170,32 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     private List<Feature> sysFeatures() {
         List<Feature> sys = new ArrayList<>();
-        sys.add(new Feature("⚙", "ADB 开关", "开启或关闭 ADB 调试连接", R.color.ios_blue, this::showAdbDialog));
-        sys.add(new Feature("⚒", "系统工具", "内存、清后台、动画速度", R.color.ios_teal, this::openTools));
-        sys.add(new Feature("ⓘ", "系统信息", "设备与系统版本概览", R.color.ios_purple, this::showSystemInfoDialog));
-        sys.add(new Feature("♪", "媒体监听", "正在播放的歌名与进度", R.color.ios_orange, this::openMedia));
-        sys.add(new Feature("←", "悬浮返回键", "屏幕边缘悬浮返回按钮", R.color.ios_red, this::showBackKeyDialog));
-        sys.add(new Feature("☀", "显示调优", "沉浸、旋转、亮度、熄屏", R.color.ios_teal, this::openDisplay));
-        sys.add(new Feature("▧", "车机壁纸", "更换桌面壁纸与主题背景", R.color.ios_purple, this::openWallpaper));
-        sys.add(new Feature("☼", "日行灯", "通过车机服务开关日行灯", R.color.ios_orange, this::openDrl));
-        sys.add(new Feature("▤", "文件管理", "局域网内网页浏览/传文件（PIN 保护）", R.color.ios_blue, this::openFileManager));
+        sys.add(new Feature("⚙", "ADB 开关", "开启或关闭 ADB 调试连接", R.color.ios_blue, R.drawable.ic_adb, this::showAdbDialog));
+        sys.add(new Feature("⚒", "系统工具", "内存、清后台、动画速度", R.color.ios_teal, R.drawable.ic_tools, this::openTools));
+        sys.add(new Feature("ⓘ", "系统信息", "设备与系统版本概览", R.color.ios_purple, R.drawable.ic_info, this::showSystemInfoDialog));
+        sys.add(new Feature("♪", "媒体监听", "正在播放的歌名与进度", R.color.ios_orange, R.drawable.ic_media, this::openMedia));
+        sys.add(new Feature("←", "悬浮返回键", "屏幕边缘悬浮返回按钮", R.color.ios_red, R.drawable.ic_back, this::showBackKeyDialog));
+        sys.add(new Feature("☀", "显示调优", "沉浸、旋转、亮度、熄屏", R.color.ios_teal, R.drawable.ic_display, this::openDisplay));
+        sys.add(new Feature("▧", "车机壁纸", "更换桌面壁纸与主题背景", R.color.ios_purple, R.drawable.ic_wallpaper, this::openWallpaper));
+        sys.add(new Feature("☼", "日行灯", "通过车机服务开关日行灯", R.color.ios_orange, R.drawable.ic_drl, this::openDrl));
+        sys.add(new Feature("▤", "文件管理", "局域网内网页浏览/传文件（PIN 保护）", R.color.ios_blue, R.drawable.ic_files, this::openFileManager));
         return sys;
     }
 
     private List<Feature> appFeatures() {
         List<Feature> apps = new ArrayList<>();
-        apps.add(new Feature("▤", "应用管理", "安装、卸载与管理车机应用", R.color.ios_indigo, this::openApps));
-        apps.add(new Feature("▣", "本地商店", "浏览本地应用包并安装", R.color.ios_green, this::openStore));
-        apps.add(new Feature("✔", "权限管理", "管理应用的系统权限", R.color.ios_indigo, this::openPermissions));
-        apps.add(new Feature("⟳", "自启管理", "设置应用开机自启动", R.color.ios_orange, this::openAutoStart));
-        apps.add(new Feature("✕", "后台管理", "查看与清理后台进程", R.color.ios_teal, this::openTaskMgr));
+        apps.add(new Feature("▤", "应用管理", "安装、卸载与管理车机应用", R.color.ios_indigo, R.drawable.ic_apps, this::openApps));
+        apps.add(new Feature("▣", "本地商店", "浏览本地应用包并安装", R.color.ios_green, R.drawable.ic_store, this::openStore));
+        apps.add(new Feature("✔", "权限管理", "管理应用的系统权限", R.color.ios_indigo, R.drawable.ic_perms, this::openPermissions));
+        apps.add(new Feature("⟳", "自启管理", "设置应用开机自启动", R.color.ios_orange, R.drawable.ic_autostart, this::openAutoStart));
+        apps.add(new Feature("✕", "后台管理", "查看与清理后台进程", R.color.ios_teal, R.drawable.ic_taskmgr, this::openTaskMgr));
         return apps;
     }
 
     private List<Feature> taskFeatures() {
         List<Feature> tasks = new ArrayList<>();
-        tasks.add(new Feature("↻", "开机任务", "自定义开机自动执行任务", R.color.ios_orange, this::openBootTask));
-        tasks.add(new Feature(">_", "Shell 终端", "进入系统 Shell 命令终端", R.color.ios_gray, this::openShell));
+        tasks.add(new Feature("↻", "开机任务", "自定义开机自动执行任务", R.color.ios_orange, R.drawable.ic_boottask, this::openBootTask));
+        tasks.add(new Feature(">_", "Shell 终端", "进入系统 Shell 命令终端", R.color.ios_gray, R.drawable.ic_shell, this::openShell));
         return tasks;
     }
 
@@ -208,8 +212,12 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(cardBg());
-        card.setPadding(dp(24), dp(16), dp(24), dp(16));
+        GradientDrawable heroBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{androidx.core.graphics.ColorUtils.blendARGB(palette.accent, palette.card, 0.82f), palette.card});
+        heroBg.setCornerRadius(dp(26));
+        heroBg.setStroke(Math.max(1, dp(1)), (palette.accent & 0x00FFFFFF) | 0x40000000);
+        card.setBackground(heroBg);
+        card.setPadding(dp(28), dp(20), dp(24), dp(20));
         card.setElevation(dp(2));
 
         TextView dot = new TextView(this);
@@ -253,10 +261,12 @@ public class MainActivity extends ImmersiveBaseActivity {
     }
 
     private GradientDrawable cardBg() {
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(palette.card);
-        gd.setCornerRadius(dp(28));
-        gd.setStroke(Math.max(1, dp(1) / 2), palette.divider);
+        int top = androidx.core.graphics.ColorUtils.blendARGB(palette.card, 0xFFFFFFFF,
+                ThemeManager.isNight(this) ? 0.045f : 0.35f);
+        GradientDrawable gd = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, new int[]{top, palette.card});
+        gd.setCornerRadius(dp(26));
+        gd.setStroke(Math.max(1, dp(1)), palette.divider);
         return gd;
     }
 
@@ -339,7 +349,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             rlp.bottomMargin = dp(8);
             row.setLayoutParams(rlp);
 
-            TextView icon = buildIcon(f, 52, 22f);
+            View icon = buildIcon(f, 56, 22f);
             row.addView(icon);
 
             LinearLayout texts = new LinearLayout(this);
@@ -381,7 +391,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBg());
         card.setPadding(dp(24), dp(18), dp(24), dp(16));
-        if (weight > 0) card.setMinimumHeight(dp(400));
+        if (weight > 0) card.setMinimumHeight(dp(470));
         card.setElevation(dp(2));
         LinearLayout.LayoutParams clp = weight > 0
                 ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
@@ -390,19 +400,33 @@ public class MainActivity extends ImmersiveBaseActivity {
         else clp.bottomMargin = dp(8);
         card.setLayoutParams(clp);
 
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        View bar = new View(this);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(4), dp(22));
+        blp.rightMargin = dp(12);
+        bar.setLayoutParams(blp);
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setColor(palette.accent);
+        barBg.setCornerRadius(dp(999));
+        bar.setBackground(barBg);
+        head.addView(bar);
         TextView tv = new TextView(this);
         tv.setText(title);
-        tv.setTextSize(21f);
+        tv.setTextSize(20f);
         tv.setTextColor(palette.text);
         tv.setTypeface(null, Typeface.BOLD);
-        card.addView(tv);
+        tv.setLetterSpacing(0.04f);
+        head.addView(tv);
+        card.addView(head);
 
         for (int start = 0; start < features.size(); start += columns) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = (start == 0) ? dp(8) : dp(10);
+            rlp.topMargin = (start == 0) ? dp(14) : dp(12);
             row.setLayoutParams(rlp);
 
             for (int col = 0; col < columns; col++) {
@@ -425,23 +449,38 @@ public class MainActivity extends ImmersiveBaseActivity {
         container.addView(card);
     }
 
-    private TextView buildIcon(Feature f, int sizeDp, float textSp) {
-        TextView icon = new TextView(this);
+    /** 玻璃染色图标块：低饱和底 + 细描边 + 统一白色线条矢量图标（UI 第二轮）。 */
+    private View buildIcon(Feature f, int sizeDp, float textSp) {
+        FrameLayout tile = new FrameLayout(this);
         int size = dp(sizeDp);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(size, size);
         ip.gravity = Gravity.CENTER_HORIZONTAL;
-        icon.setLayoutParams(ip);
-        icon.setGravity(Gravity.CENTER);
-        icon.setTextColor(0xFFFFFFFF);
-        icon.setTextSize(textSp);
-        icon.setText(f.symbol);
+        tile.setLayoutParams(ip);
         int base = ThemeManager.iconColor(this, f.colorRes);
-        int light = androidx.core.graphics.ColorUtils.blendARGB(base, 0xFFFFFFFF, 0.20f);
+        boolean night = ThemeManager.isNight(this);
+        int tileBg = night
+                ? androidx.core.graphics.ColorUtils.blendARGB(base, palette.card, 0.80f)
+                : androidx.core.graphics.ColorUtils.blendARGB(base, 0xFFFFFFFF, 0.84f);
+        int tileBg2 = night
+                ? androidx.core.graphics.ColorUtils.blendARGB(base, palette.card, 0.88f)
+                : androidx.core.graphics.ColorUtils.blendARGB(base, 0xFFFFFFFF, 0.92f);
         GradientDrawable gd = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR, new int[]{light, base});
-        gd.setCornerRadius(dp(22));
-        icon.setBackground(gd);
-        return icon;
+                GradientDrawable.Orientation.TL_BR, new int[]{tileBg, tileBg2});
+        gd.setCornerRadius(dp(24));
+        gd.setStroke(Math.max(1, dp(1)), (base & 0x00FFFFFF) | (night ? 0x59000000 : 0x40000000));
+        tile.setBackground(gd);
+        ImageView iv = new ImageView(this);
+        int glyph = Math.round(size * 0.52f);
+        FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(glyph, glyph);
+        glp.gravity = Gravity.CENTER;
+        iv.setLayoutParams(glp);
+        iv.setImageResource(f.iconRes);
+        int glyphColor = night
+                ? androidx.core.graphics.ColorUtils.blendARGB(base, 0xFFFFFFFF, 0.62f)
+                : androidx.core.graphics.ColorUtils.blendARGB(base, 0xFF1C2733, 0.18f);
+        iv.setColorFilter(glyphColor);
+        tile.addView(iv);
+        return tile;
     }
 
     /** 单个功能格子：彩色圆角图标块 + 下方标题。 */
@@ -450,9 +489,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
         cell.setPadding(dp(4), dp(8), dp(4), dp(8));
-        cell.setMinimumHeight(dp(120));
+        cell.setMinimumHeight(dp(128));
         addRipple(cell);
-        cell.addView(buildIcon(f, 92, 38f));
+        cell.addView(buildIcon(f, 88, 38f));
 
         TextView label = new TextView(this);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -461,7 +500,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         label.setLayoutParams(lp);
         label.setTextColor(palette.text);
-        label.setTextSize(17f);
+        label.setTextSize(16.5f);
         label.setTypeface(null, Typeface.BOLD);
         label.setGravity(Gravity.CENTER);
         label.setText(f.title);

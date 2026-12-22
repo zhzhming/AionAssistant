@@ -88,7 +88,7 @@ public final class ThemeManager {
         if (isNight(c)) {
             // 夜间也降饱和（与灰蓝混合），避免深底上图标刺眼
             return androidx.core.graphics.ColorUtils.blendARGB(
-                    ContextCompat.getColor(c, colorRes), 0xFF5A6B80, 0.30f);
+                    ContextCompat.getColor(c, colorRes), 0xFF5A6B80, 0.42f);
         }
         int idx;
         if (colorRes == R.color.ios_blue) idx = 0;
@@ -114,7 +114,7 @@ public final class ThemeManager {
     private static final Palette[][] PALETTES = {
             { // A 浅色卡片
                     new Palette(0xFFF2F2F7, 0xFFFFFFFF, 0xFF1C1C1E, 0xFF8E8E93, 0xFFE5E5EA, 0xFF007AFF, false),
-                    new Palette(0xFF161A20, 0xFF12161C, 0xFF232933, 0xFFE8E6E1, 0xFF9AA4B2, 0xFF323A46, 0xFF6FA3D8, true)},
+                    new Palette(0xFF0C1017, 0xFF121926, 0xFF171F2C, 0xFFEDF2F8, 0xFF93A3B8, 0xFF27334A, 0xFF6FB1E8, true)},
             { // B 深色夜驾（昼=亮蓝，夜=近黑发光）
                     new Palette(0xFF16233F, 0xFF1E2E52, 0xFFEAF2FF, 0xFF9FB6D8, 0xFF2E4A7A, 0xFF38BDF8, false),
                     new Palette(0xFF0A1220, 0xFF070D18, 0xFF12203A, 0xFFDCE8F5, 0xFF8FA8C8, 0xFF24406E, 0xFF5FB8D8, true)},
@@ -209,7 +209,11 @@ public final class ThemeManager {
             int stroke = Math.max(1, Math.round(c.getResources().getDisplayMetrics().density * 0.5f));
             if (cur == ContextCompat.getColor(c, R.color.ios_card)) {
                 GradientDrawable gd = (GradientDrawable) bg.mutate();
-                gd.setColor(p.card);
+                int top = androidx.core.graphics.ColorUtils.blendARGB(p.card, 0xFFFFFFFF,
+                        p.night ? 0.045f : 0.35f);
+                gd.setColors(new int[]{top, p.card});
+                gd.setOrientation(GradientDrawable.Orientation.TL_BR);
+                gd.setCornerRadius(c.getResources().getDisplayMetrics().density * 24);
                 gd.setStroke(stroke, p.divider);
             } else if (cur == 0x1F007AFF) {
                 // 底部导航胶囊（bg_nav_pill 写死浅蓝）：换当前配色 accent 半透明底+描边，色温统一
