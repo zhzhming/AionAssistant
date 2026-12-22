@@ -50,7 +50,7 @@ import java.util.concurrent.ThreadFactory;
  *     transact(3) 读回真实状态，把读回值如实报给界面（绝不假装写成功了）。
  *
  * 【权限】bindService 不需要任何权限；本 App 是 platform 签名的 system app，
- * 但 svcarinfo 服务本身并没有声明调用方权限，普通 App 也能绑（清风商店那个 App 就是）。
+ * 但 svcarinfo 服务本身并没有声明调用方权限，普通 App 也能绑。
  */
 public final class DrlController {
 
