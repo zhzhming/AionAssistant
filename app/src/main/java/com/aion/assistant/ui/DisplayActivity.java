@@ -567,7 +567,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
             return;
         }
         if (selected) {
-            final int blue = color(R.color.ios_blue);
+            final int blue = ThemeManager.palette(this).accent; // 跟随当前配色，深色下不刺眼
             GradientDrawable drawable = new GradientDrawable();
             drawable.setShape(GradientDrawable.RECTANGLE);
             drawable.setCornerRadius(dp(20f));
