@@ -89,7 +89,11 @@ public final class ThemeManager {
 
     /** 图标底色：浅色昼间用降饱和版，夜间保持原色（深底上需要亮度）。 */
     public static int iconColor(Context c, int colorRes) {
-        if (isNight(c)) return ContextCompat.getColor(c, colorRes);
+        if (isNight(c)) {
+            // 夜间也降饱和（与灰蓝混合），避免深底上图标刺眼
+            return androidx.core.graphics.ColorUtils.blendARGB(
+                    ContextCompat.getColor(c, colorRes), 0xFF5A6B80, 0.30f);
+        }
         int idx;
         if (colorRes == R.color.ios_blue) idx = 0;
         else if (colorRes == R.color.ios_teal) idx = 1;
