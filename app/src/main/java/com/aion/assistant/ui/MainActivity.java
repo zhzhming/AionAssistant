@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat;
 import com.aion.assistant.R;
 import com.aion.assistant.backkey.BackKeyPrefs;
 import com.aion.assistant.backkey.BackKeyService;
+import com.aion.assistant.fileshare.FileShareService;
 import com.aion.assistant.core.AdbController;
 import com.aion.assistant.daynight.DayNightController;
 import com.aion.assistant.daynight.LampObserverService;
@@ -101,6 +102,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         // 悬浮返回键：按上次开关状态恢复（默认关闭，首次需在「返回键」里手动开）
         BackKeyService.startIfEnabled(this);
 
+        // 文件管理：按上次开关状态恢复（默认关闭；开机不自启，仅 App 启动时恢复）
+        FileShareService.startIfEnabled(this);
+
         palette = ThemeManager.palette(this);
         View btnTheme = findViewById(R.id.btn_theme);
         if (btnTheme != null) {
@@ -170,6 +174,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         sys.add(new Feature("☀", "显示调优", "沉浸、旋转、亮度、熄屏", R.color.ios_teal, this::openDisplay));
         sys.add(new Feature("▧", "车机壁纸", "更换桌面壁纸与主题背景", R.color.ios_purple, this::openWallpaper));
         sys.add(new Feature("☼", "日行灯", "通过车机服务开关日行灯", R.color.ios_orange, this::openDrl));
+        sys.add(new Feature("▤", "文件管理", "局域网内网页浏览/传文件（PIN 保护）", R.color.ios_blue, this::openFileManager));
         return sys;
     }
 
@@ -263,7 +268,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             addSection(container, "任务与终端", taskFeatures(), 2, 2f);
         } else {
             container.setOrientation(LinearLayout.VERTICAL);
-            addSection(container, "系统控制", sysFeatures(), 7, 0f);
+            addSection(container, "系统控制", sysFeatures(), 8, 0f);
             addSection(container, "应用", appFeatures(), 5, 0f);
             addSection(container, "任务与终端", taskFeatures(), 2, 0f);
         }
@@ -495,6 +500,10 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     private void openWallpaper() {
         startActivity(new Intent(this, WallpaperActivity.class));
+    }
+
+    private void openFileManager() {
+        startActivity(new Intent(this, FileManagerActivity.class));
     }
 
     private void openTaskMgr() {
