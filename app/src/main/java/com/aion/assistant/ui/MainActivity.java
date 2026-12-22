@@ -279,9 +279,14 @@ public class MainActivity extends ImmersiveBaseActivity {
             buildSidebar(container);
         } else if (style == ThemeManager.STYLE_CARD) {
             container.setOrientation(LinearLayout.HORIZONTAL);
-            addSection(container, "系统控制", sysFeatures(), 4, 4f);
-            addSection(container, "应用", appFeatures(), 3, 3f);
-            addSection(container, "任务与终端", taskFeatures(), 2, 2f);
+            addSection(container, "系统控制", sysFeatures(), 4, 4.6f);
+            LinearLayout right = new LinearLayout(this);
+            right.setOrientation(LinearLayout.VERTICAL);
+            right.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.MATCH_PARENT, 4.4f));
+            addSection(right, "应用", appFeatures(), 3, 1f, 2f);
+            addSection(right, "任务与终端", taskFeatures(), 2, 1f, 1f);
+            container.addView(right);
         } else {
             container.setOrientation(LinearLayout.VERTICAL);
             addSection(container, "系统控制", sysFeatures(), 8, 0f);
@@ -387,17 +392,29 @@ public class MainActivity extends ImmersiveBaseActivity {
      * 按行 LinearLayout 拼（修 B-003：GridView 套 ScrollView 真车裁切）。
      */
     private void addSection(LinearLayout container, String title, List<Feature> features, int columns, float weight) {
+        addSection(container, title, features, columns, weight, 0f);
+    }
+
+    private void addSection(LinearLayout container, String title, List<Feature> features,
+                            int columns, float weight, float vWeight) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBg());
         card.setPadding(dp(24), dp(18), dp(24), dp(16));
         if (weight > 0) card.setMinimumHeight(dp(470));
         card.setElevation(dp(2));
-        LinearLayout.LayoutParams clp = weight > 0
-                ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weight)
-                : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        if (weight > 0) clp.rightMargin = dp(10);
-        else clp.bottomMargin = dp(8);
+        LinearLayout.LayoutParams clp;
+        if (vWeight > 0) {
+            clp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, vWeight);
+            clp.bottomMargin = dp(12);
+        } else if (weight > 0) {
+            clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weight);
+            clp.rightMargin = dp(12);
+        } else {
+            clp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            clp.bottomMargin = dp(8);
+        }
         card.setLayoutParams(clp);
 
         LinearLayout head = new LinearLayout(this);
