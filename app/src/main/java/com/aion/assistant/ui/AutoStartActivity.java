@@ -220,7 +220,7 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         tvCount.setText("共 " + count + " 个应用");
 
         String subtitle = boot
-                ? "开机自启 · 关掉开关 = 开机时不再自己启动"
+                ? "开机自启 · 关掉开关 = 开机/唤醒/校时时不再自己启动"
                 : "桌面图标 · 关掉开关 = 图标从桌面隐藏（不卸载）";
         if (modifiedCount > 0) {
             subtitle = subtitle + " · 已改动 " + modifiedCount + " 项";
@@ -357,10 +357,10 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
 
         // ---- 开头：白话解释（用户看不懂术语，这里把话说透） ----
         if (boot) {
-            sb.append("【这是什么】 App 注册的「开机广播接收器」，也就是平时说的「开机启动项」：")
-                    .append("车机一开机，系统就会挨个通知它们，对应的 App 于是自己跑起来。")
-                    .append("把它关掉，开机时系统就不再通知它 → 这个 App 不会自动启动")
-                    .append("（你手动点开它照样能用）。\n");
+            sb.append("【这是什么】 App 注册的「自启触发项」：车机开机、休眠唤醒解锁、")
+                    .append("校时或 App 升级后，系统都会挨个通知它们，对应的 App 于是自己跑起来。")
+                    .append("把它关掉，这些时机系统就不再通知它 → 这个 App 不会自动启动")
+                    .append("（你手动点开它照样能用；重新打开开关后若提示手动打开一次，照做即可恢复自启）。\n");
         } else {
             sb.append("【这是什么】 这个 App 在桌面上的图标入口（有的 App 不止一个）。")
                     .append("把它关掉，桌面就不显示这个图标了；App 并没有被卸载，")
@@ -376,7 +376,7 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         sb.append("类别：").append(boot ? "开机自启（开机启动项）" : "桌面图标").append('\n');
         sb.append("来源：").append(group.systemApp ? "车机自带 App（系统应用）" : "你自己装的 App（用户应用）").append('\n');
         if (boot) {
-            sb.append("启动项：").append(group.totalCount()).append(" 个（开着 ")
+            sb.append("自启触发项：").append(group.totalCount()).append(" 个（开着 ")
                     .append(group.enabledCount()).append(" / 已关 ")
                     .append(group.disabledCount()).append("）").append('\n');
         } else {
@@ -404,7 +404,7 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
 
         // ---- 结尾：开关怎么用 ----
         sb.append(boot
-                ? "【开关怎么用】 打开 = 允许这个 App 开机自动启动；关闭 = 禁止它开机自动启动"
+                ? "【开关怎么用】 打开 = 允许这个 App 在开机/唤醒/校时时自动启动；关闭 = 禁止它自动启动"
                         + "（能减轻开机卡顿、省点内存）。"
                 : "【开关怎么用】 打开 = 桌面重新显示图标；关闭 = 把图标从桌面藏起来（不卸载 App）。");
 
@@ -543,13 +543,13 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         final StringBuilder sb = new StringBuilder();
         if (group.kind == AutoStartManager.KIND_BOOT) {
             // 例：开机启动项 ×2 · 已启用 / 开机启动项 ×2 · 部分禁用（关了 1 个） / 开机启动项 ×1 · 已禁用（开机不会自动启动）
-            sb.append("开机启动项 ×").append(group.totalCount()).append(" · ");
+            sb.append("自启触发项 ×").append(group.totalCount()).append(" · ");
             if (group.allEnabled()) {
-                sb.append("已启用（开机会自动启动）");
+                sb.append("已启用（开机/唤醒/校时会自动启动）");
             } else if (group.partialDisabled()) {
                 sb.append("部分禁用（关了 ").append(group.disabledCount()).append(" 个）");
             } else {
-                sb.append("已禁用（开机不会自动启动）");
+                sb.append("已禁用（不会自动启动）");
             }
             if (!group.appEnabled) {
                 sb.append(" · App 本身已停用");
