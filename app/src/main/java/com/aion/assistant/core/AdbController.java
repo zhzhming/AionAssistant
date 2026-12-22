@@ -25,27 +25,33 @@ public class AdbController {
      * 打开 ADB。
      * 需要 WRITE_SECURE_SETTINGS 权限（platform 签名 + sharedUserId=system 自动获得）。
      *
-     * @return true 表示设置成功写入（注意：写入成功 ≠ adbd 已起来，需读回校验）
+     * @return true 表示写入后读回 adb_enabled=1（B-001：写完必须读回校验，
+     *         不一致明确报错返回 false，不假装成功；读回=1 也不等于 adbd 已起来）
      */
     public static boolean enableAdb(Context context) {
-        try {
-            Settings.Global.putInt(context.getContentResolver(), KEY_ADB_ENABLED, 1);
-            Log.i(TAG, "enableAdb: wrote adb_enabled=1");
-            return true;
-        } catch (Exception e) {
-            Log.e(TAG, "enableAdb failed: " + e.getMessage());
-            return false;
-        }
+        return writeAdbEnabled(context, 1);
     }
 
-    /** 关闭 ADB */
+    /** 关闭 ADB（同样写后读回校验，读回=0 才算成功） */
     public static boolean disableAdb(Context context) {
+        return writeAdbEnabled(context, 0);
+    }
+
+    private static boolean writeAdbEnabled(Context context, int target) {
+        String op = target == 1 ? "enableAdb" : "disableAdb";
         try {
-            Settings.Global.putInt(context.getContentResolver(), KEY_ADB_ENABLED, 0);
-            Log.i(TAG, "disableAdb: wrote adb_enabled=0");
-            return true;
+            boolean wrote = Settings.Global.putInt(
+                    context.getContentResolver(), KEY_ADB_ENABLED, target);
+            int now = readAdbEnabled(context);
+            if (wrote && now == target) {
+                Log.i(TAG, op + ": adb_enabled=" + target + " readback ok");
+                return true;
+            }
+            Log.e(TAG, op + " failed: putInt=" + wrote
+                    + ", readback adb_enabled=" + now + ", target=" + target);
+            return false;
         } catch (Exception e) {
-            Log.e(TAG, "disableAdb failed: " + e.getMessage());
+            Log.e(TAG, op + " failed: " + e.getMessage());
             return false;
         }
     }
