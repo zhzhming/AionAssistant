@@ -93,8 +93,8 @@ public class BackKeyService extends Service {
     /** 贴右侧时离屏幕边缘的留白：8dp */
     private static final int EDGE_MARGIN_DP = 8;
     /** 球体实心语义蓝渐变（深浅桌面都醒目，不再用半透明白玻璃——浅色底上会融化看不见） */
-    private static final int ORB_COLOR_TOP = 0xFF2E9BFF;
-    private static final int ORB_COLOR_BOTTOM = 0xFF0062CC;
+    private static final int ORB_COLOR_TOP = 0xFF1E90FF;
+    private static final int ORB_COLOR_BOTTOM = 0xFF0050D0;
     /** 白色描边 + 深色投影环：双层轮廓保证任意壁纸上都有边界 */
     private static final int ORB_STROKE_COLOR = 0xFFFFFFFF;
     private static final int ORB_SHADOW_COLOR = 0x59000000;
