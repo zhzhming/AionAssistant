@@ -16,6 +16,7 @@ import com.aion.assistant.daynight.DayNightController;
 /**
  * 三主题 × 昼夜配色。
  * 主题：0=浅色卡片(A) 1=深色夜驾(B) 2=侧栏列表(C)；昼夜：0=跟随车机 1=锁定浅色 2=锁定深色。
+ * 主人拍板（2026-12-22）：默认深色夜驾柔和版，浅色保留雾蓝灰作可选（锁定浅色）。
  * 跟随车机复用 DayNightController.isSystemNight（uiMode/ui_night_mode）。
  */
 public final class ThemeManager {
@@ -31,6 +32,7 @@ public final class ThemeManager {
     private static final String PREFS = "theme_prefs";
     private static final String KEY_STYLE = "theme_style";
     private static final String KEY_NIGHT = "night_mode";
+    private static final String KEY_DARK_DEFAULT_V1 = "dark_default_v1";
 
     /** 一套配色（ARGB int）。 */
     public static final class Palette {
@@ -47,9 +49,8 @@ public final class ThemeManager {
         }
     }
 
-    // 配色方案（主人选定前三套并存，palette_variant 切换预览）：
-    // 0=暖灰米白 1=雾蓝灰 2=青瓷绿灰。共同原则：弃纯白大面积底、卡片与底低对比、
-    // 语义色降饱和、文字用柔和深灰不用纯黑。
+    // 浅色配色已固定雾蓝灰（主人选深色为默认，浅色留雾蓝灰可选）：
+    // 弃纯白大面积底、卡片与底低对比、语义色降饱和、文字用柔和深灰不用纯黑。
     public static final int VARIANT_WARM = 0;
     public static final int VARIANT_MIST = 1;
     public static final int VARIANT_CELADON = 2;
@@ -79,12 +80,7 @@ public final class ThemeManager {
     };
 
     public static int getVariant(Context c) {
-        int v = prefs(c).getInt(KEY_VARIANT, VARIANT_MIST);
-        return (v >= 0 && v <= 2) ? v : VARIANT_MIST;
-    }
-
-    public static void saveVariant(Context c, int v) {
-        if (v >= 0 && v <= 2) prefs(c).edit().putInt(KEY_VARIANT, v).apply();
+        return VARIANT_MIST;
     }
 
     /** 图标底色：浅色昼间用降饱和版，夜间保持原色（深底上需要亮度）。 */
@@ -139,8 +135,16 @@ public final class ThemeManager {
     }
 
     public static int getNightMode(Context c) {
-        int m = prefs(c).getInt(KEY_NIGHT, NIGHT_AUTO);
-        return (m >= 0 && m <= 2) ? m : NIGHT_AUTO;
+        SharedPreferences sp = prefs(c);
+        // 一次性迁移：主人拍板默认深色，老用户升级后也先切深色柔和版，
+        // 之后可在主题设置里改回锁定浅色（雾蓝灰）/跟随车机，不再强制。
+        if (!sp.getBoolean(KEY_DARK_DEFAULT_V1, false)) {
+            sp.edit().putInt(KEY_NIGHT, NIGHT_DARK)
+                    .putBoolean(KEY_DARK_DEFAULT_V1, true).apply();
+            return NIGHT_DARK;
+        }
+        int m = sp.getInt(KEY_NIGHT, NIGHT_DARK);
+        return (m >= 0 && m <= 2) ? m : NIGHT_DARK;
     }
 
     public static void save(Context c, int style, int nightMode) {
@@ -202,11 +206,39 @@ public final class ThemeManager {
             // 只换原本是 ios_card 的卡片底色，功能图标的彩色底不动
             android.content.res.ColorStateList colors = ((GradientDrawable) bg).getColor();
             int cur = colors == null ? 0 : colors.getDefaultColor();
+            int stroke = Math.max(1, Math.round(c.getResources().getDisplayMetrics().density * 0.5f));
             if (cur == ContextCompat.getColor(c, R.color.ios_card)) {
                 GradientDrawable gd = (GradientDrawable) bg.mutate();
                 gd.setColor(p.card);
-                int stroke = Math.max(1, Math.round(c.getResources().getDisplayMetrics().density * 0.5f));
                 gd.setStroke(stroke, p.divider);
+            } else if (cur == 0x1F007AFF) {
+                // 底部导航胶囊（bg_nav_pill 写死浅蓝）：换当前配色 accent 半透明底+描边，色温统一
+                GradientDrawable gd = (GradientDrawable) bg.mutate();
+                gd.setColor((p.accent & 0x00FFFFFF) | 0x2E000000);
+                gd.setStroke(stroke, (p.accent & 0x00FFFFFF) | 0x55000000);
+            }
+        }
+        // 按钮/进度条等写死 ios_blue 的 tint 跟随 accent（深色下不再刺眼浅蓝）
+        if (v.getBackgroundTintList() != null
+                && v.getBackgroundTintList().getDefaultColor() == cBlue) {
+            v.setBackgroundTintList(android.content.res.ColorStateList.valueOf(p.accent));
+        }
+        if (v instanceof android.widget.ProgressBar) {
+            android.widget.ProgressBar pb = (android.widget.ProgressBar) v;
+            if (pb.getProgressTintList() != null
+                    && pb.getProgressTintList().getDefaultColor() == cBlue) {
+                pb.setProgressTintList(android.content.res.ColorStateList.valueOf(p.accent));
+            }
+            if (pb.getProgressBackgroundTintList() == null) {
+                pb.setProgressBackgroundTintList(
+                        android.content.res.ColorStateList.valueOf(p.divider));
+            }
+        }
+        if (v instanceof android.widget.SeekBar) {
+            android.widget.SeekBar sb = (android.widget.SeekBar) v;
+            if (sb.getThumbTintList() != null
+                    && sb.getThumbTintList().getDefaultColor() == cBlue) {
+                sb.setThumbTintList(android.content.res.ColorStateList.valueOf(p.accent));
             }
         }
         if (v instanceof ViewGroup) {

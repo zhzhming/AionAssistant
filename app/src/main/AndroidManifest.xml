@@ -54,6 +54,8 @@
     <uses-permission android:name="android.permission.INJECT_EVENTS" />
     <!-- 车机壁纸：设置动态壁纸组件（normal 权限；切换用的 SET_WALLPAPER_COMPONENT 由 platform 签名自动授予） -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <!-- 文件管理：传输期 WakeLock（带超时、finally 释放） -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!--
       App 以 system uid 运行靠 <manifest android:sharedUserId>（见文件顶部）+ platform 签名。
@@ -226,6 +228,17 @@
         <service
             android:name=".backkey.BackKeyService"
             android:exported="false" />
+
+        <!-- 文件管理：局域网 HTTP 文件服务（PIN 保护，前台服务保活） -->
+        <service
+            android:name=".fileshare.FileShareService"
+            android:exported="false" />
+
+        <!-- 文件管理设置页 -->
+        <activity
+            android:name=".ui.FileManagerActivity"
+            android:exported="false"
+            android:label="文件管理" />
 
         <!-- 开机任务：开机后自动执行已启用的 Shell 命令 -->
         <receiver
