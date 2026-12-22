@@ -1,6 +1,7 @@
 package com.aion.assistant.backkey;
 
 import com.aion.assistant.R;
+import com.aion.assistant.ui.ThemeManager;
 
 import android.animation.ValueAnimator;
 import android.app.AlertDialog;
@@ -584,7 +585,8 @@ public class BackKeyService extends Service {
             // 实心蓝渐变球体（注意复位 alpha：投影环的半透明 alpha 会乘进渐变把球洗淡）
             paint.setAlpha(255);
             paint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
-                    ORB_COLOR_TOP, ORB_COLOR_BOTTOM, Shader.TileMode.CLAMP));
+                    ThemeManager.orbColors(getContext())[0],
+                    ThemeManager.orbColors(getContext())[1], Shader.TileMode.CLAMP));
             canvas.drawCircle(cx, cy, r, paint);
             paint.setShader(null);
 

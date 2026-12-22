@@ -99,7 +99,12 @@ public class MainActivity extends ImmersiveBaseActivity {
         // 悬浮返回键：按上次开关状态恢复（默认关闭，首次需在「返回键」里手动开）
         BackKeyService.startIfEnabled(this);
 
+        // 配色方案预览入口：--ei palette_variant 0/1/2 切换（主人选定后固定）
+        int pv = getIntent() == null ? -1 : getIntent().getIntExtra("palette_variant", -1);
+        if (pv >= 0) ThemeManager.saveVariant(this, pv);
         palette = ThemeManager.palette(this);
+        View root = ((ViewGroup) findViewById(android.R.id.content)).getChildAt(0);
+        ThemeManager.recolor(this, root);
         View btnTheme = findViewById(R.id.btn_theme);
         if (btnTheme != null) {
             btnTheme.setOnClickListener(v -> showThemeDialog());
@@ -248,7 +253,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     private GradientDrawable cardBg() {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(palette.card);
-        gd.setCornerRadius(dp(24));
+        gd.setCornerRadius(dp(28));
         gd.setStroke(Math.max(1, dp(1) / 2), palette.divider);
         return gd;
     }
@@ -428,8 +433,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         icon.setTextColor(0xFFFFFFFF);
         icon.setTextSize(textSp);
         icon.setText(f.symbol);
-        int base = ContextCompat.getColor(this, f.colorRes);
-        int light = androidx.core.graphics.ColorUtils.blendARGB(base, 0xFFFFFFFF, 0.28f);
+        int base = ThemeManager.iconColor(this, f.colorRes);
+        int light = androidx.core.graphics.ColorUtils.blendARGB(base, 0xFFFFFFFF, 0.20f);
         GradientDrawable gd = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR, new int[]{light, base});
         gd.setCornerRadius(dp(22));

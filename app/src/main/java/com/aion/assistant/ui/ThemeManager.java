@@ -34,26 +34,93 @@ public final class ThemeManager {
 
     /** 一套配色（ARGB int）。 */
     public static final class Palette {
-        public final int bg, card, text, sub, divider, accent;
+        public final int bg, bg2, card, text, sub, divider, accent;
         public final boolean night;
 
         Palette(int bg, int card, int text, int sub, int divider, int accent, boolean night) {
-            this.bg = bg; this.card = card; this.text = text; this.sub = sub;
+            this(bg, bg, card, text, sub, divider, accent, night);
+        }
+
+        Palette(int bg, int bg2, int card, int text, int sub, int divider, int accent, boolean night) {
+            this.bg = bg; this.bg2 = bg2; this.card = card; this.text = text; this.sub = sub;
             this.divider = divider; this.accent = accent; this.night = night;
         }
+    }
+
+    // 配色方案（主人选定前三套并存，palette_variant 切换预览）：
+    // 0=暖灰米白 1=雾蓝灰 2=青瓷绿灰。共同原则：弃纯白大面积底、卡片与底低对比、
+    // 语义色降饱和、文字用柔和深灰不用纯黑。
+    public static final int VARIANT_WARM = 0;
+    public static final int VARIANT_MIST = 1;
+    public static final int VARIANT_CELADON = 2;
+    private static final String KEY_VARIANT = "palette_variant";
+
+    private static final Palette[] SOFT_DAY = {
+            // 暖灰米白：米色底渐变 + 奶油卡 + 陶土灰文字
+            new Palette(0xFFEDE7DC, 0xFFE2D9C9, 0xFFF6F1E7, 0xFF3D382F, 0xFF8C8272, 0xFFDCD2BF, 0xFF6E93B8, false),
+            // 雾蓝灰：雾蓝底渐变 + 冰灰卡 + 石板灰文字
+            new Palette(0xFFDCE6EF, 0xFFCBDCEA, 0xFFEDF3F8, 0xFF2E3A45, 0xFF7C8B99, 0xFFC4D4E2, 0xFF5E8FC4, false),
+            // 青瓷绿灰：青瓷底渐变 + 浅瓷卡 + 墨绿灰文字
+            new Palette(0xFFE1EAE0, 0xFFCFDFD2, 0xFFF0F5EE, 0xFF33413A, 0xFF7E8F85, 0xFFC7D8C9, 0xFF5F9A8A, false),
+    };
+
+    // 图标语义色（降饱和版），顺序与 ICON_KEYS 对应：蓝/青/紫/橙/红/绿/靛/灰
+    private static final int[][] SOFT_ICONS = {
+            {0xFF6E93B8, 0xFF6FA8A0, 0xFF9A86B8, 0xFFD29A5B, 0xFFC97A72, 0xFF7FA87C, 0xFF7C84B8, 0xFF9A958C},
+            {0xFF5E8FC4, 0xFF5FA8B8, 0xFF8B8FC4, 0xFFD2A05E, 0xFFC97E7E, 0xFF6FA88E, 0xFF6E7FC0, 0xFF8B99A8},
+            {0xFF5F96B0, 0xFF5FA294, 0xFF9488B0, 0xFFC99A5E, 0xFFC47E72, 0xFF6FA87E, 0xFF75849E, 0xFF8E9A90},
+    };
+
+    // 悬浮球渐变（与各方案色温统一，仍保持实心醒目）
+    private static final int[][] SOFT_ORB = {
+            {0xFF7FA3C4, 0xFF4E739E},
+            {0xFF6FA3D8, 0xFF4678AC},
+            {0xFF6AA894, 0xFF477A68},
+    };
+
+    public static int getVariant(Context c) {
+        int v = prefs(c).getInt(KEY_VARIANT, VARIANT_MIST);
+        return (v >= 0 && v <= 2) ? v : VARIANT_MIST;
+    }
+
+    public static void saveVariant(Context c, int v) {
+        if (v >= 0 && v <= 2) prefs(c).edit().putInt(KEY_VARIANT, v).apply();
+    }
+
+    /** 图标底色：浅色昼间用降饱和版，夜间保持原色（深底上需要亮度）。 */
+    public static int iconColor(Context c, int colorRes) {
+        if (isNight(c)) return ContextCompat.getColor(c, colorRes);
+        int idx;
+        if (colorRes == R.color.ios_blue) idx = 0;
+        else if (colorRes == R.color.ios_teal) idx = 1;
+        else if (colorRes == R.color.ios_purple) idx = 2;
+        else if (colorRes == R.color.ios_orange) idx = 3;
+        else if (colorRes == R.color.ios_red) idx = 4;
+        else if (colorRes == R.color.ios_green) idx = 5;
+        else if (colorRes == R.color.ios_indigo) idx = 6;
+        else if (colorRes == R.color.ios_gray) idx = 7;
+        else return ContextCompat.getColor(c, colorRes);
+        return SOFT_ICONS[getVariant(c)][idx];
+    }
+
+    /** 悬浮球渐变色 {top, bottom}；夜间用更亮一档保证醒目。 */
+    public static int[] orbColors(Context c) {
+        int[] base = SOFT_ORB[getVariant(c)];
+        if (!isNight(c)) return base;
+        return new int[]{0xFF7FB2E0, 0xFF3E6FA8};
     }
 
     // [style][0=昼,1=夜]
     private static final Palette[][] PALETTES = {
             { // A 浅色卡片
                     new Palette(0xFFF2F2F7, 0xFFFFFFFF, 0xFF1C1C1E, 0xFF8E8E93, 0xFFE5E5EA, 0xFF007AFF, false),
-                    new Palette(0xFF101418, 0xFF1C2128, 0xFFF2F4F7, 0xFF9AA4B2, 0xFF2C333D, 0xFF0A84FF, true)},
+                    new Palette(0xFF161A20, 0xFF12161C, 0xFF232933, 0xFFE8E6E1, 0xFF9AA4B2, 0xFF323A46, 0xFF6FA3D8, true)},
             { // B 深色夜驾（昼=亮蓝，夜=近黑发光）
                     new Palette(0xFF16233F, 0xFF1E2E52, 0xFFEAF2FF, 0xFF9FB6D8, 0xFF2E4A7A, 0xFF38BDF8, false),
-                    new Palette(0xFF050914, 0xFF0B1526, 0xFFEAF2FF, 0xFF8FA8C8, 0xFF1D3A66, 0xFF22D3EE, true)},
+                    new Palette(0xFF0A1220, 0xFF070D18, 0xFF12203A, 0xFFDCE8F5, 0xFF8FA8C8, 0xFF24406E, 0xFF5FB8D8, true)},
             { // C 侧栏列表
                     new Palette(0xFFF5F6F8, 0xFFFFFFFF, 0xFF1C1C1E, 0xFF8E8E93, 0xFFE8EAED, 0xFF007AFF, false),
-                    new Palette(0xFF111318, 0xFF1B1E24, 0xFFF2F4F7, 0xFF9AA4B2, 0xFF2A2E36, 0xFF0A84FF, true)},
+                    new Palette(0xFF171A1F, 0xFF13161B, 0xFF22262E, 0xFFE8E6E1, 0xFF9AA4B2, 0xFF31363F, 0xFF6FA3D8, true)},
     };
 
     private ThemeManager() {}
@@ -85,7 +152,9 @@ public final class ThemeManager {
     }
 
     public static Palette palette(Context c) {
-        return PALETTES[getStyle(c)][isNight(c) ? 1 : 0];
+        int style = getStyle(c);
+        if (!isNight(c) && style != STYLE_NIGHT) return SOFT_DAY[getVariant(c)];
+        return PALETTES[style][isNight(c) ? 1 : 0];
     }
 
     /**
@@ -95,7 +164,8 @@ public final class ThemeManager {
     public static void recolor(Context c, View root) {
         if (root == null) return;
         Palette p = palette(c);
-        root.setBackgroundColor(p.bg);
+        root.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, new int[]{p.bg, p.bg2}));
         recolorInner(c, root, p,
                 ContextCompat.getColor(c, R.color.ios_text),
                 ContextCompat.getColor(c, R.color.ios_subtext),
