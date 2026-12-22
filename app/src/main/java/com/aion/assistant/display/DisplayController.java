@@ -157,7 +157,7 @@ public final class DisplayController {
     /**
      * 解析 policy_control 值，判断是否处于「全局全屏沉浸」。
      *
-     * AOSP 语法：多个规则用逗号分隔，每条是 <mode>=<packages>，
+     * AOSP 语法：多个规则用冒号分隔，每条是 <mode>=<packages>，包名之间用逗号分隔、-包名表示排除，
      * 例如 "immersive.full=*"、"immersive.status=*"、"immersive.navigation=*"、
      * "immersive.full=com.tencent.auto:com.autonavi.x"。
      * 这里只认 mode == "immersive.full" 且包名部分含 "*" 的情况。
@@ -171,7 +171,7 @@ public final class DisplayController {
         if (policyControl == null || policyControl.isEmpty()) {
             return false;
         }
-        String[] rules = policyControl.split(",");
+        String[] rules = policyControl.split(":");
         for (String rule : rules) {
             if (rule == null) {
                 continue;
@@ -275,7 +275,7 @@ public final class DisplayController {
         if (policyControl == null || policyControl.isEmpty()) {
             return false;
         }
-        for (String rule : policyControl.split(",")) {
+        for (String rule : policyControl.split(":")) {
             if (rule == null) {
                 continue;
             }
@@ -307,7 +307,7 @@ public final class DisplayController {
     public static String mergeGlobalImmersive(String existing) {
         StringBuilder sb = new StringBuilder();
         if (existing != null) {
-            for (String rule : existing.split(",")) {
+            for (String rule : existing.split(":")) {
                 if (rule == null) {
                     continue;
                 }
@@ -321,13 +321,13 @@ public final class DisplayController {
                     continue;
                 }
                 if (sb.length() > 0) {
-                    sb.append(',');
+                    sb.append(':');
                 }
                 sb.append(item);
             }
         }
         if (sb.length() > 0) {
-            sb.append(',');
+            sb.append(':');
         }
         sb.append(GLOBAL_IMMERSIVE_RULE);
         return sb.toString();
@@ -340,7 +340,7 @@ public final class DisplayController {
     public static String stripImmersiveRules(String existing) {
         StringBuilder sb = new StringBuilder();
         if (existing != null) {
-            for (String rule : existing.split(",")) {
+            for (String rule : existing.split(":")) {
                 if (rule == null) {
                     continue;
                 }
@@ -354,7 +354,7 @@ public final class DisplayController {
                     continue;
                 }
                 if (sb.length() > 0) {
-                    sb.append(',');
+                    sb.append(':');
                 }
                 sb.append(item);
             }
