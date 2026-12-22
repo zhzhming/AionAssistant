@@ -46,7 +46,6 @@ public class MainActivity extends ImmersiveBaseActivity {
     private static final long DOUBLE_BACK_INTERVAL_MS = 2000L;
 
     private TextView tvHeaderStatus;
-    private TextView tvAdbSummary;
     private long lastBackTime = 0L;
 
     /** 一个功能入口 */
@@ -78,7 +77,6 @@ public class MainActivity extends ImmersiveBaseActivity {
         applyImmersiveFullscreen();
 
         tvHeaderStatus = findViewById(R.id.tv_header_status);
-        tvAdbSummary = findViewById(R.id.tv_adb_summary);
 
         // 底部导航栏：返回键 / Home 键（像正常 App 的导航栏）
         View btnNavBack = findViewById(R.id.btn_nav_back);
@@ -205,7 +203,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setBackground(cardBg());
         card.setPadding(dp(24), dp(16), dp(24), dp(16));
-        card.setElevation(dp(4));
+        card.setElevation(dp(2));
 
         TextView dot = new TextView(this);
         dot.setText("●");
@@ -232,9 +230,15 @@ public class MainActivity extends ImmersiveBaseActivity {
         card.addView(texts);
 
         TextView toggle = new TextView(this);
-        toggle.setText("开关 ›");
+        toggle.setText("开关");
         toggle.setTextSize(16f);
-        toggle.setTextColor(palette.accent);
+        toggle.setTypeface(null, Typeface.BOLD);
+        toggle.setTextColor(0xFFFFFFFF);
+        toggle.setPadding(dp(28), dp(12), dp(28), dp(12));
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(palette.accent);
+        pill.setCornerRadius(dp(999));
+        toggle.setBackground(pill);
         card.addView(toggle);
 
         card.setOnClickListener(v -> showAdbDialog());
@@ -244,7 +248,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     private GradientDrawable cardBg() {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(palette.card);
-        gd.setCornerRadius(dp(20));
+        gd.setCornerRadius(dp(24));
         gd.setStroke(Math.max(1, dp(1) / 2), palette.divider);
         return gd;
     }
@@ -355,6 +359,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             arrow.setTextColor(palette.sub);
             row.addView(arrow);
 
+            addRipple(row);
             row.setOnClickListener(v -> f.action.run());
             list.addView(row);
         }
@@ -368,8 +373,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBg());
-        card.setPadding(dp(20), dp(12), dp(20), dp(10));
-        card.setElevation(dp(4));
+        card.setPadding(dp(24), dp(18), dp(24), dp(16));
+        if (weight > 0) card.setMinimumHeight(dp(360));
+        card.setElevation(dp(2));
         LinearLayout.LayoutParams clp = weight > 0
                 ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
                 : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -379,7 +385,7 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         TextView tv = new TextView(this);
         tv.setText(title);
-        tv.setTextSize(17f);
+        tv.setTextSize(19f);
         tv.setTextColor(palette.text);
         tv.setTypeface(null, Typeface.BOLD);
         card.addView(tv);
@@ -422,9 +428,11 @@ public class MainActivity extends ImmersiveBaseActivity {
         icon.setTextColor(0xFFFFFFFF);
         icon.setTextSize(textSp);
         icon.setText(f.symbol);
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(ContextCompat.getColor(this, f.colorRes));
-        gd.setCornerRadius(dp(18));
+        int base = ContextCompat.getColor(this, f.colorRes);
+        int light = androidx.core.graphics.ColorUtils.blendARGB(base, 0xFFFFFFFF, 0.28f);
+        GradientDrawable gd = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, new int[]{light, base});
+        gd.setCornerRadius(dp(22));
         icon.setBackground(gd);
         return icon;
     }
@@ -434,17 +442,20 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(4, 4, 4, 4);
+        cell.setPadding(dp(4), dp(8), dp(4), dp(8));
+        cell.setMinimumHeight(dp(120));
+        addRipple(cell);
         cell.addView(buildIcon(f, 80, 34f));
 
         TextView label = new TextView(this);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(4);
+        lp.topMargin = dp(8);
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         label.setLayoutParams(lp);
         label.setTextColor(palette.text);
-        label.setTextSize(13f);
+        label.setTextSize(15f);
+        label.setTypeface(null, Typeface.BOLD);
         label.setGravity(Gravity.CENTER);
         label.setText(f.title);
         cell.addView(label);
@@ -535,9 +546,6 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (tvHeaderStatus != null) {
             tvHeaderStatus.setText("ADB · " + state);
         }
-        if (tvAdbSummary != null) {
-            tvAdbSummary.setText("ADB 开关：" + state + "    TCP 端口：" + portText);
-        }
         TextView heroTitle = findViewById(R.id.tv_hero_adb);
         if (heroTitle != null) {
             heroTitle.setText(enabled == 1 ? "ADB 已开启" : "ADB 已关闭");
@@ -619,6 +627,15 @@ public class MainActivity extends ImmersiveBaseActivity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    /** 按压水波纹反馈（车载触控确认感）。 */
+    private void addRipple(View v) {
+        android.util.TypedValue tv = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)) {
+            v.setForeground(androidx.core.content.ContextCompat.getDrawable(this, tv.resourceId));
+        }
+        v.setClickable(true);
     }
 
     private int dp(int value) {
