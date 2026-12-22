@@ -1,6 +1,7 @@
 package com.aion.assistant.backkey;
 
 import com.aion.assistant.R;
+import com.aion.assistant.display.DisplayController;
 import com.aion.assistant.ui.ThemeManager;
 
 import android.animation.ValueAnimator;
@@ -850,13 +851,14 @@ public class BackKeyService extends Service {
         }
     }
 
-    /** 4 行菜单的标题 / 白话副标题，按行顺序排列 */
-    private static final String[] MENU_TITLES = {"悬浮球大小", "点击行为", "贴边方向", "显示悬浮球"};
+    /** 5 行菜单的标题 / 白话副标题，按行顺序排列（第 5 行是全局沉浸紧急出口） */
+    private static final String[] MENU_TITLES = {"悬浮球大小", "点击行为", "贴边方向", "显示悬浮球", "关闭全局沉浸"};
     private static final String[] MENU_SUBTITLES = {
             "球太大挡视线就调小，小 / 中 / 大三档循环切换",
             "点一下执行什么：返回键 / 回主页 / 关闭悬浮球",
             "让球贴在屏幕左边还是右边，换边后立刻生效",
-            "临时把球藏起来，再点一下「已隐藏」就能恢复"
+            "临时把球藏起来，再点一下「已隐藏」就能恢复",
+            "全局沉浸把底栏藏住回不来时，点这里恢复系统栏"
     };
 
     /** 长按入口：构造并弹出功能设置菜单（create() 与 show() 都套沉浸 flags） */
@@ -1006,8 +1008,10 @@ public class BackKeyService extends Service {
             case 2:
                 return BackKeyPrefs.getBallSide(this) == BackKeyPrefs.SIDE_LEFT ? "贴左边" : "贴右边";
             case 3:
-            default:
                 return BackKeyPrefs.isBallHidden(this) ? "已隐藏" : "显示中";
+            case 4:
+            default:
+                return DisplayController.isGlobalImmersiveEnabled(this) ? "已开启·点关闭" : "未开启";
         }
     }
 
@@ -1041,6 +1045,23 @@ public class BackKeyService extends Service {
                 BackKeyPrefs.setBallSide(this, next);
                 applySideChange();
                 toast = "悬浮球已" + (next == BackKeyPrefs.SIDE_LEFT ? "贴左边" : "贴右边");
+                break;
+            }
+            case 4: {
+                // 全局沉浸紧急出口：只关不开启，开启走显示调优页（带风险确认）
+                if (!DisplayController.isGlobalImmersiveEnabled(this)) {
+                    toast = "全局沉浸未开启";
+                } else {
+                    toast = "正在关闭全局沉浸…";
+                    DisplayController.disableGlobalImmersive(this, success -> {
+                        boolean stillOn = DisplayController.isGlobalImmersiveEnabled(this);
+                        Toast.makeText(getApplicationContext(),
+                                success && !stillOn ? "已关闭全局沉浸，系统栏已恢复"
+                                        : "关闭全局沉浸未生效，请回显示调优点全部关闭",
+                                Toast.LENGTH_LONG).show();
+                        refreshMenuLabels();
+                    });
+                }
                 break;
             }
             case 3:

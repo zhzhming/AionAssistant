@@ -18,14 +18,17 @@ import java.util.concurrent.Executors;
  *
  * 覆盖四项系统设置（只动系统设置里必要的项，沉浸模式不再是系统级设置）：
  *
- * 1. 沉浸模式（v0.5.1：App 内粘性沉浸，不写全局 policy_control）
- *      开 → 只写本 App 的 SharedPreferences 标记 app_immersive_enabled=true，
+ * 1. 沉浸模式（双开关）
+ *      本 App 沉浸（v0.5.1）：只写 SharedPreferences 标记 app_immersive_enabled=true，
  *           由 ImmersiveBaseActivity 套 IMMERSIVE_STICKY | HIDE_NAVIGATION | FULLSCREEN，
- *           从屏幕底部上滑临时显示系统栏，约 2 秒自动隐藏；退出 App 系统栏自然恢复。
- *      关 → 清掉标记，Activity 恢复 SYSTEM_UI_FLAG_VISIBLE；
- *           同时兼容清理历史版本遗留的 policy_control 值（不再写全局沉浸）。
+ *           只影响本 App，退出 App 系统栏自然恢复。
+ *      全局沉浸（主人拍板新增，默认关）：写 Settings.Global policy_control
+ *           "immersive.full=*,-com.aion.assistant"——全局隐藏系统栏但排除本 App 自身，
+ *           开关永远够得着。首次开启前备份原值、合并保留其他规则、写后读回，
+ *           关闭恢复原值。风险：车机底栏（主页/空调）可能一并被藏且上滑呼不出，
+ *           紧急出口 = 悬浮球长按菜单「关闭全局沉浸」/ 本页恢复按钮 / ADB 删除该键。
  *      —— v0.5.0 写全局 "immersive.full=*" 会把 App 自己的开关按钮一起藏死（死锁），
- *         所以这里从根上不再写全局 policy_control。
+ *         全局版必须带 -com.aion.assistant 排除自身（排除语法待实车验证本 ROM 是否认）。
  *
  * 2. 屏幕旋转
  *      Settings.System "accelerometer_rotation"（1 = 自动旋转，0 = 锁定）
@@ -68,6 +71,8 @@ public final class DisplayController {
     public static final String KEY_POLICY_CONTROL = "policy_control";
     /** 「全局全屏沉浸」的取值：隐藏所有系统栏（状态栏 + 导航栏） */
     public static final String IMMERSIVE_FULL = "immersive.full=*";
+    /** 全局沉浸规则：全局隐藏系统栏，但排除本 App 自身，开关永远够得着（防 v0.5.0 死锁） */
+    public static final String GLOBAL_IMMERSIVE_RULE = "immersive.full=*,-com.aion.assistant";
 
     /** 用户手动旋转方向在 Settings.System 里的键名：0=0° 1=90° 2=180° 3=270° */
     public static final String KEY_USER_ROTATION = "user_rotation";
@@ -112,6 +117,8 @@ public final class DisplayController {
     private static final String PREF_POLICY_BACKUP_VALID = "policy_control_backup_valid";
     /** v0.5.1：App 内沉浸开关标记（只影响本 App 的 Activity，不写系统全局） */
     private static final String PREF_APP_IMMERSIVE_ENABLED = "app_immersive_enabled";
+    /** 全局沉浸意图标记（真实状态以 policy_control 读回为准，此标记只记用户意图） */
+    private static final String PREF_GLOBAL_IMMERSIVE_ENABLED = "global_immersive_enabled";
 
     // =====================================================================
     // 1. 沉浸模式（v0.5.1：App 内 View 级 sticky，不再写全局 policy_control）
@@ -244,14 +251,159 @@ public final class DisplayController {
         clearLegacyPolicyControl(context, callback);
     }
 
-    /** 清理历史版本写下的全局 policy_control 沉浸值（如果有备份就恢复原值，否则清空）。 */
+    /**
+     * 清理历史版本写下的全局 policy_control 沉浸值（如果有备份就恢复原值，否则清空）。
+     * 注意：用户主动开启的全局沉浸（带 -com.aion.assistant 排除自身）不是历史遗留，
+     * App 内沉浸开关绝不能把它清掉。
+     */
     private static void clearLegacyPolicyControl(Context context, ResultCallback callback) {
-        if (!containsImmersiveFull(readPolicyControl(context))) {
+        String policy = readPolicyControl(context);
+        if (!containsImmersiveFull(policy) || containsGlobalImmersiveRule(policy)) {
             notifyResult(callback, true);
             return;
         }
         // 有备份时恢复备份值，没备份时写空串（等价于取消任何沉浸策略）。
         putGlobalString(context, KEY_POLICY_CONTROL, expectedPolicyAfterRestore(context), callback);
+    }
+
+    // =====================================================================
+    // 1b. 全局沉浸（默认关；写 policy_control，排除本 App 自身）
+    // =====================================================================
+
+    /** policy_control 里是否已有我们的全局沉浸规则（immersive.full 含 * 且排除本 App）。 */
+    public static boolean containsGlobalImmersiveRule(String policyControl) {
+        if (policyControl == null || policyControl.isEmpty()) {
+            return false;
+        }
+        for (String rule : policyControl.split(",")) {
+            if (rule == null) {
+                continue;
+            }
+            String item = rule.trim();
+            int eq = item.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String mode = item.substring(0, eq).trim();
+            String packages = item.substring(eq + 1).trim();
+            if ("immersive.full".equals(mode) && packages.contains("*")
+                    && packages.contains("-com.aion.assistant")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 全局沉浸是否已开启（以 policy_control 读回为准，不信本地标记）。 */
+    public static boolean isGlobalImmersiveEnabled(Context context) {
+        return containsGlobalImmersiveRule(readPolicyControl(context));
+    }
+
+    /**
+     * 把全局沉浸规则合并进现有 policy_control：保留非沉浸规则，
+     * 替换掉已有的 immersive.* 规则（避免多条沉浸规则互相冲突），末尾追加我们的规则。
+     * 纯字符串函数，便于测试。
+     */
+    public static String mergeGlobalImmersive(String existing) {
+        StringBuilder sb = new StringBuilder();
+        if (existing != null) {
+            for (String rule : existing.split(",")) {
+                if (rule == null) {
+                    continue;
+                }
+                String item = rule.trim();
+                if (item.isEmpty()) {
+                    continue;
+                }
+                int eq = item.indexOf('=');
+                String mode = eq > 0 ? item.substring(0, eq).trim() : item;
+                if (mode.startsWith("immersive.")) {
+                    continue;
+                }
+                if (sb.length() > 0) {
+                    sb.append(',');
+                }
+                sb.append(item);
+            }
+        }
+        if (sb.length() > 0) {
+            sb.append(',');
+        }
+        sb.append(GLOBAL_IMMERSIVE_RULE);
+        return sb.toString();
+    }
+
+    /**
+     * 从 policy_control 里摘掉沉浸规则、保留其他规则（关闭全局沉浸且无法精确恢复原值时用）。
+     * 纯字符串函数，便于测试。
+     */
+    public static String stripImmersiveRules(String existing) {
+        StringBuilder sb = new StringBuilder();
+        if (existing != null) {
+            for (String rule : existing.split(",")) {
+                if (rule == null) {
+                    continue;
+                }
+                String item = rule.trim();
+                if (item.isEmpty()) {
+                    continue;
+                }
+                int eq = item.indexOf('=');
+                String mode = eq > 0 ? item.substring(0, eq).trim() : item;
+                if (mode.startsWith("immersive.")) {
+                    continue;
+                }
+                if (sb.length() > 0) {
+                    sb.append(',');
+                }
+                sb.append(item);
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 开启全局沉浸：首次开启前备份 policy_control 原值（含空值），
+     * 合并保留其他规则后写入。已开启时不重复备份（避免把沉浸值备份成「原值」）。
+     * 调用方必须写后读回校验（厂商可能回写）。
+     */
+    public static void enableGlobalImmersive(Context context, ResultCallback callback) {
+        if (context == null) {
+            notifyResult(callback, false);
+            return;
+        }
+        String current = readPolicyControl(context);
+        if (!containsGlobalImmersiveRule(current)) {
+            savePolicyBackup(context, current);
+        }
+        prefs(context).edit().putBoolean(PREF_GLOBAL_IMMERSIVE_ENABLED, true).apply();
+        putGlobalString(context, KEY_POLICY_CONTROL, mergeGlobalImmersive(current), callback);
+    }
+
+    /**
+     * 关闭全局沉浸并恢复原值：当前值正是「备份合并沉浸规则」的结果时精确恢复备份；
+     * 期间 policy_control 被别处改过则只摘掉沉浸规则、保留其他规则，不覆盖别人的改动。
+     * 无备份时摘掉沉浸规则（结果可能为空串，等价于无沉浸策略）。
+     */
+    public static void disableGlobalImmersive(Context context, ResultCallback callback) {
+        if (context == null) {
+            notifyResult(callback, false);
+            return;
+        }
+        String current = readPolicyControl(context);
+        String backup = readPolicyBackup(context);
+        String target;
+        if (backup != null && mergeGlobalImmersive(backup).equals(current)) {
+            target = backup;
+        } else {
+            target = stripImmersiveRules(current);
+        }
+        prefs(context).edit().putBoolean(PREF_GLOBAL_IMMERSIVE_ENABLED, false).apply();
+        if (target.equals(current)) {
+            notifyResult(callback, true);
+            return;
+        }
+        putGlobalString(context, KEY_POLICY_CONTROL, target, callback);
     }
 
     /**

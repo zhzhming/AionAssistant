@@ -1,5 +1,6 @@
 package com.aion.assistant.ui;
 
+import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -48,6 +49,8 @@ public class DisplayActivity extends ImmersiveBaseActivity {
 
     // ---- ① 沉浸模式卡片 ----
     private TextView tvImmersiveState;
+    private TextView tvGlobalImmersiveState;
+    private TextView btnGlobalImmersiveToggle;
     private TextView tvPolicyValue;
     private TextView tvPolicyBackup;
     private TextView btnImmersiveToggle;
@@ -137,6 +140,8 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     private void bindViews() {
         // ① 沉浸模式
         tvImmersiveState = findViewById(R.id.tv_immersive_state);
+        tvGlobalImmersiveState = findViewById(R.id.tv_global_immersive_state);
+        btnGlobalImmersiveToggle = findViewById(R.id.btn_global_immersive_toggle);
         tvPolicyValue = findViewById(R.id.tv_policy_value);
         tvPolicyBackup = findViewById(R.id.tv_policy_backup);
         btnImmersiveToggle = findViewById(R.id.btn_immersive_toggle);
@@ -177,6 +182,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
 
         // ① 沉浸模式：开启 / 关闭（切换） + 恢复原值
         btnImmersiveToggle.setOnClickListener(v -> onImmersiveToggleClicked());
+        btnGlobalImmersiveToggle.setOnClickListener(v -> onGlobalImmersiveToggleClicked());
         btnImmersiveRestore.setOnClickListener(v -> onImmersiveRestoreClicked());
 
         // ② 自动旋转开关
@@ -250,30 +256,33 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         refreshTimeout();
     }
 
-    /** ① 沉浸模式：当前 isAppImmersiveEnabled 标记（on 决定按钮与状态文案）。 */
+    /** ① 沉浸模式双开关：本 App 标记 + 全局 policy_control 读回（状态以真实值为准）。 */
     private void refreshImmersive() {
         final boolean on = DisplayController.isAppImmersiveEnabled(this);
+        final boolean globalOn = DisplayController.isGlobalImmersiveEnabled(this);
 
         tvImmersiveState.setText(on ? "已开启" : "未开启");
         tvImmersiveState.setTextColor(color(on ? R.color.ios_green : R.color.ios_subtext));
+        tvGlobalImmersiveState.setText(globalOn ? "已开启" : "未开启");
+        tvGlobalImmersiveState.setTextColor(color(globalOn ? R.color.ios_green : R.color.ios_subtext));
 
         final String policy = DisplayController.readPolicyControl(this);
         tvPolicyValue.setText("系统 policy_control：" + DisplayController.describePolicyControl(policy)
-                + (DisplayController.containsImmersiveFull(policy)
-                    ? "（历史遗留，关闭沉浸时会自动清理）" : "（沉浸开关不再写此值）"));
+                + (globalOn ? "（全局沉浸生效中，助手自身已排除）"
+                    : DisplayController.containsImmersiveFull(policy)
+                    ? "（历史遗留，点全部关闭会自动清理）" : ""));
 
         final String backup = DisplayController.readPolicyBackup(this);
         if (backup == null) {
-            tvPolicyBackup.setText("历史 policy_control 原值备份：尚未备份");
+            tvPolicyBackup.setText("policy_control 原值备份：尚未备份（首次开启全局沉浸时自动备份）");
         } else {
-            tvPolicyBackup.setText("历史 policy_control 原值备份："
+            tvPolicyBackup.setText("policy_control 原值备份："
                     + DisplayController.describePolicyControl(backup));
         }
 
-        // 按钮文案跟着真实状态走：已开启 → 文案是「关闭沉浸」，随时可点回来。
-        btnImmersiveToggle.setText(on ? "关闭沉浸（恢复系统栏）" : "开启全屏沉浸");
-        // 没备份时「恢复原值」按钮淡一点（仍可点，点了会提示）
-        btnImmersiveRestore.setAlpha(backup == null ? 0.45f : 1f);
+        // 按钮文案跟着真实状态走，随时可点回来。
+        btnImmersiveToggle.setText(on ? "关闭本 App 沉浸" : "开启本 App 沉浸");
+        btnGlobalImmersiveToggle.setText(globalOn ? "关闭全局沉浸" : "开启全局沉浸");
     }
 
     /** ② 屏幕旋转：自动旋转开关 + 当前方向 + 角度按钮高亮。 */
@@ -363,12 +372,20 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     // 点击处理：① 沉浸模式
     // =====================================================================
 
-    /** 「开启 / 关闭」切换按钮：按真实状态决定是开启还是关闭。 */
+    /** 本 App 沉浸切换：只影响本助手，不动全局 policy_control。 */
     private void onImmersiveToggleClicked() {
         if (DisplayController.isAppImmersiveEnabled(this)) {
-            // 当前是 App 内沉浸 → 关闭：清标记 + 立刻恢复系统栏 + 清理历史全局值
-            doRestorePolicyControl("已关闭沉浸，状态栏 / 导航栏已恢复");
-            applyImmersiveFullscreen();
+            DisplayController.restorePolicyControl(this, success -> {
+                if (!success) {
+                    toast("设置失败（权限不足？）");
+                } else if (DisplayController.isAppImmersiveEnabled(this)) {
+                    toastLong("关闭本 App 沉浸未生效！");
+                } else {
+                    toast("已关闭本 App 沉浸");
+                }
+                applyImmersiveFullscreen();
+                refreshImmersive();
+            });
         } else {
             DisplayController.enableImmersive(this, success -> {
                 if (!success) {
@@ -376,47 +393,92 @@ public class DisplayActivity extends ImmersiveBaseActivity {
                     refreshImmersive();
                     return;
                 }
-                // 写后读回校验：App 内标记必须为 true
-                final boolean actual = DisplayController.isAppImmersiveEnabled(this);
-                if (!actual) {
+                if (!DisplayController.isAppImmersiveEnabled(this)) {
                     toastLong("沉浸写入未生效！app_immersive_enabled 未写入");
                 } else {
                     applyImmersiveFullscreen();
-                    toast("已开启全屏沉浸（从屏幕底部上滑可临时显示状态栏，2 秒后自动隐藏）");
+                    toast("已开启本 App 沉浸（只在本助手内全屏，退出自动恢复）");
                 }
                 refreshImmersive();
             });
         }
     }
 
-    /** 「恢复原值」按钮：关闭 App 内沉浸并恢复系统栏（兼容清理历史 policy_control 值）。 */
-    private void onImmersiveRestoreClicked() {
-        doRestorePolicyControl("已恢复系统栏（并清理历史 policy_control 值）");
-        applyImmersiveFullscreen();
+    /** 全局沉浸切换：开启前弹风险确认；写后读回 + 延迟复核厂商回写。 */
+    private void onGlobalImmersiveToggleClicked() {
+        if (DisplayController.isGlobalImmersiveEnabled(this)) {
+            doDisableGlobalImmersive("已关闭全局沉浸，系统栏已恢复");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("开启全局沉浸？")
+                .setMessage("所有 App 都将隐藏状态栏和导航栏（本助手除外，开关够得着）。\n\n"
+                        + "⚠️ 风险：车机底栏（主页/空调）可能一并被隐藏，上滑未必呼得出。\n"
+                        + "回不来时：长按悬浮球选「关闭全局沉浸」，或回本页点「全部关闭并恢复」。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("开启", (dialog, which) -> doEnableGlobalImmersive())
+                .show();
     }
 
-    /**
-     * 关闭沉浸式：清 App 内标记、恢复系统栏（SYSTEM_UI_FLAG_VISIBLE），
-     * 并兼容把历史版本写下的全局 policy_control 清理掉。
-     */
-    private void doRestorePolicyControl(final String okMessage) {
-        DisplayController.restorePolicyControl(this, success -> {
+    private void doEnableGlobalImmersive() {
+        DisplayController.enableGlobalImmersive(this, success -> {
             if (!success) {
-                toast("设置失败（权限不足？）");
+                toast("全局沉浸写入失败（权限不足？）");
                 refreshImmersive();
                 return;
             }
-            // 读回校验：App 沉浸标记必须为 false，且历史全局沉浸值必须已清掉。
-            final boolean stillOn = DisplayController.isAppImmersiveEnabled(this);
-            final String actual = DisplayController.readPolicyControl(this);
-            if (stillOn || DisplayController.containsImmersiveFull(actual)) {
-                toastLong("关闭未生效！app_immersive_enabled=" + stillOn
-                        + "，policy_control=" + DisplayController.describePolicyControl(actual));
+            if (!DisplayController.isGlobalImmersiveEnabled(this)) {
+                toastLong("全局沉浸未生效！policy_control="
+                        + DisplayController.describePolicyControl(
+                                DisplayController.readPolicyControl(this)));
+                refreshImmersive();
+                return;
+            }
+            toast("已开启全局沉浸（助手自身已排除）");
+            refreshImmersive();
+            // 延迟复核：厂商可能晚一步回写 policy_control
+            handler.postDelayed(() -> {
+                if (!DisplayController.isGlobalImmersiveEnabled(this)) {
+                    toastLong("全局沉浸已被系统覆盖：policy_control="
+                            + DisplayController.describePolicyControl(
+                                    DisplayController.readPolicyControl(this)));
+                }
+                refreshImmersive();
+            }, BRIGHTNESS_RECHECK_DELAY_MS);
+        });
+    }
+
+    private void doDisableGlobalImmersive(final String okMessage) {
+        DisplayController.disableGlobalImmersive(this, success -> {
+            if (!success) {
+                toast("关闭全局沉浸失败（权限不足？）");
+            } else if (DisplayController.isGlobalImmersiveEnabled(this)) {
+                toastLong("关闭全局沉浸未生效！policy_control="
+                        + DisplayController.describePolicyControl(
+                                DisplayController.readPolicyControl(this)));
             } else {
                 toast(okMessage);
             }
             refreshImmersive();
         });
+    }
+
+    /** 「全部关闭并恢复」：本 App + 全局沉浸一起关，policy_control 恢复原值（紧急出口）。 */
+    private void onImmersiveRestoreClicked() {
+        DisplayController.restorePolicyControl(this, appSuccess ->
+                DisplayController.disableGlobalImmersive(this, globalSuccess -> {
+                    final boolean appOn = DisplayController.isAppImmersiveEnabled(this);
+                    final boolean globalOn = DisplayController.isGlobalImmersiveEnabled(this);
+                    if (!appSuccess || !globalSuccess || appOn || globalOn) {
+                        toastLong("全部关闭未完全生效：本App=" + appOn + "，全局=" + globalOn
+                                + "，policy_control=" + DisplayController.describePolicyControl(
+                                        DisplayController.readPolicyControl(this)));
+                    } else {
+                        toast("已全部关闭并恢复系统栏");
+                    }
+                    applyImmersiveFullscreen();
+                    refreshImmersive();
+                }));
     }
 
     // =====================================================================

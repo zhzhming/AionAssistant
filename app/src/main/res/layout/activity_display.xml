@@ -99,6 +99,31 @@
                     android:textColor="@color/ios_text"
                     android:textSize="19sp"
                     android:textStyle="bold" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="本 App 沉浸：只在本助手内全屏，退出自动恢复。全局沉浸：所有 App 都隐藏系统栏（助手自身除外，开关够得着）。"
+                android:textColor="@color/ios_subtext"
+                android:textSize="15sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="本 App 沉浸"
+                    android:textColor="@color/ios_text"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tv_immersive_state"
@@ -110,11 +135,37 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="全局沉浸（所有 App）"
+                    android:textColor="@color/ios_text"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_global_immersive_state"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="读取中…"
+                    android:textColor="@color/ios_subtext"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="沉浸模式（全屏）· 开启后从屏幕底部上滑可临时显示状态栏，2 秒后自动隐藏；退出本 App 自动恢复"
+                android:layout_marginTop="6dp"
+                android:text="⚠️ 全局沉浸可能连车机底栏（主页/空调）一起隐藏，上滑未必呼得出。回不来时：长按悬浮球选「关闭全局沉浸」，或回本页点「全部关闭并恢复」。"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
@@ -138,7 +189,7 @@
                 android:textColor="@color/ios_subtext"
                 android:textSize="16sp" />
 
-            <!-- 开启 / 恢复 两个按钮 -->
+            <!-- 本 App 沉浸 / 全局沉浸 / 全部恢复 三个按钮 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -149,15 +200,35 @@
                     android:id="@+id/btn_immersive_toggle"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_weight="2"
+                    android:layout_weight="1"
                     android:background="@drawable/bg_card"
                     android:clickable="true"
                     android:focusable="true"
                     android:foreground="?android:attr/selectableItemBackground"
                     android:gravity="center"
+                    android:minHeight="56dp"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="开启全屏沉浸"
+                    android:text="开启本 App 沉浸"
+                    android:textColor="@color/ios_blue"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btn_global_immersive_toggle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    android:gravity="center"
+                    android:minHeight="56dp"
+                    android:paddingTop="12dp"
+                    android:paddingBottom="12dp"
+                    android:text="开启全局沉浸"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -173,9 +244,10 @@
                     android:focusable="true"
                     android:foreground="?android:attr/selectableItemBackground"
                     android:gravity="center"
+                    android:minHeight="56dp"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="恢复系统栏"
+                    android:text="全部关闭并恢复"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
