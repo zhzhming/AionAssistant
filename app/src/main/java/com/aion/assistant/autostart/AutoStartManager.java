@@ -148,7 +148,26 @@ public final class AutoStartManager {
             new HashSet<>(java.util.Arrays.asList(
                     "android",
                     "com.android.systemui",
-                    SELF_PACKAGE)));
+                    SELF_PACKAGE,
+                    // v0.5.3：自启禁用会强停整个包（forceStopPackage），车机核心服务必须一并保护，
+                    // 否则禁用一次就会把导航/语音/桌面/投屏杀掉，且下次开机也起不来。
+                    // 与后台管理 TaskManager 的白名单保持一致。
+                    "com.autonavi.amapauto", "com.autonavi.amapautp",
+                    "com.desaysv_automotive.svmedia", "com.desay.hicar", "com.desaysv.hicar",
+                    "carlifeapp", "carplayapp", "com.baidu.carlife", "com.baidu.carlifevehicle",
+                    "com.iflytek.autofly.voicecoreservice", "com.iflytek.autofly", "com.iflytek.xiri",
+                    "com.yunpan.appmanage", "com.gj.openfile")));
+
+    /** 车机核心服务的包名前缀：这些包禁止在本模块禁用自启/强停（同上，与后台管理一致）。 */
+    private static final String[] PROTECTED_PREFIXES = {
+            "com.rightware.kanzi",
+            "com.desay",
+            "com.autonavi",
+            "com.iflytek.autofly",
+            "com.yunpan",
+            "com.gj.openfile",
+            "com.baidu.carlife"
+    };
 
     /** 纯静态工具类，禁止实例化 */
     private AutoStartManager() {
@@ -308,6 +327,11 @@ public final class AutoStartManager {
         }
         if (EXTRA_PROTECTED_PACKAGES.contains(packageName)) {
             return true;
+        }
+        for (String prefix : PROTECTED_PREFIXES) {
+            if (packageName.startsWith(prefix)) {
+                return true;
+            }
         }
         // 当前进程的包名（万一以后改了 applicationId 也不会漏掉自己）
         if (context != null && packageName.equals(context.getPackageName())) {
