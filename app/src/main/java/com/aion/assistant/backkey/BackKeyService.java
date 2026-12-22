@@ -12,12 +12,16 @@ import android.app.Service;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Point;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -71,10 +75,10 @@ public class BackKeyService extends Service {
     private static final CharSequence CHANNEL_NAME = "悬浮返回键";
     private static final int NOTIFICATION_ID = 20261222;
 
-    /** 悬浮球直径：默认「中」= 64dp（小=48dp / 中=64dp / 大=84dp） */
-    private static final int BUTTON_SIZE_DP = 64;
-    private static final int SIZE_SMALL_DP = 48;
-    private static final int SIZE_LARGE_DP = 84;
+    /** 悬浮球直径：默认「中」= 72dp（小=56dp / 中=72dp / 大=92dp，车载触控区不低于 56dp） */
+    private static final int BUTTON_SIZE_DP = 72;
+    private static final int SIZE_SMALL_DP = 56;
+    private static final int SIZE_LARGE_DP = 92;
     /** 长按判定时间（ms）：按住超过它弹功能菜单，短按仍执行点击行为 */
     private static final long LONG_PRESS_MS = 500L;
     /** 沉浸 flags（与 ImmersiveBaseActivity 六件套一致，弹窗独立窗口需自己套） */
@@ -88,18 +92,14 @@ public class BackKeyService extends Service {
     private static final int DEFAULT_Y = 600;
     /** 贴右侧时离屏幕边缘的留白：8dp */
     private static final int EDGE_MARGIN_DP = 8;
-    /** 悬浮球背景：白色 95% 不透明（iOS 风白圆钮） */
-    private static final int BUTTON_COLOR = 0xF2FFFFFF;
-    /** 悬浮球描边：淡灰，让白球在浅色底上也看得清 */
-    private static final int BUTTON_STROKE_COLOR = 0x33000000;
-    /** 按钮文字颜色：iOS 蓝 #007AFF（在玻璃球上） */
-    private static final int BUTTON_TEXT_COLOR = 0xFF007AFF;
-    /** 按钮符号：‹（U+2039，iOS 风格 chevron），用 Unicode 转义避免源文件编码问题 */
-    private static final String BACK_SYMBOL = "\u2039";
-    /** 符号字号（sp，v0.3.5 加大） */
-    private static final float SYMBOL_TEXT_SIZE_SP = 38f;
-    /** 按下时的透明度（触摸反馈） */
-    private static final float PRESSED_ALPHA = 0.5f;
+    /** 球体实心语义蓝渐变（深浅桌面都醒目，不再用半透明白玻璃——浅色底上会融化看不见） */
+    private static final int ORB_COLOR_TOP = 0xFF2E9BFF;
+    private static final int ORB_COLOR_BOTTOM = 0xFF0062CC;
+    /** 白色描边 + 深色投影环：双层轮廓保证任意壁纸上都有边界 */
+    private static final int ORB_STROKE_COLOR = 0xFFFFFFFF;
+    private static final int ORB_SHADOW_COLOR = 0x59000000;
+    /** 图标白色粗描边（自绘矢量，不用字符符号） */
+    private static final int ORB_ICON_COLOR = 0xFFFFFFFF;
     /** appops 自动授权命令的最长等待时间（ms） */
     private static final long SHELL_TIMEOUT_MS = 3000L;
     /** 位置未保存过时的哨兵值 */
@@ -526,49 +526,108 @@ public class BackKeyService extends Service {
         viewAdded = false;
     }
 
-    /** 玻璃悬浮按钮：半透明白色玻璃球 + iOS 蓝 ‹ 符号（v0.3.7 按 Minis 风格改玻璃质感） */
+    /** 悬浮球：实心蓝渐变 + 白描边 + 投影环 + 自绘矢量图标（随点击行为变返回/主页/关闭） */
     private View buildButtonView() {
-        TextView view = new TextView(this);
-        int size = currentBallSizePx();
-        view.setBackground(buildOrbBackground());
-        view.setText(BACK_SYMBOL);
-        view.setTextColor(BUTTON_TEXT_COLOR);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, SYMBOL_TEXT_SIZE_SP * size / (float) dp(BUTTON_SIZE_DP));
-        view.setGravity(Gravity.CENTER);
-        view.setIncludeFontPadding(false);
-        view.setTypeface(Typeface.DEFAULT_BOLD);
-        // 阴影（API 21+；overlay 窗口上可能不显示，无副作用）
-        view.setElevation(dp(6));
+        OrbView view = new OrbView(this);
         view.setContentDescription("悬浮返回键");
         return view;
     }
 
     /**
-     * 玻璃质感球背景（v0.3.7，按用户要求「玻璃效果、稍微带点透明」）：
-     *  ① 球体：半透明白色线性渐变（左上 70% 白 → 右下 30% 白）+ 半透明白描边
-     *  ② 左上角高光斑（半透明白）
-     * 叠在任意底色上都有玻璃/毛玻璃的感觉，不再是纯白实心球。
+     * 悬浮球自绘 View：投影环 → 蓝渐变球体 → 白描边 → 高光 → 白色粗线图标。
+     * 图标按点击行为绘制：返回=粗 chevron、回主页=房子、关闭=叉。
+     * 按下缩小、拖动放大，给明确触摸反馈（替代旧的半透明变淡）。
      */
-    private Drawable buildOrbBackground() {
-        final int size = currentBallSizePx();
+    private class OrbView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private boolean pressedVisual = false;
+        private boolean draggingVisual = false;
 
-        GradientDrawable orb = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{0xB8FFFFFF, 0x4DFFFFFF});
-        orb.setShape(GradientDrawable.OVAL);
-        orb.setStroke(Math.max(1, dp(1)), 0x99FFFFFF);
+        OrbView(Context context) {
+            super(context);
+            setElevation(dp(8));
+        }
 
-        GradientDrawable gloss = new GradientDrawable();
-        gloss.setShape(GradientDrawable.OVAL);
-        gloss.setColor(0x66FFFFFF);
+        void setPressedVisual(boolean pressed) {
+            pressedVisual = pressed;
+            applyVisualScale();
+        }
 
-        LayerDrawable layers = new LayerDrawable(new Drawable[]{orb, gloss});
-        int gw = Math.round(size * 0.36f);
-        int gh = Math.round(size * 0.22f);
-        int gx = Math.round(size * 0.22f);
-        int gy = Math.round(size * 0.16f);
-        layers.setLayerInset(1, gx, gy, size - gx - gw, size - gy - gh);
-        return layers;
+        void setDraggingVisual(boolean dragging) {
+            draggingVisual = dragging;
+            applyVisualScale();
+        }
+
+        private void applyVisualScale() {
+            float scale = draggingVisual ? 1.08f : (pressedVisual ? 0.92f : 1.0f);
+            setScaleX(scale);
+            setScaleY(scale);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float shadowInset = dp(3);
+            float r = Math.min(w, h) / 2f - shadowInset;
+
+            // 深色投影环（略下移，浅色桌面上托出轮廓）
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(null);
+            paint.setColor(ORB_SHADOW_COLOR);
+            canvas.drawCircle(cx, cy + dp(2), r, paint);
+
+            // 实心蓝渐变球体
+            paint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
+                    ORB_COLOR_TOP, ORB_COLOR_BOTTOM, Shader.TileMode.CLAMP));
+            canvas.drawCircle(cx, cy, r, paint);
+            paint.setShader(null);
+
+            // 左上高光（保留一点质感，但不再靠透明度）
+            paint.setColor(0x33FFFFFF);
+            canvas.drawOval(new RectF(cx - r * 0.55f, cy - r * 0.78f,
+                    cx + r * 0.15f, cy - r * 0.30f), paint);
+
+            // 白色描边
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2) + 1f);
+            paint.setColor(ORB_STROKE_COLOR);
+            canvas.drawCircle(cx, cy, r - paint.getStrokeWidth() / 2f, paint);
+
+            // 白色粗线图标
+            paint.setColor(ORB_ICON_COLOR);
+            paint.setStrokeWidth(Math.max(dp(4), r * 0.14f));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            int action = BackKeyPrefs.getBallAction(getContext());
+            path.reset();
+            if (action == BackKeyPrefs.ACTION_HOME) {
+                // 房子：屋顶 + 墙体
+                path.moveTo(cx - r * 0.42f, cy + r * 0.05f);
+                path.lineTo(cx, cy - r * 0.40f);
+                path.lineTo(cx + r * 0.42f, cy + r * 0.05f);
+                path.moveTo(cx - r * 0.28f, cy - r * 0.02f);
+                path.lineTo(cx - r * 0.28f, cy + r * 0.38f);
+                path.lineTo(cx + r * 0.28f, cy + r * 0.38f);
+                path.lineTo(cx + r * 0.28f, cy - r * 0.02f);
+            } else if (action == BackKeyPrefs.ACTION_CLOSE) {
+                float d = r * 0.30f;
+                path.moveTo(cx - d, cy - d);
+                path.lineTo(cx + d, cy + d);
+                path.moveTo(cx + d, cy - d);
+                path.lineTo(cx - d, cy + d);
+            } else {
+                // 返回：粗 chevron，略左偏补偿视觉重心
+                path.moveTo(cx + r * 0.22f, cy - r * 0.42f);
+                path.lineTo(cx - r * 0.24f, cy);
+                path.lineTo(cx + r * 0.22f, cy + r * 0.42f);
+            }
+            canvas.drawPath(path, paint);
+        }
     }
 
     /** 启动呼吸动效（悬浮球轻微放大缩小循环） */
@@ -631,7 +690,7 @@ public class BackKeyService extends Service {
                     startY = layoutParams.y;
                     dragging = false;
                     longPressed = false;
-                    v.setAlpha(PRESSED_ALPHA);
+                    if (v instanceof OrbView) ((OrbView) v).setPressedVisual(true);
                     // 长按定时：500ms 后弹功能菜单；拖动/抬起会撤销
                     mainHandler.removeCallbacks(longPressRunnable);
                     mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS);
@@ -644,6 +703,7 @@ public class BackKeyService extends Service {
                             && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
                         // 位移超过系统滑动阈值才算拖动：取消了长按判定，也取消点击
                         dragging = true;
+                        if (v instanceof OrbView) ((OrbView) v).setDraggingVisual(true);
                         mainHandler.removeCallbacks(longPressRunnable);
                     }
                     if (dragging) {
@@ -656,15 +716,17 @@ public class BackKeyService extends Service {
                 }
 
                 case MotionEvent.ACTION_UP:
-                    v.setAlpha(1.0f);
+                    if (v instanceof OrbView) {
+                        ((OrbView) v).setPressedVisual(false);
+                        ((OrbView) v).setDraggingVisual(false);
+                    }
                     mainHandler.removeCallbacks(longPressRunnable);
                     if (longPressed) {
                         // 长按已在定时里弹过菜单，抬起什么都不做
                         longPressed = false;
                     } else if (dragging) {
-                        // 只是拖动：记住位置，下次启动服务时复原，不触发点击行为
-                        BackKeyPrefs.savePosition(BackKeyService.this,
-                                layoutParams.x, layoutParams.y);
+                        // 拖放松手：吸附到最近的左右边缘（整球可见不半藏，桌面上好找），再保存位置
+                        snapToNearestEdge();
                         Log.i(TAG, "drag end: x=" + layoutParams.x + " y=" + layoutParams.y);
                     } else if (destroyed) {
                         Log.w(TAG, "service destroyed, skip click action");
@@ -676,7 +738,10 @@ public class BackKeyService extends Service {
                     return true;
 
                 case MotionEvent.ACTION_CANCEL:
-                    v.setAlpha(1.0f);
+                    if (v instanceof OrbView) {
+                        ((OrbView) v).setPressedVisual(false);
+                        ((OrbView) v).setDraggingVisual(false);
+                    }
                     mainHandler.removeCallbacks(longPressRunnable);
                     dragging = false;
                     longPressed = false;
@@ -696,7 +761,7 @@ public class BackKeyService extends Service {
                 return;
             }
             longPressed = true;
-            floatingView.setAlpha(1.0f);
+            if (floatingView instanceof OrbView) ((OrbView) floatingView).setPressedVisual(false);
             showFunctionMenu();
         }
     };
@@ -871,6 +936,7 @@ public class BackKeyService extends Service {
         RelativeLayout row = new RelativeLayout(this);
         int padding = dp(14);
         row.setPadding(padding, padding, padding, padding);
+        row.setMinimumHeight(dp(64));
         row.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -898,8 +964,16 @@ public class BackKeyService extends Service {
         Button button = new Button(this);
         button.setId(android.R.id.button1);
         button.setText(menuValueLabel(index));
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         button.setAllCaps(false);
+        button.setMinHeight(dp(48));
+        GradientDrawable pill = new GradientDrawable();
+        pill.setShape(GradientDrawable.RECTANGLE);
+        pill.setCornerRadius(dp(999));
+        pill.setColor(0x1A007AFF);
+        button.setBackground(pill);
+        button.setTextColor(0xFF007AFF);
+        button.setPadding(dp(18), dp(8), dp(18), dp(8));
         button.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -954,6 +1028,7 @@ public class BackKeyService extends Service {
                     next = BackKeyPrefs.ACTION_BACK;
                 }
                 BackKeyPrefs.setBallAction(this, next);
+                if (floatingView != null) floatingView.invalidate();
                 toast = "点一下：" + actionLabel();
                 break;
             }
@@ -1006,12 +1081,7 @@ public class BackKeyService extends Service {
         int size = currentBallSizePx();
         layoutParams.width = size;
         layoutParams.height = size;
-        if (floatingView instanceof TextView) {
-            TextView tv = (TextView) floatingView;
-            tv.setBackground(buildOrbBackground());
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP,
-                    SYMBOL_TEXT_SIZE_SP * size / (float) dp(BUTTON_SIZE_DP));
-        }
+        floatingView.invalidate();
         clampToScreen(layoutParams, screenSize());
         safeUpdateLayout();
         Log.i(TAG, "size changed: " + size + "px");
@@ -1030,6 +1100,36 @@ public class BackKeyService extends Service {
         safeUpdateLayout();
         BackKeyPrefs.savePosition(this, layoutParams.x, layoutParams.y);
         Log.i(TAG, "side changed: x=" + layoutParams.x);
+    }
+
+    /** 拖放松手吸附最近边缘：动画滑到左/右贴边位，整球保留可见（不半藏），同步贴边偏好并保存位置 */
+    private void snapToNearestEdge() {
+        if (layoutParams == null) {
+            return;
+        }
+        Point screen = screenSize();
+        boolean toLeft = layoutParams.x + layoutParams.width / 2 < screen.x / 2;
+        final int targetX = toLeft ? dp(EDGE_MARGIN_DP)
+                : Math.max(0, screen.x - layoutParams.width - dp(EDGE_MARGIN_DP));
+        BackKeyPrefs.setBallSide(this, toLeft ? BackKeyPrefs.SIDE_LEFT : BackKeyPrefs.SIDE_RIGHT);
+        final int startX = layoutParams.x;
+        if (startX == targetX) {
+            BackKeyPrefs.savePosition(this, layoutParams.x, layoutParams.y);
+            return;
+        }
+        ValueAnimator animator = ValueAnimator.ofInt(startX, targetX);
+        animator.setDuration(180L);
+        animator.addUpdateListener(animation -> {
+            if (layoutParams == null || destroyed) {
+                return;
+            }
+            layoutParams.x = (int) animation.getAnimatedValue();
+            safeUpdateLayout();
+            if (layoutParams.x == targetX) {
+                BackKeyPrefs.savePosition(BackKeyService.this, layoutParams.x, layoutParams.y);
+            }
+        });
+        animator.start();
     }
 
     /**
