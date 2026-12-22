@@ -844,6 +844,12 @@ public final class AutoStartManager {
         if (group.kind == KIND_BOOT && !enabled && okCount > 0) {
             forceStopped = forceStopPackage(appContext, group.packageName);
         }
+        // 重新允许自启时解除强停留下的 stopped 状态，否则开关开了开机也不会被拉起，
+        // 用户还得手动打开一次；清不掉时在提示里明说（见下方 extra）。
+        boolean stoppedCleared = false;
+        if (group.kind == KIND_BOOT && enabled && okCount > 0) {
+            stoppedCleared = clearStoppedState(group.packageName);
+        }
 
         // ---- 4) 汇总提示 ----
         final String action = (group.kind == KIND_BOOT)
@@ -853,8 +859,12 @@ public final class AutoStartManager {
             String extra = "";
             if (group.kind == KIND_BOOT) {
                 // 文案说人话：不叫「接收器」，叫「开机启动项」（和页面导语保持一致）
-                extra = "（" + okCount + " 个开机启动项"
-                        + (forceStopped ? "，已强停该应用" : "") + "）";
+                extra = "（" + okCount + " 个自启触发项"
+                        + (forceStopped ? "，已强停该应用" : "")
+                        + (enabled ? (stoppedCleared
+                                ? "，已解除强停状态，下次开机可自动启动"
+                                : "，请手动打开一次该应用，下次开机才能自动启动") : "")
+                        + "）";
             } else if (okCount > 1) {
                 extra = "（" + okCount + " 个桌面图标）";
             }
@@ -928,6 +938,27 @@ public final class AutoStartManager {
     }
 
     /**
+     * 解除强停留下的 stopped 状态（反射 IPackageManager.setPackageStoppedState，
+     * platform 签名 uid1000 可用）。stopped 的包收不到开机广播，开关恢复了也不会自启，
+     * 必须清掉或由用户手动打开一次。失败返回 false，由调用方在文案里明示手动打开。
+     */
+    private static boolean clearStoppedState(String pkg) {
+        try {
+            Class<?> sm = Class.forName("android.os.ServiceManager");
+            Object binder = sm.getMethod("getService", String.class).invoke(null, "package");
+            Class<?> stub = Class.forName("android.content.pm.IPackageManager$Stub");
+            Object pm = stub.getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
+            pm.getClass().getMethod("setPackageStoppedState", String.class, boolean.class, int.class)
+                    .invoke(pm, pkg, false, 0);
+            Log.i(TAG, "clearStoppedState ok: " + pkg);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "clearStoppedState failed for " + pkg + ": " + t);
+            return false;
+        }
+    }
+
+    /**
      * shell 兜底：{@code pm disable <pkg/cls>} / {@code pm enable <pkg/cls>}。
      *
      * <p>用 exitValue 轮询 + 超时强杀的方式等待，避免没有任何超时保护的 waitFor 把后台线程挂死。</p>
@@ -988,6 +1019,7 @@ public final class AutoStartManager {
         int restored = 0;
         int failed = 0;
         int dropped = 0;
+        final Set<String> restoredBootPkgs = new HashSet<>();
 
         for (int kind = KIND_BOOT; kind <= KIND_LAUNCHER; kind++) {
             final Map<String, Integer> snapshot = readSnapshot(appContext, kind);
@@ -1013,6 +1045,9 @@ public final class AutoStartManager {
                 if (applySetting(pm, cn, original.intValue())) {
                     handled.add(key);
                     restored++;
+                    if (kind == KIND_BOOT) {
+                        restoredBootPkgs.add(cn.getPackageName());
+                    }
                 } else {
                     failed++;                   // 保留条目，下次还能重试
                     Log.w(TAG, "恢复失败：" + key + " -> " + describeSetting(original.intValue()));
@@ -1029,8 +1064,19 @@ public final class AutoStartManager {
         if (restored == 0 && failed == 0) {
             return OpResult.fail("没有需要恢复的组件（本页尚未做过改动）");
         }
+        // 恢复自启的包解除强停 stopped 状态，清不掉的点名提示手动打开一次
+        final List<String> needManualOpen = new ArrayList<>();
+        for (String pkg : restoredBootPkgs) {
+            if (!clearStoppedState(pkg)) {
+                needManualOpen.add(pkg);
+            }
+        }
         final StringBuilder sb = new StringBuilder();
         sb.append("已恢复 ").append(restored).append(" 个组件的原始状态");
+        if (!needManualOpen.isEmpty()) {
+            sb.append("；以下应用请手动打开一次，下次开机才能自动启动：")
+                    .append(android.text.TextUtils.join("、", needManualOpen));
+        }
         if (failed > 0) {
             sb.append("，失败 ").append(failed).append(" 个");
         }
