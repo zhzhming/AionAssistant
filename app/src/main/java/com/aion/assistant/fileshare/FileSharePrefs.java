@@ -160,7 +160,7 @@ public final class FileSharePrefs {
         }
     }
 
-    // ---- 访问日志：JSON 数组字符串，最近 20 条（新的排在最前面） ----
+    // ---- 访问日志：JSON 数组字符串，最近 20 条（新的排在最后面） ----
 
     /** 读取当前日志，无日志时返回空数组 */
     public static JSONArray getLog(Context context) {
@@ -203,11 +203,12 @@ public final class FileSharePrefs {
         }
     }
 
-    /** 只保留前 MAX_LOG_ENTRIES 条；JSONArray 没有 remove，重建一个数组 */
+    /** 只保留最后 MAX_LOG_ENTRIES 条（新的追加在数组尾，取尾部即最新）；JSONArray 没有 remove，重建一个数组。修6 */
     private static JSONArray trim(JSONArray src) {
         JSONArray result = new JSONArray();
-        int count = Math.min(src.length(), MAX_LOG_ENTRIES);
-        for (int i = 0; i < count; i++) {
+        int count = src.length();
+        int start = Math.max(0, count - MAX_LOG_ENTRIES);
+        for (int i = start; i < count; i++) {
             try {
                 result.put(src.get(i));
             } catch (JSONException ignored) {

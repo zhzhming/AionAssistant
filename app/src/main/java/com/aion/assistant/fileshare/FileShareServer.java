@@ -81,6 +81,8 @@ public final class FileShareServer {
     private static final int MAX_FAILED_PER_IP = 5;             // M2
     private static final long IP_BAN_DURATION_MS = 60L * 1000L; // M2
     private static final long GLOBAL_BACKOFF_BASE_MS = 500L;    // M2
+    // 修4：全局失败计数的衰减窗口 —— 超过 10 分钟无新失败则清零，避免永久退避锁死。
+    private static final long GLOBAL_BACKOFF_DECAY_MS = 10L * 60L * 1000L;
 
     private final File rootDir;
     private final String rootCanonical;
@@ -146,6 +148,10 @@ public final class FileShareServer {
     public void start(int port) throws IOException {
         if (port < 1 || port > 65535) {
             throw new IOException("invalid port: " + port);
+        }
+        // 修3：首次开启时共享根目录可能不存在，确保 mkdirs，失败明确抛 IOException。
+        if (!rootDir.exists() && !rootDir.mkdirs() && !rootDir.isDirectory()) {
+            throw new IOException("cannot create root dir: " + rootDir.getAbsolutePath());
         }
         synchronized (lifecycleLock) {
             if (!started.compareAndSet(false, true)) {
@@ -480,25 +486,35 @@ public final class FileShareServer {
     /** M2：全局失败指数退避 —— 全局失败越多，所有来源统一最短请求间隔越大。 */
     private String globalBackoffDecision(String clientIp) {
         synchronized (authLock) {
+            // 修4：窗口衰减 —— 距最近一次全局失败超过 10 分钟，清零计数与退避表，
+            // 主人自己输错 PIN 后等 10 分钟即可恢复，不再被永久锁死。
+            long nowCheck = System.currentTimeMillis();
+            if (globalFailures > 0 && lastGlobalFailureAt > 0L
+                    && nowCheck - lastGlobalFailureAt > GLOBAL_BACKOFF_DECAY_MS) {
+                globalFailures = 0;
+                lastGlobalFailureAt = 0L;
+                globalRetryAfter.clear();
+            }
             int failures = globalFailures;
             if (failures < 5) {
                 return null;
             }
-            long now = System.currentTimeMillis();
+            // 修4：窗口衰减清零后只需重算 now（下方按新 now 计算退避）。
+            nowCheck = System.currentTimeMillis();
             Long until = globalRetryAfter.get(clientIp);
-            if (until != null && now < until.longValue()) {
+            if (until != null && nowCheck < until.longValue()) {
                 return "retry-after";
             }
             // 指数退避：500ms * 2^(min(failures-5, 10))，上限约 512s。
             int exponent = Math.min(failures - 5, 10);
             long backoff = GLOBAL_BACKOFF_BASE_MS << exponent;
-            long next = now + backoff;
+            long next = nowCheck + backoff;
             globalRetryAfter.put(clientIp, Long.valueOf(next));
             // 清理过期表项，防止长期运行内存增长。
             if (globalRetryAfter.size() > 256) {
                 List<String> dead = new ArrayList<String>();
                 for (Map.Entry<String, Long> e : globalRetryAfter.entrySet()) {
-                    if (e.getValue().longValue() <= now) {
+                    if (e.getValue().longValue() <= nowCheck) {
                         dead.add(e.getKey());
                     }
                 }
@@ -688,7 +704,8 @@ public final class FileShareServer {
         return s.toLowerCase(Locale.US);
     }
 
-    /** M3：Host 用于 CSRF 比对，规范化为不含端口的主机名。 */
+    /** M3：Host 用于 CSRF 比对，规范化为不含端口的主机名。
+     *  非阻塞观察：normalizeHost 忽略端口，靠 X-Aion-CSRF 自定义头兜底，此处不改逻辑。 */
     private static String normalizeHostForCompare(String value) {
         return normalizeHost(value);
     }
@@ -740,8 +757,16 @@ public final class FileShareServer {
         sb.append("<p>目录: ").append(html(raw == null ? "" : raw)).append("</p>");
         try {
             String relative = dir.getCanonicalPath().substring(rootCanonical.length());
-            if (relative.length() > 0) {
-                sb.append("<p><a href=\"/?path=").append(html(urlEncode(relative.substring(1))))
+            // 修2：relative 形如 "/sub/a"，上级为 "/sub"；根（相对路径为空或 "/"）不显示上级链接。
+            // 原实现把当前目录自身当作 parent，导致 ".. (上级)" 指回自己。
+            String parent = null;
+            if (relative.length() > 1) {
+                int lastSlash = Math.max(relative.lastIndexOf('/'), relative.lastIndexOf('\\'));
+                parent = lastSlash <= 0 ? "" : relative.substring(0, lastSlash);
+            }
+            if (parent != null) {
+                sb.append("<p><a href=\"/?path=")
+                        .append(html(urlEncode(parent.startsWith("/") || parent.startsWith("\\") ? parent.substring(1) : parent)))
                         .append("\">.. (上级)</a></p>");
             }
         } catch (IOException e) {
@@ -751,7 +776,7 @@ public final class FileShareServer {
         SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
         for (File child : entries) {
             String name = child.getName();
-            String shown = html(name) + (isSymlink(child) ? " (链接)" : "");
+            String shown = html(name) + (isSymlink(child) && !isInsideRootQuiet(child) ? " (链接)" : "");
             String childPath = relativePath(child);
             String encoded = urlEncode(childPath);
             sb.append("<li>");
@@ -1109,11 +1134,9 @@ public final class FileShareServer {
                     carryLen = total;
                 }
             }
-            // 无结束 boundary 的畸形请求：仅写出安全范围内的残留字节，不写任何 boundary 字节。
-            if (carryLen > 0) {
-                fos.write(carry, 0, carryLen);
-            }
-            return new MultipartResult(fileName);
+            // 无结束 boundary 的畸形请求（读到 EOF）：返回 null 拒绝，不让截断文件落盘。
+            // （保留结构性注释）仅写出安全范围内的残留字节，不写任何 boundary 字节。
+            return null;
         } finally {
             closeQuietly(fos);
         }
@@ -1211,6 +1234,18 @@ public final class FileShareServer {
             writeResponse(out, 403, "Forbidden", null, text("Forbidden"), "text/plain; charset=utf-8");
             return;
         }
+        // 修1：根目录禁止删除 —— 空 path、"."、".." 解析到 canonical root 一律 403。
+        try {
+            if (isInsideRoot(file.getCanonicalPath())
+                    && new File(rootCanonical).getCanonicalPath().equals(file.getCanonicalPath())) {
+                writeResponse(out, 403, "Forbidden", null, text("Cannot delete root directory"),
+                        "text/plain; charset=utf-8");
+                return;
+            }
+        } catch (IOException e) {
+            writeResponse(out, 403, "Forbidden", null, text("Forbidden"), "text/plain; charset=utf-8");
+            return;
+        }
         if (!file.exists()) {
             writeResponse(out, 404, "Not Found", null, text("Not Found"), "text/plain; charset=utf-8");
             return;
@@ -1239,15 +1274,38 @@ public final class FileShareServer {
         }
         drainBody(in, headers, clientIp);
         File from = resolveFile(param(params, "from"));
+
+        // 修1：源为根目录时禁止重命名（空 path / "." / ".." 解析到 root 一律 403）。
+        try {
+            if (from != null && isInsideRoot(from.getCanonicalPath())
+                    && new File(rootCanonical).getCanonicalPath().equals(from.getCanonicalPath())) {
+                writeResponse(out, 403, "Forbidden", null, text("Cannot rename root directory"),
+                        "text/plain; charset=utf-8");
+                return;
+            }
+        } catch (IOException e) {
+            writeResponse(out, 403, "Forbidden", null, text("Forbidden"), "text/plain; charset=utf-8");
+            return;
+        }
         String toRaw = param(params, "to");
-        File to = resolveFile(toRaw);
-        if (from == null || to == null) {
+        if (from == null || toRaw == null) {
             writeResponse(out, 403, "Forbidden", null, text("Forbidden"), "text/plain; charset=utf-8");
             return;
         }
         String safeName = sanitizeFileName(toRaw);
         if (safeName == null) {
             writeResponse(out, 400, "Bad Request", null, text("Invalid target name"), "text/plain; charset=utf-8");
+            return;
+        }
+        // 修5：目标 = from 的同目录 + 净化后的文件名，canonical 白名单校验确保仍在 root 内。
+        File to = new File(from.getParentFile(), safeName);
+        try {
+            if (!isInsideRoot(to.getCanonicalPath())) {
+                writeResponse(out, 403, "Forbidden", null, text("Forbidden"), "text/plain; charset=utf-8");
+                return;
+            }
+        } catch (IOException e) {
+            writeResponse(out, 403, "Forbidden", null, text("Forbidden"), "text/plain; charset=utf-8");
             return;
         }
         if (!from.exists()) {
@@ -1352,9 +1410,20 @@ public final class FileShareServer {
         return f;
     }
 
+    /** 非阻塞观察：只标注 canonical 越界的链接；/sdcard fuse 软链仍在 root 内，不误标。 */
+    private boolean isInsideRootQuiet(File file) {
+        try {
+            return !isInsideRoot(file.getCanonicalPath());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private boolean isInsideRoot(String canonical) throws IOException {
+        // 非阻塞观察：Android /sdcard 是 fuse 软链导致 root 直接子项 canonical 与 absolute 不一致，
+        // 这里以 canonical 是否仍落在 root 内为白名单，显示层据此避免误标"(链接)"。
         String normalizedRoot = new File(rootCanonical).getCanonicalPath();
-        return canonical.equals(normalizedRoot) || canonical.startsWith(normalizedRoot + File.separator);
+        return normalizedRoot.equals(canonical) || canonical.startsWith(normalizedRoot + File.separator);
     }
 
     private static boolean isAbsoluteInjection(String s) {

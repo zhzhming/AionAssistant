@@ -54,6 +54,8 @@ public class FileShareService extends Service {
 
     private FileShareServer server;
     private PowerManager.WakeLock wakeLock;
+    /** 并发传输引用计数：每对 start/end 加减，计数归零才真正 release。 */
+    private int wakeLockRefCount = 0;
     /** 后台启动线程引用，onDestroy 时可判断状态 */
     private Thread serverThread;
     /** 服务是否已销毁：防止后台线程在销毁后才 start server */
@@ -136,12 +138,12 @@ public class FileShareService extends Service {
      * 若直接换成新数组，UI 显示新 PIN 而服务端仍校验旧 PIN。
      */
     public static void rotatePin() {
+        // 服务关闭时不生成 PIN，避免关着也显示新 PIN（服务停止时 sPin 被清空）。
         if (sPin == null) {
-            sPin = newPin();
-        } else {
-            for (int i = 0; i < sPin.length; i++) {
-                sPin[i] = (char) (48 + PIN_RANDOM.nextInt(10)); // 48 = ASCII 0
-            }
+            return;
+        }
+        for (int i = 0; i < sPin.length; i++) {
+            sPin[i] = (char) (48 + PIN_RANDOM.nextInt(10)); // 48 = ASCII 0
         }
         Log.i(TAG, "PIN rotated");
     }
@@ -274,30 +276,37 @@ public class FileShareService extends Service {
         }
     }
 
-    /** M7：仅传输期间持 PARTIAL_WAKE_LOCK，5 分钟超时兜底 */
+    /** M7：仅传输期间持 PARTIAL_WAKE_LOCK，5 分钟超时兜底；引用计数并发安全。 */
     private synchronized void acquireWakeLock() {
+        wakeLockRefCount++;
         if (wakeLock == null) {
             return;
         }
         try {
             if (!wakeLock.isHeld()) {
                 wakeLock.acquire(WAKELOCK_TIMEOUT_MS);
-                Log.i(TAG, "WakeLock acquired");
+                Log.i(TAG, "WakeLock acquired (refs=" + wakeLockRefCount + ")");
             }
         } catch (Throwable t) {
             Log.w(TAG, "WakeLock acquire failed: " + t);
         }
     }
 
-    /** M7：传输结束必须释放；用 isHeld 判断 + try/finally 保证不漏 */
+    /** M7：传输结束必须释放；只有最后一个传输结束（计数归零）才 release。 */
     private synchronized void releaseWakeLock() {
+        if (wakeLockRefCount > 0) {
+            wakeLockRefCount--;
+        }
+        if (wakeLockRefCount > 0) {
+            return; // 还有其它传输进行中，保持锁。
+        }
         if (wakeLock == null) {
             return;
         }
         try {
             if (wakeLock.isHeld()) {
                 wakeLock.release();
-                Log.i(TAG, "WakeLock released");
+                Log.i(TAG, "WakeLock released (refs=0)");
             }
         } catch (Throwable t) {
             Log.w(TAG, "WakeLock release failed: " + t);
@@ -324,7 +333,12 @@ public class FileShareService extends Service {
         }
         // M7：释放 WakeLock（finally 保底）
         try {
-            releaseWakeLock();
+            wakeLockRefCount = 0;
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "WakeLock force release failed: " + t);
         } finally {
             wakeLock = null;
         }
