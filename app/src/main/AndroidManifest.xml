@@ -127,6 +127,12 @@
             android:label="Shell 终端"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 开发调试页：默认隐藏入口，仅长按触发，仅供开发者使用 -->
+        <activity
+            android:name=".ui.DevActivity"
+            android:exported="false"
+            android:label="开发调试" />
+
         <!-- 本地商店：内置离线应用清单 + 下载安装（清单暂空，保留入口） -->
         <activity
             android:name=".ui.StoreActivity"

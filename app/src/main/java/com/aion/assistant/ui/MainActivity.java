@@ -8,7 +8,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -78,6 +80,21 @@ public class MainActivity extends ImmersiveBaseActivity {
         applyImmersiveFullscreen();
 
         tvHeaderStatus = findViewById(R.id.tv_header_status);
+        // 开发调试页隐藏入口：长按顶部 ADB 状态胶囊 5 秒（不进可见按钮列表，防误触）
+        View devTrigger = findViewById(R.id.tv_header_status);
+        if (devTrigger != null) {
+            final Handler devHandler = new Handler();
+            final Runnable devOpen = () -> startActivity(new Intent(this, DevActivity.class));
+            devTrigger.setOnTouchListener((v, event) -> {
+                if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                    devHandler.postDelayed(devOpen, 5000L);
+                } else if (event.getAction() == MotionEvent.ACTION_UP
+                        || event.getAction() == MotionEvent.ACTION_CANCEL) {
+                    devHandler.removeCallbacks(devOpen);
+                }
+                return false; // 不拦截原有点击
+            });
+        }
         tvAdbSummary = findViewById(R.id.tv_adb_summary);
 
         // 底部导航栏：返回键 / Home 键（像正常 App 的导航栏）
