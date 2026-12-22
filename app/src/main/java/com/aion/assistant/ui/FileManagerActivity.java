@@ -164,7 +164,7 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
             TextView empty = new TextView(this);
             empty.setText("未检测到可用网络地址，请连接 Wi-Fi 或局域网后重试");
             empty.setTextColor(ThemeManager.palette(this).sub);
-            empty.setTextSize(15f);
+            empty.setTextSize(17f);
             llUrls.addView(empty);
             return;
         }
@@ -177,7 +177,7 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
             row.setText(url);
             ThemeManager.Palette pal = ThemeManager.palette(this);
             row.setTextColor(pal.accent);
-            row.setTextSize(17f);
+            row.setTextSize(19f);
             GradientDrawable card = new GradientDrawable();
             card.setColor(pal.card);
             card.setCornerRadius(dp(16));

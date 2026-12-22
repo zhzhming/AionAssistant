@@ -36,7 +36,7 @@
             android:paddingBottom="8dp"
             android:text="‹ 返回"
             android:textColor="@color/ios_blue"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
 
         <TextView
             android:layout_width="0dp"
@@ -59,7 +59,7 @@
             android:paddingBottom="8dp"
             android:text="未授权"
             android:textColor="@color/ios_orange"
-            android:textSize="13sp" />
+            android:textSize="15sp" />
     </LinearLayout>
 
     <!-- ==================== 说明文字 ==================== -->
@@ -69,7 +69,7 @@
         android:layout_marginTop="10dp"
         android:text="读取车机当前播放的音乐信息（来自各音乐 App 的 MediaSession）。需要「通知使用权」才能读取，授权后回到本页会自动刷新。"
         android:textColor="@color/ios_subtext"
-        android:textSize="13sp" />
+        android:textSize="15sp" />
 
     <!-- ==================== 内容区（可滚动） ==================== -->
     <ScrollView
@@ -104,7 +104,7 @@
                     android:layout_height="wrap_content"
                     android:text="当前播放"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="12sp" />
+                    android:textSize="14sp" />
 
                 <!-- 歌曲名 -->
                 <TextView
@@ -129,7 +129,7 @@
                     android:maxLines="1"
                     android:text="未知歌手"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="16sp" />
+                    android:textSize="18sp" />
 
                 <!-- 分隔线 -->
                 <View
@@ -151,7 +151,7 @@
                         android:layout_height="wrap_content"
                         android:text="专辑"
                         android:textColor="@color/ios_subtext"
-                        android:textSize="13sp" />
+                        android:textSize="15sp" />
 
                     <TextView
                         android:id="@+id/tv_song_album"
@@ -162,7 +162,7 @@
                         android:maxLines="2"
                         android:text="—"
                         android:textColor="@color/ios_text"
-                        android:textSize="14sp" />
+                        android:textSize="16sp" />
                 </LinearLayout>
 
                 <!-- 来源 App 包名 -->
@@ -178,7 +178,7 @@
                         android:layout_height="wrap_content"
                         android:text="来源"
                         android:textColor="@color/ios_subtext"
-                        android:textSize="13sp" />
+                        android:textSize="15sp" />
 
                     <TextView
                         android:id="@+id/tv_package"
@@ -189,7 +189,7 @@
                         android:maxLines="1"
                         android:text="—"
                         android:textColor="@color/ios_text"
-                        android:textSize="13sp"
+                        android:textSize="15sp"
                         android:typeface="monospace" />
                 </LinearLayout>
 
@@ -206,7 +206,7 @@
                         android:layout_height="wrap_content"
                         android:text="状态"
                         android:textColor="@color/ios_subtext"
-                        android:textSize="13sp" />
+                        android:textSize="15sp" />
 
                     <TextView
                         android:id="@+id/tv_play_state"
@@ -215,7 +215,7 @@
                         android:layout_weight="1"
                         android:text="—"
                         android:textColor="@color/ios_text"
-                        android:textSize="14sp" />
+                        android:textSize="16sp" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -233,7 +233,7 @@
                 android:paddingBottom="28dp"
                 android:text="暂无播放"
                 android:textColor="@color/ios_subtext"
-                android:textSize="14sp" />
+                android:textSize="16sp" />
         </LinearLayout>
     </ScrollView>
 
@@ -252,7 +252,7 @@
             android:backgroundTint="@color/ios_blue"
             android:text="刷新"
             android:textColor="#FFFFFF"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
 
         <Button
             android:id="@+id/btn_grant"
@@ -263,6 +263,6 @@
             android:backgroundTint="@color/ios_orange"
             android:text="去授权通知使用权"
             android:textColor="#FFFFFF"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
     </LinearLayout>
 </LinearLayout>

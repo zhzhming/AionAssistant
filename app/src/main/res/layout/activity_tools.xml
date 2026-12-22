@@ -43,7 +43,7 @@
                 android:paddingBottom="10dp"
                 android:text="‹ 返回"
                 android:textColor="@color/ios_blue"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -67,7 +67,7 @@
                     android:layout_marginTop="4dp"
                     android:text="内存 · 动画 · 旋转 · 屏幕"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="15sp" />
+                    android:textSize="17sp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -93,7 +93,7 @@
                     android:layout_weight="1"
                     android:text="内存"
                     android:textColor="@color/ios_text"
-                    android:textSize="17sp"
+                    android:textSize="19sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -102,7 +102,7 @@
                     android:layout_height="wrap_content"
                     android:text="--%"
                     android:textColor="@color/ios_green"
-                    android:textSize="17sp"
+                    android:textSize="19sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -124,7 +124,7 @@
                 android:layout_marginTop="12dp"
                 android:text="读取中…"
                 android:textColor="@color/ios_text"
-                android:textSize="15sp" />
+                android:textSize="17sp" />
 
             <TextView
                 android:id="@+id/tv_process_count"
@@ -133,7 +133,7 @@
                 android:layout_marginTop="6dp"
                 android:text="运行进程：读取中…"
                 android:textColor="@color/ios_subtext"
-                android:textSize="14sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/btn_clean"
@@ -149,7 +149,7 @@
                 android:paddingBottom="12dp"
                 android:text="清理后台"
                 android:textColor="@color/ios_blue"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -168,7 +168,7 @@
                 android:layout_height="wrap_content"
                 android:text="系统动画速度"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -177,7 +177,7 @@
                 android:layout_marginTop="4dp"
                 android:text="写入系统全局倍率，立即生效（需要 WRITE_SECURE_SETTINGS）"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
 
             <!-- 窗口动画 -->
             <LinearLayout
@@ -193,7 +193,7 @@
                     android:layout_weight="1"
                     android:text="窗口动画（window_animation_scale）"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
 
                 <TextView
                     android:id="@+id/tv_scale_window"
@@ -201,7 +201,7 @@
                     android:layout_height="wrap_content"
                     android:text="--"
                     android:textColor="@color/ios_text"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -219,7 +219,7 @@
                     android:layout_weight="1"
                     android:text="过渡动画（transition_animation_scale）"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
 
                 <TextView
                     android:id="@+id/tv_scale_transition"
@@ -227,7 +227,7 @@
                     android:layout_height="wrap_content"
                     android:text="--"
                     android:textColor="@color/ios_text"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -245,7 +245,7 @@
                     android:layout_weight="1"
                     android:text="动画时长（animator_duration_scale）"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
 
                 <TextView
                     android:id="@+id/tv_scale_animator"
@@ -253,7 +253,7 @@
                     android:layout_height="wrap_content"
                     android:text="--"
                     android:textColor="@color/ios_text"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -278,7 +278,7 @@
                     android:paddingBottom="12dp"
                     android:text="关闭 0x"
                     android:textColor="@color/ios_blue"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -296,7 +296,7 @@
                     android:paddingBottom="12dp"
                     android:text="0.5x"
                     android:textColor="@color/ios_blue"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -314,7 +314,7 @@
                     android:paddingBottom="12dp"
                     android:text="1x"
                     android:textColor="@color/ios_blue"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -332,7 +332,7 @@
                     android:paddingBottom="12dp"
                     android:text="1.5x"
                     android:textColor="@color/ios_blue"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
@@ -352,7 +352,7 @@
                 android:layout_height="wrap_content"
                 android:text="屏幕自动旋转"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -362,7 +362,7 @@
                 android:layout_marginTop="12dp"
                 android:text="自动旋转：读取中…"
                 android:textColor="@color/ios_text"
-                android:textSize="15sp" />
+                android:textSize="17sp" />
 
             <TextView
                 android:id="@+id/btn_rotate_toggle"
@@ -378,7 +378,7 @@
                 android:paddingBottom="12dp"
                 android:text="切换自动旋转"
                 android:textColor="@color/ios_blue"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -397,7 +397,7 @@
                 android:layout_height="wrap_content"
                 android:text="屏幕信息"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -408,7 +408,7 @@
                 android:lineSpacingExtra="4dp"
                 android:text="读取中…"
                 android:textColor="@color/ios_text"
-                android:textSize="15sp" />
+                android:textSize="17sp" />
         </LinearLayout>
 
         <!-- ============ ⑤ 设备信息卡片 ============ -->
@@ -426,7 +426,7 @@
                 android:layout_height="wrap_content"
                 android:text="设备信息"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -437,7 +437,7 @@
                 android:lineSpacingExtra="4dp"
                 android:text="读取中…"
                 android:textColor="@color/ios_text"
-                android:textSize="15sp" />
+                android:textSize="17sp" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

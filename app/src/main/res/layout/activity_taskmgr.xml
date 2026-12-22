@@ -35,7 +35,7 @@
             android:paddingBottom="10dp"
             android:text="‹ 返回"
             android:textColor="@color/ios_blue"
-            android:textSize="15sp"
+            android:textSize="17sp"
             android:textStyle="bold" />
 
         <TextView
@@ -58,7 +58,7 @@
         android:padding="16dp"
         android:text="这里列出正在后台运行的 App。一键清理能释放内存、让车机更流畅；车机自带的核心服务（语音/导航/桌面/蓝牙等）已自动保护，不会被清掉。"
         android:textColor="@color/ios_subtext"
-        android:textSize="14sp" />
+        android:textSize="16sp" />
 
     <!-- 统计 + 操作栏 -->
     <LinearLayout
@@ -75,7 +75,7 @@
             android:layout_weight="1"
             android:text="运行中：读取中…"
             android:textColor="@color/ios_text"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
 
         <TextView
             android:id="@+id/btn_clean"
@@ -91,7 +91,7 @@
             android:paddingBottom="10dp"
             android:text="一键清理"
             android:textColor="@color/ios_blue"
-            android:textSize="16sp"
+            android:textSize="18sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -102,7 +102,7 @@
         android:layout_marginTop="8dp"
         android:text="正在读取运行中的 App…"
         android:textColor="@color/ios_subtext"
-        android:textSize="13sp" />
+        android:textSize="15sp" />
 
     <!-- 进程列表 -->
     <ListView

@@ -42,7 +42,7 @@
                 android:paddingBottom="10dp"
                 android:text="‹ 返回"
                 android:textColor="@color/ios_blue"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -68,7 +68,7 @@
                     android:layout_marginTop="4dp"
                     android:text="局域网 HTTP 共享 · PIN 访问 · 权限开关"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="15sp" />
+                    android:textSize="17sp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -99,7 +99,7 @@
                         android:layout_height="wrap_content"
                         android:text="启用本地 HTTP 服务"
                         android:textColor="@color/ios_text"
-                        android:textSize="17sp"
+                        android:textSize="19sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -108,7 +108,7 @@
                         android:layout_marginTop="2dp"
                         android:text="开启后同一网络的设备可用浏览器访问共享目录"
                         android:textColor="@color/ios_subtext"
-                        android:textSize="13sp" />
+                        android:textSize="15sp" />
                 </LinearLayout>
 
                 <TextView
@@ -118,7 +118,7 @@
                     android:layout_marginEnd="12dp"
                     android:text="已关闭"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="16sp"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
 
                 <androidx.appcompat.widget.SwitchCompat
@@ -126,11 +126,12 @@
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"
                     android:minWidth="112dp"
-                    android:switchMinWidth="96dp"
+                    android:minHeight="56dp"
+                    android:switchMinWidth="112dp"
                     android:showText="true"
                     android:textOn="开"
                     android:textOff="关"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
             </LinearLayout>
 
             <TextView
@@ -140,7 +141,7 @@
                 android:layout_marginTop="10dp"
                 android:text="当前：未启动"
                 android:textColor="@color/ios_subtext"
-                android:textSize="14sp" />
+                android:textSize="16sp" />
         </LinearLayout>
 
         <!-- ============ ② PIN 显示卡 ============ -->
@@ -158,7 +159,7 @@
                 android:layout_height="wrap_content"
                 android:text="访问 PIN"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -188,7 +189,7 @@
                 android:paddingBottom="12dp"
                 android:text="更换 PIN"
                 android:textColor="@color/ios_blue"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -207,7 +208,7 @@
                 android:layout_height="wrap_content"
                 android:text="访问地址"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -216,7 +217,7 @@
                 android:layout_marginTop="8dp"
                 android:text="手机连同一网络后，用浏览器打开以下地址并输入 PIN；点击或长按可复制。"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
 
             <LinearLayout
                 android:id="@+id/ll_urls"
@@ -241,7 +242,7 @@
                 android:layout_height="wrap_content"
                 android:text="访问权限"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -250,7 +251,7 @@
                 android:layout_marginTop="6dp"
                 android:text="运行中切换即时生效"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -265,7 +266,7 @@
                     android:layout_weight="1"
                     android:text="浏览目录"
                     android:textColor="@color/ios_text"
-                    android:textSize="15sp" />
+                    android:textSize="17sp" />
 
                 <TextView
                     android:id="@+id/tv_state_browse"
@@ -274,7 +275,7 @@
                     android:layout_marginEnd="12dp"
                     android:text="已关闭"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="16sp"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
 
                 <androidx.appcompat.widget.SwitchCompat
@@ -282,11 +283,12 @@
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"
                     android:minWidth="112dp"
-                    android:switchMinWidth="96dp"
+                    android:minHeight="56dp"
+                    android:switchMinWidth="112dp"
                     android:showText="true"
                     android:textOn="开"
                     android:textOff="关"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -302,7 +304,7 @@
                     android:layout_weight="1"
                     android:text="下载文件"
                     android:textColor="@color/ios_text"
-                    android:textSize="15sp" />
+                    android:textSize="17sp" />
 
                 <TextView
                     android:id="@+id/tv_state_download"
@@ -311,7 +313,7 @@
                     android:layout_marginEnd="12dp"
                     android:text="已关闭"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="16sp"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
 
                 <androidx.appcompat.widget.SwitchCompat
@@ -319,11 +321,12 @@
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"
                     android:minWidth="112dp"
-                    android:switchMinWidth="96dp"
+                    android:minHeight="56dp"
+                    android:switchMinWidth="112dp"
                     android:showText="true"
                     android:textOn="开"
                     android:textOff="关"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -339,7 +342,7 @@
                     android:layout_weight="1"
                     android:text="上传文件"
                     android:textColor="@color/ios_text"
-                    android:textSize="15sp" />
+                    android:textSize="17sp" />
 
                 <TextView
                     android:id="@+id/tv_state_upload"
@@ -348,7 +351,7 @@
                     android:layout_marginEnd="12dp"
                     android:text="已关闭"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="16sp"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
 
                 <androidx.appcompat.widget.SwitchCompat
@@ -356,11 +359,12 @@
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"
                     android:minWidth="112dp"
-                    android:switchMinWidth="96dp"
+                    android:minHeight="56dp"
+                    android:switchMinWidth="112dp"
                     android:showText="true"
                     android:textOn="开"
                     android:textOff="关"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -376,7 +380,7 @@
                     android:layout_weight="1"
                     android:text="删除文件"
                     android:textColor="@color/ios_text"
-                    android:textSize="15sp" />
+                    android:textSize="17sp" />
 
                 <TextView
                     android:id="@+id/tv_state_delete"
@@ -385,7 +389,7 @@
                     android:layout_marginEnd="12dp"
                     android:text="已关闭"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="16sp"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
 
                 <androidx.appcompat.widget.SwitchCompat
@@ -393,11 +397,12 @@
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"
                     android:minWidth="112dp"
-                    android:switchMinWidth="96dp"
+                    android:minHeight="56dp"
+                    android:switchMinWidth="112dp"
                     android:showText="true"
                     android:textOn="开"
                     android:textOff="关"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -413,7 +418,7 @@
                     android:layout_weight="1"
                     android:text="重命名文件"
                     android:textColor="@color/ios_text"
-                    android:textSize="15sp" />
+                    android:textSize="17sp" />
 
                 <TextView
                     android:id="@+id/tv_state_rename"
@@ -422,7 +427,7 @@
                     android:layout_marginEnd="12dp"
                     android:text="已关闭"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="16sp"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
 
                 <androidx.appcompat.widget.SwitchCompat
@@ -430,11 +435,12 @@
                     android:layout_width="wrap_content"
                     android:layout_height="64dp"
                     android:minWidth="112dp"
-                    android:switchMinWidth="96dp"
+                    android:minHeight="56dp"
+                    android:switchMinWidth="112dp"
                     android:showText="true"
                     android:textOn="开"
                     android:textOff="关"
-                    android:textSize="14sp" />
+                    android:textSize="16sp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -453,7 +459,7 @@
                 android:layout_height="wrap_content"
                 android:text="共享根目录"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -462,7 +468,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:textColor="@color/ios_text"
-                android:textSize="14sp"
+                android:textSize="16sp"
                 android:textIsSelectable="true" />
 
             <TextView
@@ -471,7 +477,7 @@
                 android:layout_marginTop="6dp"
                 android:text="仅开放此目录，文件放在这里才能通过网页访问。"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
         </LinearLayout>
 
         <!-- ============ ⑥ 访问日志卡 ============ -->
@@ -489,7 +495,7 @@
                 android:layout_height="wrap_content"
                 android:text="访问日志"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -500,7 +506,7 @@
                 android:lineSpacingExtra="3dp"
                 android:text="暂无日志"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
 
             <TextView
                 android:id="@+id/btn_clear_log"
@@ -516,7 +522,7 @@
                 android:paddingBottom="12dp"
                 android:text="清空日志"
                 android:textColor="@color/ios_red"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>

@@ -231,14 +231,14 @@ public class MainActivity extends ImmersiveBaseActivity {
         texts.addView(title);
         TextView sub = new TextView(this);
         sub.setId(R.id.tv_hero_sub);
-        sub.setTextSize(13f);
+        sub.setTextSize(15f);
         sub.setTextColor(palette.sub);
         texts.addView(sub);
         card.addView(texts);
 
         TextView toggle = new TextView(this);
         toggle.setText("开关");
-        toggle.setTextSize(16f);
+        toggle.setTextSize(18f);
         toggle.setTypeface(null, Typeface.BOLD);
         toggle.setTextColor(0xFFFFFFFF);
         toggle.setPadding(dp(28), dp(12), dp(28), dp(12));
@@ -297,7 +297,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             final int idx = i;
             TextView item = new TextView(this);
             item.setText(navTitles[i]);
-            item.setTextSize(17f);
+            item.setTextSize(19f);
             item.setPadding(dp(16), dp(14), dp(16), dp(14));
             if (idx == sidebarFilter) {
                 GradientDrawable gd = new GradientDrawable();
@@ -349,13 +349,13 @@ public class MainActivity extends ImmersiveBaseActivity {
             texts.setLayoutParams(tlp);
             TextView title = new TextView(this);
             title.setText(f.title);
-            title.setTextSize(17f);
+            title.setTextSize(19f);
             title.setTypeface(null, Typeface.BOLD);
             title.setTextColor(palette.text);
             texts.addView(title);
             TextView desc = new TextView(this);
             desc.setText(f.desc);
-            desc.setTextSize(13f);
+            desc.setTextSize(15f);
             desc.setTextColor(palette.sub);
             texts.addView(desc);
             row.addView(texts);
@@ -392,7 +392,7 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         TextView tv = new TextView(this);
         tv.setText(title);
-        tv.setTextSize(19f);
+        tv.setTextSize(21f);
         tv.setTextColor(palette.text);
         tv.setTypeface(null, Typeface.BOLD);
         card.addView(tv);
@@ -461,7 +461,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         label.setLayoutParams(lp);
         label.setTextColor(palette.text);
-        label.setTextSize(15f);
+        label.setTextSize(17f);
         label.setTypeface(null, Typeface.BOLD);
         label.setGravity(Gravity.CENTER);
         label.setText(f.title);

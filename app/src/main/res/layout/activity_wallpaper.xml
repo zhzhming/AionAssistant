@@ -41,7 +41,7 @@
                 android:paddingBottom="10dp"
                 android:text="‹ 返回"
                 android:textColor="@color/ios_blue"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -65,7 +65,7 @@
                     android:layout_marginTop="4dp"
                     android:text="内置壁纸 · 本地图源 · 昼夜自动 · 裁剪预览"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="15sp" />
+                    android:textSize="17sp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -78,7 +78,7 @@
             android:padding="12dp"
             android:text="壁纸只在桌面车模模式显示；若当前是地图模式，请在桌面切到车模模式再看效果。"
             android:textColor="@color/ios_card"
-            android:textSize="13sp"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
         <!-- ① 总开关 -->
@@ -108,7 +108,7 @@
                         android:layout_height="wrap_content"
                         android:text="启用车机壁纸"
                         android:textColor="@color/ios_text"
-                        android:textSize="17sp"
+                        android:textSize="19sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -117,13 +117,15 @@
                         android:layout_marginTop="2dp"
                         android:text="接管系统壁纸组件，开机自动恢复；关闭时还原原壁纸"
                         android:textColor="@color/ios_subtext"
-                        android:textSize="13sp" />
+                        android:textSize="15sp" />
                 </LinearLayout>
 
                 <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/sw_wallpaper_enabled"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:minHeight="56dp"
+                    android:switchMinWidth="112dp"
                     android:checked="false" />
             </LinearLayout>
 
@@ -135,7 +137,7 @@
                 android:lineSpacingExtra="3dp"
                 android:text="当前：未启用"
                 android:textColor="@color/ios_text"
-                android:textSize="14sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:layout_width="match_parent"
@@ -145,7 +147,7 @@
                 android:padding="10dp"
                 android:text="注意：仅在桌面『车模模式』下可见；地图模式会被地图盖住。"
                 android:textColor="@color/ios_card"
-                android:textSize="13sp"
+                android:textSize="15sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -164,7 +166,7 @@
                 android:layout_height="wrap_content"
                 android:text="预览与裁剪"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <FrameLayout
@@ -190,7 +192,7 @@
                     android:padding="24dp"
                     android:text="还没选壁纸 → 点下方『设置日间壁纸』选一张\n（也可以选内置壁纸，直接就能用）\n壁纸只在桌面『车模模式』下可见，地图模式会被地图盖住"
                     android:textColor="#FFFFFFFF"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:background="#99000000" />
             </FrameLayout>
 
@@ -200,7 +202,7 @@
                 android:layout_marginTop="14dp"
                 android:text="焦点 X（左 → 右）"
                 android:textColor="@color/ios_text"
-                android:textSize="14sp" />
+                android:textSize="16sp" />
 
             <SeekBar
                 android:id="@+id/sb_focus_x"
@@ -215,7 +217,7 @@
                 android:layout_marginTop="6dp"
                 android:text="焦点 Y（上 → 下）"
                 android:textColor="@color/ios_text"
-                android:textSize="14sp" />
+                android:textSize="16sp" />
 
             <SeekBar
                 android:id="@+id/sb_focus_y"
@@ -230,7 +232,7 @@
                 android:layout_marginTop="6dp"
                 android:text="缩放（0.05× → 6×）"
                 android:textColor="@color/ios_text"
-                android:textSize="14sp" />
+                android:textSize="16sp" />
 
             <SeekBar
                 android:id="@+id/sb_zoom"
@@ -246,7 +248,7 @@
                 android:layout_marginTop="4dp"
                 android:text="fx=0.50 fy=0.50 zoom=1.00×"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
         </LinearLayout>
 
         <!-- ③ 图源 -->
@@ -264,7 +266,7 @@
                 android:layout_height="wrap_content"
                 android:text="图源（本地文件）"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -273,7 +275,7 @@
                 android:layout_marginTop="8dp"
                 android:text="设置日间壁纸（点击选取，含内置壁纸）"
                 android:textColor="@color/ios_text"
-                android:textSize="14sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/tv_day_path"
@@ -287,7 +289,7 @@
                 android:padding="12dp"
                 android:text="未选择（点击选取）"
                 android:textColor="@color/ios_blue"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
 
             <TextView
                 android:layout_width="wrap_content"
@@ -295,7 +297,7 @@
                 android:layout_marginTop="10dp"
                 android:text="设置夜间壁纸（点击选取，含内置壁纸）"
                 android:textColor="@color/ios_text"
-                android:textSize="14sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/tv_night_path"
@@ -309,7 +311,7 @@
                 android:padding="12dp"
                 android:text="未选择（点击选取）"
                 android:textColor="@color/ios_blue"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
 
             <TextView
                 android:id="@+id/tv_refresh"
@@ -324,7 +326,7 @@
                 android:padding="12dp"
                 android:text="应用并刷新壁纸"
                 android:textColor="@color/ios_blue"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -336,6 +338,6 @@
             android:lineSpacingExtra="4dp"
             android:text="内置壁纸（6 张，代码生成无版权）置顶；本地壁纸递归扫描 /sdcard/Wallpapers、/sdcard/Pictures 与 /sdcard/Download（支持 jpg/jpeg/png/bmp/webp/mp4）。不需要文件管理器或图库。夜间判定：Settings.Secure ui_night_mode=2。"
             android:textColor="@color/ios_subtext"
-            android:textSize="12sp" />
+            android:textSize="14sp" />
     </LinearLayout>
 </ScrollView>

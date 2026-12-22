@@ -45,7 +45,7 @@
                 android:paddingBottom="10dp"
                 android:text="‹ 返回"
                 android:textColor="@color/ios_blue"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -69,7 +69,7 @@
                     android:layout_marginTop="4dp"
                     android:text="车机 svcarinfo · 仅部分车型支持"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="15sp" />
+                    android:textSize="17sp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -96,7 +96,7 @@
                     android:layout_weight="1"
                     android:text="车机服务连接"
                     android:textColor="@color/ios_text"
-                    android:textSize="17sp"
+                    android:textSize="19sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -105,7 +105,7 @@
                     android:layout_height="wrap_content"
                     android:text="连接中…"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -115,7 +115,7 @@
                 android:layout_marginTop="4dp"
                 android:text="com.desay_svautomotive.svcarinfo / CarInfoService"
                 android:textColor="@color/ios_subtext"
-                android:textSize="12sp" />
+                android:textSize="14sp" />
 
             <!-- 当前状态 -->
             <TextView
@@ -136,7 +136,7 @@
                 android:lineSpacingExtra="3dp"
                 android:text="读取中…"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
 
             <!-- 两个大按钮：开启 / 关闭 -->
             <LinearLayout
@@ -159,7 +159,7 @@
                     android:paddingBottom="16dp"
                     android:text="开启日行灯"
                     android:textColor="@color/ios_blue"
-                    android:textSize="17sp"
+                    android:textSize="19sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -177,7 +177,7 @@
                     android:paddingBottom="16dp"
                     android:text="关闭日行灯"
                     android:textColor="@color/ios_blue"
-                    android:textSize="17sp"
+                    android:textSize="19sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -196,7 +196,7 @@
                 android:paddingBottom="12dp"
                 android:text="刷新状态 / 重试连接"
                 android:textColor="@color/ios_blue"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -215,7 +215,7 @@
                 android:layout_height="wrap_content"
                 android:text="说明"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -225,7 +225,7 @@
                 android:lineSpacingExtra="4dp"
                 android:text="通过车机 svcarinfo 服务控制日行灯；仅部分车型（埃安 S Plus 等）支持。车机没有这个服务时会显示未连接。"
                 android:textColor="@color/ios_text"
-                android:textSize="15sp" />
+                android:textSize="17sp" />
 
             <TextView
                 android:layout_width="match_parent"
@@ -234,7 +234,7 @@
                 android:lineSpacingExtra="4dp"
                 android:text="· 写：transact(4) module=0 cmd=30，values={2}=开 / {1}=关（单向，车机不回包）\n· 读：transact(3) getValues(0, 27)，arr[0]==1 表示开，其它=关\n· 写完会读回校验：读回什么就显示什么，读不回来会如实提示\n· 只绑服务，不需要任何权限；车机没有这个服务时只是显示未连接，不会崩"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

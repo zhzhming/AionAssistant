@@ -165,7 +165,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
                 + "· 保持屏幕常亮：svc power stayon true\n"
                 + "· 打开 ADB：setprop persist.adb.tcp.port 5555");
         tv.setTextColor(getColorCompat(R.color.ios_subtext));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         tv.setLineSpacing(dp(4), 1f);
         tv.setGravity(Gravity.CENTER);
         int pad = dp(28);
@@ -201,7 +201,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         TextView tvName = new TextView(this);
         tvName.setText(task.getName());
         tvName.setTextColor(getColorCompat(R.color.ios_text));
-        tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         tvName.setTypeface(Typeface.DEFAULT_BOLD);
         tvName.setSingleLine(true);
         tvName.setEllipsize(TextUtils.TruncateAt.END);
@@ -209,7 +209,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         TextView tvCommand = new TextView(this);
         tvCommand.setText(task.commandSummary(80));
         tvCommand.setTextColor(getColorCompat(R.color.ios_subtext));
-        tvCommand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tvCommand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         tvCommand.setTypeface(Typeface.MONOSPACE);
         tvCommand.setMaxLines(2);
         tvCommand.setEllipsize(TextUtils.TruncateAt.END);
@@ -221,6 +221,8 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
 
         // ---- 右侧：启用开关 ----
         SwitchCompat switchView = new SwitchCompat(this);
+        switchView.setSwitchMinWidth(dp(112));
+        switchView.setMinHeight(dp(56));
         switchView.setChecked(task.isEnabled());
         switchView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -267,7 +269,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         etName.setSingleLine(true);
         etName.setInputType(InputType.TYPE_CLASS_TEXT);
         etName.setTextColor(getColorCompat(R.color.ios_text));
-        etName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        etName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         if (isEdit) {
             etName.setText(existing.getName());
         }
@@ -275,7 +277,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         final EditText etCommand = new EditText(this);
         etCommand.setHint("Shell 命令，例如：svc power stayon true");
         etCommand.setTypeface(Typeface.MONOSPACE);
-        etCommand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        etCommand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         etCommand.setTextColor(getColorCompat(R.color.ios_text));
         etCommand.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -362,7 +364,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(getColorCompat(R.color.ios_subtext));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tv.setPadding(0, dp(10), 0, dp(2));
         return tv;
     }
@@ -426,7 +428,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         TextView tv = new TextView(this);
         tv.setText(content);
         tv.setTypeface(Typeface.MONOSPACE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tv.setTextColor(getColorCompat(R.color.ios_text));
         tv.setTextIsSelectable(true);
         int pad = dp(20);

@@ -33,7 +33,7 @@
             android:paddingBottom="8dp"
             android:text="‹ 返回"
             android:textColor="@color/ios_blue"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -52,7 +52,7 @@
             android:gravity="end"
             android:text="/system/bin/sh -c"
             android:textColor="@color/ios_subtext"
-            android:textSize="13sp" />
+            android:textSize="15sp" />
     </LinearLayout>
 
     <!-- ==================== 命令输入行 ==================== -->
@@ -81,7 +81,7 @@
             android:text="id"
             android:textColor="@color/ios_text"
             android:textColorHint="@color/ios_subtext"
-            android:textSize="14sp"
+            android:textSize="16sp"
             android:typeface="monospace" />
 
         <Button
@@ -93,7 +93,7 @@
             android:minWidth="88dp"
             android:text="执行"
             android:textColor="#FFFFFF"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
 
         <Button
             android:id="@+id/btn_clear"
@@ -104,7 +104,7 @@
             android:minWidth="88dp"
             android:text="清空"
             android:textColor="@color/ios_text"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
     </LinearLayout>
 
     <!-- ==================== 输出区（可滚动，等宽字体） ==================== -->
@@ -127,7 +127,7 @@
             android:text=""
             android:textColor="@color/ios_text"
             android:textIsSelectable="true"
-            android:textSize="13sp"
+            android:textSize="15sp"
             android:typeface="monospace" />
     </ScrollView>
 </LinearLayout>

@@ -132,7 +132,7 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
                 container.setPadding(12, 12, 12, 12);
 
                 TextView info = new TextView(TaskMgrActivity.this);
-                info.setTextSize(15f);
+                info.setTextSize(17f);
                 info.setTextColor(getResources().getColor(R.color.ios_text));
                 LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(
                         0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);

@@ -33,7 +33,7 @@
             android:paddingBottom="8dp"
             android:text="‹ 返回"
             android:textColor="@color/ios_blue"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
 
         <TextView
             android:layout_width="0dp"
@@ -56,7 +56,7 @@
             android:paddingBottom="8dp"
             android:text="共 0 项"
             android:textColor="@color/ios_subtext"
-            android:textSize="13sp" />
+            android:textSize="15sp" />
     </LinearLayout>
 
     <!-- ==================== 说明文字 ==================== -->
@@ -66,7 +66,7 @@
         android:layout_marginTop="10dp"
         android:text="开机后自动执行「已启用」的 Shell 命令（由 /system/bin/sh -c 执行），同一次开机只执行一轮。点任务可编辑或删除。"
         android:textColor="@color/ios_subtext"
-        android:textSize="13sp" />
+        android:textSize="15sp" />
 
     <!-- ==================== 上次执行（可点击看完整日志） ==================== -->
     <TextView
@@ -81,7 +81,7 @@
         android:paddingBottom="10dp"
         android:text="上次执行：暂无记录"
         android:textColor="@color/ios_subtext"
-        android:textSize="13sp" />
+        android:textSize="15sp" />
 
     <!-- ==================== 任务列表 ==================== -->
     <ScrollView
@@ -115,7 +115,7 @@
             android:backgroundTint="@color/ios_blue"
             android:text="添加任务"
             android:textColor="#FFFFFF"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
 
         <Button
             android:id="@+id/btn_run_now"
@@ -126,6 +126,6 @@
             android:backgroundTint="@color/ios_green"
             android:text="立即执行"
             android:textColor="#FFFFFF"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
     </LinearLayout>
 </LinearLayout>

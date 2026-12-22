@@ -27,7 +27,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/ios_text"
-            android:textSize="17sp"
+            android:textSize="19sp"
             android:textStyle="bold" />
 
         <!-- 来源标签：URL 域名或「内置」 -->
@@ -44,7 +44,7 @@
             android:paddingEnd="10dp"
             android:paddingBottom="2dp"
             android:textColor="@color/ios_blue"
-            android:textSize="11sp" />
+            android:textSize="13sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -59,7 +59,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textColor="@color/ios_subtext"
-            android:textSize="13sp" />
+            android:textSize="15sp" />
 
         <TextView
             android:id="@+id/tv_store_category"
@@ -67,7 +67,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:textColor="@color/ios_subtext"
-            android:textSize="13sp"
+            android:textSize="15sp"
             android:visibility="gone" />
     </LinearLayout>
 </LinearLayout>

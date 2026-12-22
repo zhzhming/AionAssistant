@@ -950,14 +950,14 @@ public class BackKeyService extends Service {
         TextView title = new TextView(this);
         title.setId(android.R.id.title);
         title.setText(MENU_TITLES[index]);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
         title.setTextColor(getResources().getColor(R.color.ios_text));
         title.setTypeface(Typeface.DEFAULT_BOLD);
 
         TextView subtitle = new TextView(this);
         subtitle.setId(android.R.id.summary);
         subtitle.setText(MENU_SUBTITLES[index]);
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         subtitle.setTextColor(getResources().getColor(R.color.ios_subtext));
         RelativeLayout.LayoutParams subLp = new RelativeLayout.LayoutParams(
                 RelativeLayout.LayoutParams.WRAP_CONTENT, RelativeLayout.LayoutParams.WRAP_CONTENT);
@@ -967,7 +967,7 @@ public class BackKeyService extends Service {
         Button button = new Button(this);
         button.setId(android.R.id.button1);
         button.setText(menuValueLabel(index));
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         button.setAllCaps(false);
         button.setMinHeight(dp(48));
         GradientDrawable pill = new GradientDrawable();

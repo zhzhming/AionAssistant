@@ -41,7 +41,7 @@
             android:paddingBottom="10dp"
             android:text="‹ 返回"
             android:textColor="@color/ios_blue"
-            android:textSize="16sp" />
+            android:textSize="18sp" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -64,7 +64,7 @@
                 android:layout_marginTop="4dp"
                 android:text="内置离线清单 · 点击条目查看详情并下载安装"
                 android:textColor="@color/ios_subtext"
-                android:textSize="15sp" />
+                android:textSize="17sp" />
         </LinearLayout>
 
         <!-- 数量胶囊：加载完成前显示「加载中…」，之后显示「共 159 款」 -->
@@ -79,7 +79,7 @@
             android:paddingBottom="8dp"
             android:text="加载中…"
             android:textColor="@color/ios_subtext"
-            android:textSize="13sp" />
+            android:textSize="15sp" />
     </LinearLayout>
 
     <!-- ============ 搜索框（按名称过滤） ============ -->
@@ -106,7 +106,7 @@
             android:paddingBottom="12dp"
             android:textColor="@color/ios_text"
             android:textColorHint="@color/ios_subtext"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
     </LinearLayout>
 
     <!-- ============ 列表区域：圆角白卡片 + ListView ============ -->
@@ -136,7 +136,7 @@
             android:layout_gravity="center"
             android:text="正在读取内置应用清单…"
             android:textColor="@color/ios_subtext"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
 
         <!-- 搜索无结果 / 清单为空时的占位提示，默认隐藏 -->
         <TextView
@@ -146,7 +146,7 @@
             android:layout_gravity="center"
             android:text="没有匹配的应用"
             android:textColor="@color/ios_subtext"
-            android:textSize="15sp"
+            android:textSize="17sp"
             android:visibility="gone" />
     </FrameLayout>
 </LinearLayout>

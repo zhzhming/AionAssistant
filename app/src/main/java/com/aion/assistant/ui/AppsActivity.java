@@ -152,7 +152,7 @@ public class AppsActivity extends ImmersiveBaseActivity {
 
         final TextView tvDetail = new TextView(this);
         tvDetail.setText(buildDetailText(app));
-        tvDetail.setTextSize(13f);
+        tvDetail.setTextSize(15f);
         tvDetail.setTextColor(ContextCompat.getColor(this, R.color.ios_text));
         tvDetail.setLineSpacing(dp(2), 1.0f);
         content.addView(tvDetail, new LinearLayout.LayoutParams(
@@ -177,7 +177,7 @@ public class AppsActivity extends ImmersiveBaseActivity {
             // 先给一行醒目的说明，告诉用户为什么下面按钮是灰的
             final TextView tvProtected = new TextView(this);
             tvProtected.setText("⚠ 关键系统应用：为避免影响车机稳定，已禁止 强制停止 / 清除数据 / 停用 / 卸载");
-            tvProtected.setTextSize(13f);
+            tvProtected.setTextSize(15f);
             tvProtected.setTextColor(ContextCompat.getColor(this, R.color.ios_orange));
             tvProtected.setPadding(0, dp(10), 0, 0);
             content.addView(tvProtected, new LinearLayout.LayoutParams(
@@ -304,7 +304,7 @@ public class AppsActivity extends ImmersiveBaseActivity {
         button.setLayoutParams(lp);
         button.setBackgroundResource(R.drawable.bg_card);
         button.setText(text);
-        button.setTextSize(14f);
+        button.setTextSize(16f);
         button.setGravity(Gravity.CENTER);
         button.setPadding(dp(4), dp(10), dp(4), dp(10));
         button.setClickable(true);

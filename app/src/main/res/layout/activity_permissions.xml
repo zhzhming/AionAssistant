@@ -39,7 +39,7 @@
             android:paddingBottom="10dp"
             android:text="‹ 返回"
             android:textColor="@color/ios_blue"
-            android:textSize="16sp" />
+            android:textSize="18sp" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -68,7 +68,7 @@
                 android:maxLines="1"
                 android:text="按 App 单独允许 / 禁止它的权限，点开关就生效"
                 android:textColor="@color/ios_subtext"
-                android:textSize="15sp" />
+                android:textSize="17sp" />
         </LinearLayout>
 
         <!-- 列表筛选开关：仅含有权限的应用 / 全部应用（详情页隐藏） -->
@@ -85,7 +85,7 @@
             android:paddingBottom="8dp"
             android:text="筛选：仅含权限"
             android:textColor="@color/ios_blue"
-            android:textSize="13sp" />
+            android:textSize="15sp" />
 
         <!-- 右侧数量 / 统计胶囊 -->
         <TextView
@@ -100,7 +100,7 @@
             android:paddingBottom="8dp"
             android:text="扫描中…"
             android:textColor="@color/ios_subtext"
-            android:textSize="13sp" />
+            android:textSize="15sp" />
     </LinearLayout>
 
     <!-- ============ 列表页导语卡片（白话说明，详情页隐藏） ============ -->
@@ -122,7 +122,7 @@
             android:layout_height="wrap_content"
             android:text="这个页面能干什么？"
             android:textColor="@color/ios_text"
-            android:textSize="14sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
 
         <TextView
@@ -133,7 +133,7 @@
             android:lineSpacingExtra="2dp"
             android:text="· 给每个 App 单独开关它的「危险权限」（相机、麦克风、定位…）和「特殊权限」（悬浮窗、修改系统设置、安装未知来源）。\n· 开关打开 = 允许，关闭 = 禁止，点一下立即生效，不用重启。\n· 列表里「危险权限 2 项 · 已允许 0」= 这个 App 申请了 2 项危险权限，现在只允许了 0 项。\n· 标「关键」的是桌面、系统设置、输入法等核心系统应用，已锁定不让改，免得把车机弄坏。"
             android:textColor="@color/ios_subtext"
-            android:textSize="13sp" />
+            android:textSize="15sp" />
     </LinearLayout>
 
     <!-- ============ ① 应用列表卡片 ============ -->
@@ -164,7 +164,7 @@
             android:layout_gravity="center"
             android:text="正在扫描已安装应用…"
             android:textColor="@color/ios_subtext"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
     </FrameLayout>
 
     <!-- ============ ② 权限详情（初始隐藏） ============ -->
@@ -214,7 +214,7 @@
                     android:ellipsize="middle"
                     android:maxLines="1"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="12sp" />
+                    android:textSize="14sp" />
 
                 <TextView
                     android:id="@+id/tv_detail_stats"
@@ -222,7 +222,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:textColor="@color/ios_text"
-                    android:textSize="13sp" />
+                    android:textSize="15sp" />
             </LinearLayout>
 
             <!-- 系统 / 用户 / 关键系统应用 标记 -->
@@ -238,7 +238,7 @@
                 android:paddingBottom="6dp"
                 android:text="用户应用"
                 android:textColor="@color/ios_green"
-                android:textSize="12sp" />
+                android:textSize="14sp" />
         </LinearLayout>
 
         <!-- 详情页的一句白话说明（正在改哪个 App、开关怎么用） -->
@@ -252,7 +252,7 @@
             android:paddingEnd="4dp"
             android:text="下面就是它的权限清单：开关打开 = 允许它用，关闭 = 禁止它用，点一下马上生效。每项下面都写了「这是干嘛的、禁了会怎样」。"
             android:textColor="@color/ios_subtext"
-            android:textSize="13sp" />
+            android:textSize="15sp" />
 
         <!-- 权限开关卡片：白卡片 + ScrollView，行由代码从 item_perm.xml 动态添加（内容多可上下滑） -->
         <FrameLayout
@@ -287,7 +287,7 @@
                 android:layout_gravity="center"
                 android:text="这个 App 没有可管理的权限"
                 android:textColor="@color/ios_subtext"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:visibility="gone" />
         </FrameLayout>
     </LinearLayout>

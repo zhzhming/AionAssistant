@@ -47,7 +47,7 @@
                 android:paddingBottom="10dp"
                 android:text="‹ 返回"
                 android:textColor="@color/ios_blue"
-                android:textSize="15sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -71,7 +71,7 @@
                     android:layout_marginTop="4dp"
                     android:text="沉浸 · 旋转 · 亮度 · 熄屏"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="15sp" />
+                    android:textSize="17sp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -97,7 +97,7 @@
                     android:layout_weight="1"
                     android:text="沉浸模式"
                     android:textColor="@color/ios_text"
-                    android:textSize="17sp"
+                    android:textSize="19sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -106,7 +106,7 @@
                     android:layout_height="wrap_content"
                     android:text="读取中…"
                     android:textColor="@color/ios_subtext"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -116,7 +116,7 @@
                 android:layout_marginTop="4dp"
                 android:text="沉浸模式（全屏）· 开启后从屏幕底部上滑可临时显示状态栏，2 秒后自动隐藏；退出本 App 自动恢复"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
 
             <TextView
                 android:id="@+id/tv_policy_value"
@@ -126,7 +126,7 @@
                 android:lineSpacingExtra="3dp"
                 android:text="系统 policy_control：读取中…"
                 android:textColor="@color/ios_text"
-                android:textSize="15sp" />
+                android:textSize="17sp" />
 
             <TextView
                 android:id="@+id/tv_policy_backup"
@@ -136,7 +136,7 @@
                 android:lineSpacingExtra="3dp"
                 android:text="历史 policy_control 原值备份：读取中…"
                 android:textColor="@color/ios_subtext"
-                android:textSize="14sp" />
+                android:textSize="16sp" />
 
             <!-- 开启 / 恢复 两个按钮 -->
             <LinearLayout
@@ -159,7 +159,7 @@
                     android:paddingBottom="12dp"
                     android:text="开启全屏沉浸"
                     android:textColor="@color/ios_blue"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -177,7 +177,7 @@
                     android:paddingBottom="12dp"
                     android:text="恢复系统栏"
                     android:textColor="@color/ios_blue"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
@@ -197,7 +197,7 @@
                 android:layout_height="wrap_content"
                 android:text="屏幕旋转"
                 android:textColor="@color/ios_text"
-                android:textSize="17sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <!-- 自动旋转开关行 -->
@@ -219,7 +219,7 @@
                         android:layout_height="wrap_content"
                         android:text="自动旋转"
                         android:textColor="@color/ios_text"
-                        android:textSize="16sp" />
+                        android:textSize="18sp" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -227,13 +227,15 @@
                         android:layout_marginTop="2dp"
                         android:text="accelerometer_rotation（1 自动 / 0 锁定）"
                         android:textColor="@color/ios_subtext"
-                        android:textSize="12sp" />
+                        android:textSize="14sp" />
                 </LinearLayout>
 
                 <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/sw_auto_rotate"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:minHeight="56dp"
+                    android:switchMinWidth="112dp"
                     android:checked="false" />
             </LinearLayout>
 
@@ -245,7 +247,7 @@
                 android:lineSpacingExtra="3dp"
                 android:text="读取中…"
                 android:textColor="@color/ios_text"
-                android:textSize="15sp" />
+                android:textSize="17sp" />
 
             <!-- 四个角度按钮：0° / 90° / 180° / 270° -->
             <LinearLayout
@@ -268,7 +270,7 @@
                     android:paddingBottom="12dp"
                     android:text="0°"
                     android:textColor="@color/ios_blue"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -286,7 +288,7 @@
                     android:paddingBottom="12dp"
                     android:text="90°"
                     android:textColor="@color/ios_blue"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -304,7 +306,7 @@
                     android:paddingBottom="12dp"
                     android:text="180°"
                     android:textColor="@color/ios_blue"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -322,7 +324,7 @@
                     android:paddingBottom="12dp"
                     android:text="270°"
                     android:textColor="@color/ios_blue"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -332,7 +334,7 @@
                 android:layout_marginTop="10dp"
                 android:text="点角度会关闭自动旋转并写 user_rotation（0=0° 1=90° 2=180° 3=270°）"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
         </LinearLayout>
 
         <!-- ============ ③ 亮度卡片 ============ -->
@@ -357,7 +359,7 @@
                     android:layout_weight="1"
                     android:text="亮度"
                     android:textColor="@color/ios_text"
-                    android:textSize="17sp"
+                    android:textSize="19sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -366,7 +368,7 @@
                     android:layout_height="wrap_content"
                     android:text="读取中…"
                     android:textColor="@color/ios_blue"
-                    android:textSize="17sp"
+                    android:textSize="19sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -389,7 +391,7 @@
                         android:layout_height="wrap_content"
                         android:text="自动亮度"
                         android:textColor="@color/ios_text"
-                        android:textSize="16sp" />
+                        android:textSize="18sp" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -397,13 +399,15 @@
                         android:layout_marginTop="2dp"
                         android:text="screen_brightness_mode（1 自动 / 0 手动）"
                         android:textColor="@color/ios_subtext"
-                        android:textSize="12sp" />
+                        android:textSize="14sp" />
                 </LinearLayout>
 
                 <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/sw_auto_brightness"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:minHeight="56dp"
+                    android:switchMinWidth="112dp"
                     android:checked="false" />
             </LinearLayout>
 
@@ -427,7 +431,7 @@
                 android:layout_marginTop="10dp"
                 android:text="读取中…"
                 android:textColor="@color/ios_text"
-                android:textSize="15sp" />
+                android:textSize="17sp" />
 
             <TextView
                 android:id="@+id/tv_brightness_scale"
@@ -437,7 +441,7 @@
                 android:lineSpacingExtra="3dp"
                 android:text="拖动滑条松手后写入 screen_brightness（档位上限自动识别：车机厂商档位 0–15 级 / 标准 AOSP 0–255）；车机亮度由厂商 sv 亮度服务按昼夜回写（日 12 / 夜 9），写后读回若被改会如实显示读回值"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
         </LinearLayout>
 
         <!-- ============ ④ 熄屏时间卡片 ============ -->
@@ -462,7 +466,7 @@
                     android:layout_weight="1"
                     android:text="熄屏时间"
                     android:textColor="@color/ios_text"
-                    android:textSize="17sp"
+                    android:textSize="19sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -471,7 +475,7 @@
                     android:layout_height="wrap_content"
                     android:text="读取中…"
                     android:textColor="@color/ios_blue"
-                    android:textSize="15sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -481,7 +485,7 @@
                 android:layout_marginTop="4dp"
                 android:text="screen_off_timeout：无操作后自动熄屏的等待时间（毫秒）"
                 android:textColor="@color/ios_subtext"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
 
             <!-- 六档预设：30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟 / 不熄屏（当前档位高亮） -->
             <LinearLayout
@@ -504,7 +508,7 @@
                     android:paddingBottom="12dp"
                     android:text="30 秒"
                     android:textColor="@color/ios_blue"
-                    android:textSize="14sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -522,7 +526,7 @@
                     android:paddingBottom="12dp"
                     android:text="1 分钟"
                     android:textColor="@color/ios_blue"
-                    android:textSize="14sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -540,7 +544,7 @@
                     android:paddingBottom="12dp"
                     android:text="2 分钟"
                     android:textColor="@color/ios_blue"
-                    android:textSize="14sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -558,7 +562,7 @@
                     android:paddingBottom="12dp"
                     android:text="5 分钟"
                     android:textColor="@color/ios_blue"
-                    android:textSize="14sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -576,7 +580,7 @@
                     android:paddingBottom="12dp"
                     android:text="10 分钟"
                     android:textColor="@color/ios_blue"
-                    android:textSize="14sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -594,7 +598,7 @@
                     android:paddingBottom="12dp"
                     android:text="不熄屏"
                     android:textColor="@color/ios_blue"
-                    android:textSize="14sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
             </LinearLayout>

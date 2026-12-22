@@ -359,7 +359,7 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
     private void addSectionHeader(String text) {
         TextView header = new TextView(this);
         header.setText(text);
-        header.setTextSize(12f);
+        header.setTextSize(14f);
         header.setTextColor(ContextCompat.getColor(this, R.color.ios_subtext));
         header.setPadding(dp(20), dp(14), dp(20), dp(4));
         llPermList.addView(header);
@@ -369,7 +369,7 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
     private void addHintRow(String text) {
         TextView hint = new TextView(this);
         hint.setText(text);
-        hint.setTextSize(13f);
+        hint.setTextSize(15f);
         hint.setTextColor(ContextCompat.getColor(this, R.color.ios_subtext));
         hint.setPadding(dp(20), dp(10), dp(20), dp(10));
         llPermList.addView(hint);
