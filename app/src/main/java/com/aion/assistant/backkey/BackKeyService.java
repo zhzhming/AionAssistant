@@ -581,7 +581,8 @@ public class BackKeyService extends Service {
             paint.setColor(ORB_SHADOW_COLOR);
             canvas.drawCircle(cx, cy + dp(2), r, paint);
 
-            // 实心蓝渐变球体
+            // 实心蓝渐变球体（注意复位 alpha：投影环的半透明 alpha 会乘进渐变把球洗淡）
+            paint.setAlpha(255);
             paint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
                     ORB_COLOR_TOP, ORB_COLOR_BOTTOM, Shader.TileMode.CLAMP));
             canvas.drawCircle(cx, cy, r, paint);
