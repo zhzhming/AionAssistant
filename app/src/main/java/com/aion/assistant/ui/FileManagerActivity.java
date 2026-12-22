@@ -7,7 +7,8 @@ import android.os.Bundle;
 import android.view.View;
 import android.util.TypedValue;
 import android.view.ViewGroup;
-import android.widget.CheckBox;
+import android.graphics.drawable.GradientDrawable;
+import androidx.appcompat.widget.SwitchCompat;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -39,17 +40,19 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
     private static final int PERM_DELETE = 3;
     private static final int PERM_RENAME = 4;
 
-    private CheckBox swServiceEnabled;
+    private SwitchCompat swServiceEnabled;
     private TextView tvServiceState;
     private TextView tvPin;
     private LinearLayout llUrls;
-    private CheckBox swBrowse;
-    private CheckBox swDownload;
-    private CheckBox swUpload;
-    private CheckBox swDelete;
-    private CheckBox swRename;
+    private SwitchCompat swBrowse;
+    private SwitchCompat swDownload;
+    private SwitchCompat swUpload;
+    private SwitchCompat swDelete;
+    private SwitchCompat swRename;
     private TextView tvRootPath;
     private TextView tvLog;
+
+    private final java.util.Map<SwitchCompat, TextView> stateLabels = new java.util.HashMap<>();
 
     /** 程序化 setChecked 时屏蔽监听，避免 refresh() 反向触发写 pref / 弹窗。 */
     private boolean updatingUi = false;
@@ -71,6 +74,12 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
         tvRootPath = findViewById(R.id.tv_root_path);
         tvLog = findViewById(R.id.tv_log);
 
+        stateLabels.put(swServiceEnabled, (TextView) findViewById(R.id.tv_state_service_enabled));
+        stateLabels.put(swBrowse, (TextView) findViewById(R.id.tv_state_browse));
+        stateLabels.put(swDownload, (TextView) findViewById(R.id.tv_state_download));
+        stateLabels.put(swUpload, (TextView) findViewById(R.id.tv_state_upload));
+        stateLabels.put(swDelete, (TextView) findViewById(R.id.tv_state_delete));
+        stateLabels.put(swRename, (TextView) findViewById(R.id.tv_state_rename));
         bindListeners();
         refresh();
     }
@@ -82,7 +91,27 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
         refresh();
     }
 
+    /** 整行可点：开关所在行点击即切换，触控区远大于开关本身。 */
+    private void bindRowToggle(final SwitchCompat sw) {
+        View parent = (View) sw.getParent();
+        if (parent == null) return;
+        parent.setClickable(true);
+        parent.setFocusable(true);
+        android.util.TypedValue fg = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, fg, true)) {
+            parent.setForeground(getDrawable(fg.resourceId));
+        }
+        parent.setMinimumHeight(dp(64));
+        parent.setOnClickListener(v -> sw.setChecked(!sw.isChecked()));
+    }
+
     private void bindListeners() {
+        bindRowToggle(swServiceEnabled);
+        bindRowToggle(swBrowse);
+        bindRowToggle(swDownload);
+        bindRowToggle(swUpload);
+        bindRowToggle(swDelete);
+        bindRowToggle(swRename);
         findViewById(R.id.tv_back).setOnClickListener(v -> finish());
 
         swServiceEnabled.setOnCheckedChangeListener(
@@ -134,8 +163,8 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
         if (ips == null || ips.length == 0) {
             TextView empty = new TextView(this);
             empty.setText("未检测到可用网络地址，请连接 Wi-Fi 或局域网后重试");
-            empty.setTextColor(getResources().getColor(R.color.ios_subtext));
-            empty.setTextSize(13f);
+            empty.setTextColor(ThemeManager.palette(this).sub);
+            empty.setTextSize(15f);
             llUrls.addView(empty);
             return;
         }
@@ -146,16 +175,23 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
             final String url = "http://" + ip.trim() + ":" + HTTP_PORT;
             TextView row = new TextView(this);
             row.setText(url);
-            row.setTextColor(getResources().getColor(R.color.ios_blue));
-            row.setTextSize(15f);
-            row.setBackgroundResource(R.drawable.bg_card);
+            ThemeManager.Palette pal = ThemeManager.palette(this);
+            row.setTextColor(pal.accent);
+            row.setTextSize(17f);
+            GradientDrawable card = new GradientDrawable();
+            card.setColor(pal.card);
+            card.setCornerRadius(dp(16));
+            card.setStroke(Math.max(1, dp(1)), pal.divider);
+            row.setBackground(card);
+            row.setMinimumHeight(dp(56));
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             row.setClickable(true);
             row.setFocusable(true);
             TypedValue fg = new TypedValue();
             if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, fg, true)) {
                 row.setForeground(getDrawable(fg.resourceId));
             }
-            int pad = dp(10);
+            int pad = dp(16);
             row.setPadding(pad, pad, pad, pad);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -208,12 +244,13 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
     }
 
     /** 绑定一个权限开关；底层每个请求都读 pref，这里写入即生效。 */
-    private void bindPermission(final CheckBox box, final int which) {
+    private void bindPermission(final SwitchCompat box, final int which) {
         box.setOnCheckedChangeListener((button, checked) -> {
             if (updatingUi) {
                 return;
             }
             applyPermission(which, checked);
+            updateStateLabel(box, checked);
             toast("已生效");
         });
     }
@@ -254,10 +291,19 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
                 .show();
     }
 
-    private void setCheckedQuietly(CheckBox box, boolean checked) {
+    private void setCheckedQuietly(SwitchCompat box, boolean checked) {
         updatingUi = true;
         box.setChecked(checked);
         updatingUi = false;
+        updateStateLabel(box, checked);
+    }
+
+    private void updateStateLabel(SwitchCompat box, boolean checked) {
+        TextView label = stateLabels.get(box);
+        if (label == null) return;
+        label.setText(checked ? "已开启" : "已关闭");
+        label.setTextColor(checked ? ThemeManager.palette(this).accent
+                : ThemeManager.palette(this).sub);
     }
 
     /** 日志是 JSONArray（每行一条），只展示最近 MAX_LOG_LINES 条。 */
