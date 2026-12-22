@@ -177,35 +177,34 @@ public final class DayNightController {
         if (context == null) {
             return false;
         }
+        // 两个原始值都读出来打进同一行日志：实车出现「延迟切换」时靠它定根因
+        // （setting 先变还是 config 先变、唤醒时读到的是不是旧值）
+        int setting = -1;
         try {
-            int v = Settings.Secure.getInt(context.getContentResolver(), KEY_UI_NIGHT_MODE, -1);
-            if (v == 2) {
-                Log.d(TAG, "isSystemNight: ui_night_mode=2 (night)");
-                return true;
-            }
-            if (v == 1) {
-                Log.d(TAG, "isSystemNight: ui_night_mode=1 (day)");
-                return false;
-            }
-            Log.d(TAG, "isSystemNight: ui_night_mode=" + v + " (auto), fall through to uiMode");
+            setting = Settings.Secure.getInt(context.getContentResolver(), KEY_UI_NIGHT_MODE, -1);
         } catch (Throwable t) {
             Log.w(TAG, "isSystemNight ui_night_mode read failed: " + t);
         }
+        int uiModeNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
         try {
-            int uiMode = context.getResources().getConfiguration().uiMode
+            uiModeNight = context.getResources().getConfiguration().uiMode
                     & Configuration.UI_MODE_NIGHT_MASK;
-            if (uiMode == Configuration.UI_MODE_NIGHT_YES) {
-                Log.d(TAG, "isSystemNight: uiMode=UI_MODE_NIGHT_YES");
-                return true;
-            }
-            if (uiMode == Configuration.UI_MODE_NIGHT_NO) {
-                Log.d(TAG, "isSystemNight: uiMode=UI_MODE_NIGHT_NO");
-                return false;
-            }
         } catch (Throwable t) {
             Log.w(TAG, "isSystemNight uiMode read failed: " + t);
         }
-        return false;
+        boolean night;
+        if (setting == 2) {
+            night = true;
+        } else if (setting == 1) {
+            night = false;
+        } else {
+            night = uiModeNight == Configuration.UI_MODE_NIGHT_YES;
+        }
+        Log.d(TAG, "isSystemNight: ui_night_mode=" + setting
+                + " uiModeNight=" + (uiModeNight == Configuration.UI_MODE_NIGHT_YES ? "YES"
+                        : uiModeNight == Configuration.UI_MODE_NIGHT_NO ? "NO" : "UNDEFINED")
+                + " -> night=" + night);
+        return night;
     }
 
     /** 车机昼夜 → 高德模式：夜间 → MODE_NIGHT(2)，日间 → MODE_DAY(1)。 */
