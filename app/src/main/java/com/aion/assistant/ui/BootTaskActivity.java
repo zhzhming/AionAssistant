@@ -223,6 +223,8 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         SwitchCompat switchView = new SwitchCompat(this);
         switchView.setSwitchMinWidth(dp(112));
         switchView.setMinHeight(dp(56));
+        switchView.setTrackResource(R.drawable.switch_track_big);
+        switchView.setThumbResource(R.drawable.switch_thumb_big);
         switchView.setChecked(task.isEnabled());
         switchView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));

@@ -85,6 +85,8 @@
         android:layout_height="wrap_content"
                     android:minHeight="56dp"
                     android:switchMinWidth="112dp"
+                    android:thumb="@drawable/switch_thumb_big"
+                    android:track="@drawable/switch_track_big"
         android:layout_marginStart="10dp"
         android:focusable="false" />
 </LinearLayout>
