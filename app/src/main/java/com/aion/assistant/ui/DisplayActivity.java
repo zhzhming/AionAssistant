@@ -297,11 +297,9 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         updatingUi = false;
 
         if (auto) {
-            tvRotationState.setText("自动旋转：已开启（屏幕跟随重力传感器）\n"
-                    + "user_rotation = " + rotation + "（" + degrees + "）→ 自动旋转开启时不生效");
+            tvRotationState.setText("自动旋转已开启，屏幕跟随重力传感器");
         } else {
-            tvRotationState.setText("自动旋转：已关闭（方向已锁定）\n"
-                    + "user_rotation = " + rotation + "（当前方向 " + degrees + "）");
+            tvRotationState.setText("方向已锁定为 " + degrees);
         }
 
         // 高亮 user_rotation 对应的角度按钮（这是系统里真实存着的值）
@@ -332,18 +330,12 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         tvBrightnessValue.setText(shown + " / " + max
                 + (value > max ? "（系统值 " + value + " 超出档位）" : ""));
 
-        tvBrightnessMode.setText("当前模式：" + (auto ? "自动亮度" : "手动")
-                + "（screen_brightness_mode = " + mode + "）");
+        tvBrightnessMode.setText(auto ? "自动亮度已开启" : "手动亮度，拖动滑条调节");
 
         if (vendorScale) {
-            tvBrightnessScale.setText("亮度档位：0–" + max + " 级（车机厂商档位，读自 persist.sv.brightness.day/night.last.value = "
-                    + DisplayController.readVendorBrightnessLevel() + "）"
-                    + "\n滑条已按 0–" + max + " 级写入 screen_brightness；车机亮度由厂商 sv 亮度服务按昼夜回写"
-                    + "（日 12 / 夜 9）：写后读回若被改，会如实显示读回值并提示「已被系统覆盖」");
+            tvBrightnessScale.setText("车机亮度由原车系统按昼夜接管，调节可能被覆盖");
         } else {
-            tvBrightnessScale.setText("亮度档位：0–" + max + "（AOSP config_screenBrightnessSettingMaximum）"
-                    + "\n拖动滑条松手后写入 screen_brightness（0–" + max + "）；写后读回若被系统改动，"
-                    + "会如实显示读回值并提示「已被系统覆盖」");
+            tvBrightnessScale.setText("拖动滑条松手后生效");
         }
     }
 
@@ -355,12 +347,10 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         if (index >= 0) {
             tvTimeoutCurrent.setText(timeout >= DisplayController.SCREEN_OFF_NEVER
                     ? "当前：永不（不熄屏）"
-                    : "当前：" + DisplayController.SCREEN_OFF_LABELS[index]
-                    + "（" + timeout + " ms）");
+                    : "当前：" + DisplayController.SCREEN_OFF_LABELS[index]);
         } else {
             // 不是预设档位（比如车机自己设的 15 秒）：如实显示，不高亮任何按钮
-            tvTimeoutCurrent.setText("当前：" + DisplayController.formatTimeout(timeout)
-                    + "（" + timeout + " ms，非预设档位）");
+            tvTimeoutCurrent.setText("当前：" + DisplayController.formatTimeout(timeout));
         }
 
         for (int i = 0; i < timeoutButtons.length; i++) {

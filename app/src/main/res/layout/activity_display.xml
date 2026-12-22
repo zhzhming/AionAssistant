@@ -165,12 +165,13 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="⚠️ 全局沉浸可能连车机底栏（主页/空调）一起隐藏，上滑未必呼得出。回不来时：长按悬浮球选「关闭全局沉浸」，或回本页点「全部关闭并恢复」。"
+                android:text="注意：全局沉浸可能连车机底栏（主页/空调）一起隐藏，上滑未必呼得出。回不来时：长按悬浮球选「关闭全局沉浸」，或回本页点「全部关闭并恢复」。"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
             <TextView
                 android:id="@+id/tv_policy_value"
+                android:visibility="gone"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
@@ -181,6 +182,7 @@
 
             <TextView
                 android:id="@+id/tv_policy_backup"
+                android:visibility="gone"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
@@ -297,7 +299,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="accelerometer_rotation（1 自动 / 0 锁定）"
+                        android:text="跟随重力传感器"
                         android:textColor="@color/ios_subtext"
                         android:textSize="14sp" />
                 </LinearLayout>
@@ -406,7 +408,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="点角度会关闭自动旋转并写 user_rotation（0=0° 1=90° 2=180° 3=270°）"
+                android:text="点角度即锁定该方向"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
         </LinearLayout>
@@ -471,7 +473,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="screen_brightness_mode（1 自动 / 0 手动）"
+                        android:text="按环境光自动调节"
                         android:textColor="@color/ios_subtext"
                         android:textSize="14sp" />
                 </LinearLayout>
@@ -559,7 +561,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="screen_off_timeout：无操作后自动熄屏的等待时间（毫秒）"
+                android:text="无操作后自动熄屏"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
