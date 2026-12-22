@@ -161,19 +161,35 @@ public final class DayNightController {
     }
 
     // ------------------------------------------------------------------
-    // v0.3.5：跟车机昼夜设置走（不看车灯）
-    //   - 主：Configuration.uiMode 的 UI_MODE_NIGHT_YES / NO（系统当前生效状态）
-    //   - 兜底：Settings.Secure "ui_night_mode"（2=夜间, 1=日间, 0=自动）
+    // v0.3.5：跟车机昼夜设置走（不看车灯）；v0.5.3 调整读取优先级
+    //   - 主：Settings.Secure "ui_night_mode" 明确值（2=夜间, 1=日间）
+    //   - 自动（0）时：Configuration.uiMode 的 UI_MODE_NIGHT_YES / NO（实际生效状态）
     //   - 夜间 → MODE_NIGHT(2)；日间 → MODE_DAY(1)
     // ------------------------------------------------------------------
 
     /**
      * 读取车机当前是否处于夜间模式（跟车机设置走，不看车灯）。
-     * 优先 Configuration.uiMode（系统实际生效的昼夜）；读不到再回退 Settings.Secure ui_night_mode。
+     * Settings.Secure ui_night_mode 为明确值（1=日间 / 2=夜间）时以它为准——
+     * 那是车机/用户的明确选择；为 0（自动）或读不到时看 Configuration.uiMode
+     * 的实际生效状态。两者不一致时（部分 ROM 只写 setting 不刷 config）以 setting 为准。
      */
     public static boolean isSystemNight(Context context) {
         if (context == null) {
             return false;
+        }
+        try {
+            int v = Settings.Secure.getInt(context.getContentResolver(), KEY_UI_NIGHT_MODE, -1);
+            if (v == 2) {
+                Log.d(TAG, "isSystemNight: ui_night_mode=2 (night)");
+                return true;
+            }
+            if (v == 1) {
+                Log.d(TAG, "isSystemNight: ui_night_mode=1 (day)");
+                return false;
+            }
+            Log.d(TAG, "isSystemNight: ui_night_mode=" + v + " (auto), fall through to uiMode");
+        } catch (Throwable t) {
+            Log.w(TAG, "isSystemNight ui_night_mode read failed: " + t);
         }
         try {
             int uiMode = context.getResources().getConfiguration().uiMode
@@ -189,14 +205,7 @@ public final class DayNightController {
         } catch (Throwable t) {
             Log.w(TAG, "isSystemNight uiMode read failed: " + t);
         }
-        try {
-            int v = Settings.Secure.getInt(context.getContentResolver(), KEY_UI_NIGHT_MODE, -1);
-            Log.d(TAG, "isSystemNight: ui_night_mode=" + v);
-            return v == 2;
-        } catch (Throwable t) {
-            Log.w(TAG, "isSystemNight ui_night_mode fallback failed: " + t);
-            return false;
-        }
+        return false;
     }
 
     /** 车机昼夜 → 高德模式：夜间 → MODE_NIGHT(2)，日间 → MODE_DAY(1)。 */
