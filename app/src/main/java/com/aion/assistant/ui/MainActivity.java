@@ -71,12 +71,15 @@ public class MainActivity extends ImmersiveBaseActivity {
     }
 
     private ThemeManager.Palette palette;
-    private int sidebarFilter = 0; // 主题 C 左导航：0=全部 1=系统 2=应用 3=终端
+    private int sidebarFilter = 0; // 主题 C 左导航：0=概览 1=系统 2=应用 3=媒体 4=快捷 5=任务 6=设置
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_main);
+        setContentView(ThemeManager.getStyle(this) == ThemeManager.STYLE_SIDEBAR
+                ? R.layout.activity_main_glass : R.layout.activity_main);
+        if (savedInstanceState != null) sidebarFilter = Math.max(0, Math.min(6,
+                savedInstanceState.getInt("sidebar_filter", 0)));
 
         // 全屏沉浸（占满屏）
         applyImmersiveFullscreen();
@@ -110,6 +113,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         palette = ThemeManager.palette(this);
         View root = ((ViewGroup) findViewById(android.R.id.content)).getChildAt(0);
         ThemeManager.recolor(this, root);
+        if (ThemeManager.getStyle(this) == ThemeManager.STYLE_SIDEBAR) {
+            root.setBackground(new HomeGlassDrawable(palette.night));
+        }
         View btnTheme = findViewById(R.id.btn_theme);
         if (btnTheme != null) {
             btnTheme.setOnClickListener(v -> showThemeDialog());
@@ -137,6 +143,12 @@ public class MainActivity extends ImmersiveBaseActivity {
         } else {
             Toast.makeText(this, "自动打开 ADB 失败（adb_enabled=" + now + "）", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putInt("sidebar_filter", sidebarFilter);
+        super.onSaveInstanceState(outState);
     }
 
     private void refreshAdbStatusLater() {
@@ -295,50 +307,145 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
     }
 
-    /** 主题 C：左导航筛选 + 右侧带说明的列表行。 */
+    /** Fixed glass rail + independently scrollable feature area; no outer ScrollView. */
     private void buildSidebar(LinearLayout container) {
         container.setOrientation(LinearLayout.HORIZONTAL);
-
+        final boolean night = palette.night;
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.VERTICAL);
-        nav.setBackground(cardBg());
-        nav.setPadding(dp(12), dp(16), dp(12), dp(16));
-        nav.setElevation(dp(4));
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(190), LinearLayout.LayoutParams.WRAP_CONTENT);
-        nlp.rightMargin = dp(14);
-        nav.setLayoutParams(nlp);
-        String[] navTitles = {"⌂ 主页", "⚙ 系统", "▤ 应用", ">_ 终端"};
+        nav.setBackground(glassSurface(false));
+        nav.setPadding(dp(12), dp(18), dp(12), dp(10));
+        int widthDp = getResources().getConfiguration().screenWidthDp;
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(widthDp < 1000 ? 218 : 258), -1);
+        nlp.rightMargin = dp(16);
+        container.addView(nav, nlp);
+
+        TextView brand = glassText("Aion Assistant", 21, true);
+        brand.setPadding(dp(10), 0, 0, dp(4));
+        nav.addView(brand);
+        TextView caption = glassText("车机控制中心", 13, false);
+        caption.setPadding(dp(10), 0, 0, dp(18));
+        nav.addView(caption);
+        TextView moduleLabel = glassText("模块", 12, false);
+        moduleLabel.setPadding(dp(12), 0, 0, dp(6));
+        nav.addView(moduleLabel);
+
+        String[] navTitles = {"⌂  概览", "⚙  系统控制", "▤  应用管理", "♫  媒体与壁纸", "✦  快捷操作", ">_  任务与终端", "☷  设置"};
+        String[] descriptions = {"设备与系统信息，一眼掌握。", "连接、显示与系统级控制。", "管理应用安装与后台运行。",
+                "媒体状态与车机外观个性化。", "便捷访问本地文件与共享服务。", "开机自动化与高级诊断工具。", "权限、自启与助手外观偏好。"};
+        // Short landscape windows may scroll the module list, never the whole homepage.
+        android.widget.ScrollView navScroll = new android.widget.ScrollView(this);
+        navScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout navItems = new LinearLayout(this);
+        navItems.setOrientation(LinearLayout.VERTICAL);
+        navScroll.addView(navItems, new android.widget.ScrollView.LayoutParams(-1, -2));
+        nav.addView(navScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         for (int i = 0; i < navTitles.length; i++) {
             final int idx = i;
-            TextView item = new TextView(this);
-            item.setText(navTitles[i]);
-            item.setTextSize(19f);
-            item.setPadding(dp(16), dp(14), dp(16), dp(14));
+            TextView item = glassText(navTitles[i], 16, idx == sidebarFilter);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setPadding(dp(13), 0, dp(8), 0);
             if (idx == sidebarFilter) {
-                GradientDrawable gd = new GradientDrawable();
-                gd.setColor(palette.accent);
-                gd.setCornerRadius(dp(14));
-                item.setBackground(gd);
-                item.setTextColor(0xFFFFFFFF);
-                item.setTypeface(null, Typeface.BOLD);
-            } else {
+                item.setBackground(glassSurface(true));
                 item.setTextColor(palette.text);
             }
-            item.setOnClickListener(v -> {
-                sidebarFilter = idx;
-                buildSections();
-            });
-            nav.addView(item);
+            item.setSelected(idx == sidebarFilter);
+            item.setContentDescription(navTitles[i].substring(navTitles[i].indexOf(' ') + 1).trim());
+            addRipple(item);
+            item.setOnClickListener(v -> { sidebarFilter = idx; buildSections(); refreshAdbStatus(); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(48));
+            lp.bottomMargin = dp(4);
+            navItems.addView(item, lp);
         }
-        container.addView(nav);
+        View navLine = new View(this);
+        navLine.setBackgroundColor(night ? 0x1FFFFFFF : 0x220F253C);
+        nav.addView(navLine, new LinearLayout.LayoutParams(-1, dp(1)));
+        LinearLayout navigation = new LinearLayout(this);
+        navigation.setOrientation(LinearLayout.HORIZONTAL);
+        TextView back = glassButton("返回", this::onBackPressed);
+        TextView home = glassButton("车机主页", this::goHome);
+        navigation.addView(back, new LinearLayout.LayoutParams(0, dp(48), 1));
+        navigation.addView(home, new LinearLayout.LayoutParams(0, dp(48), 1));
+        nav.addView(navigation);
 
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        if (sidebarFilter == 0 || sidebarFilter == 1) addListRows(list, sysFeatures());
-        if (sidebarFilter == 0 || sidebarFilter == 2) addListRows(list, appFeatures());
-        if (sidebarFilter == 0 || sidebarFilter == 3) addListRows(list, taskFeatures());
-        container.addView(list);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(glassSurface(false));
+        panel.setPadding(dp(24), dp(20), dp(24), dp(12));
+        container.addView(panel, new LinearLayout.LayoutParams(0, -1, 1));
+        TextView crumb = glassText("控制中心  /  " + navTitles[sidebarFilter].substring(navTitles[sidebarFilter].indexOf(' ') + 1).trim(), 12, false);
+        panel.addView(crumb);
+        LinearLayout headingRow = new LinearLayout(this);
+        headingRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView heading = glassText(navTitles[sidebarFilter].substring(navTitles[sidebarFilter].indexOf(' ') + 1).trim(), 28, true);
+        headingRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView theme = glassButton("主题  ⌄", this::showThemeDialog);
+        headingRow.addView(theme, new LinearLayout.LayoutParams(dp(86), dp(48)));
+        panel.addView(headingRow);
+        TextView lead = glassText(descriptions[sidebarFilter], 14, false);
+        lead.setPadding(0, dp(4), 0, dp(16));
+        panel.addView(lead);
+        View divider = new View(this);
+        divider.setBackgroundColor(night ? 0x1FFFFFFF : 0x220F253C);
+        panel.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams rowsLp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        rowsLp.topMargin = dp(14);
+        android.widget.ScrollView rowsScroll = new android.widget.ScrollView(this);
+        rowsScroll.setFillViewport(false);
+        rowsScroll.setClipToPadding(false);
+        rowsScroll.setPadding(0, 0, 0, dp(8));
+        rowsScroll.addView(rows, new android.widget.ScrollView.LayoutParams(-1, -2));
+        panel.addView(rowsScroll, rowsLp);
+        List<Feature> sys = sysFeatures(), apps = appFeatures(), tasks = taskFeatures();
+        if (sidebarFilter == 0) addMatching(rows, sys, "系统信息");
+        if (sidebarFilter == 1) { addMatching(rows, sys, "ADB 开关", "系统工具", "显示调优", "日行灯", "悬浮返回键"); }
+        if (sidebarFilter == 2) addMatching(rows, apps, "应用管理", "本地商店", "后台管理");
+        if (sidebarFilter == 3) addMatching(rows, sys, "媒体监听", "车机壁纸");
+        if (sidebarFilter == 4) addMatching(rows, sys, "文件管理");
+        if (sidebarFilter == 5) addListRows(rows, tasks);
+        if (sidebarFilter == 6) addMatching(rows, apps, "权限管理", "自启管理");
+        View footerLine = new View(this);
+        footerLine.setBackgroundColor(night ? 0x1FFFFFFF : 0x220F253C);
+        panel.addView(footerLine, new LinearLayout.LayoutParams(-1, dp(1)));
+        LinearLayout footer = new LinearLayout(this);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        TextView summary = glassText(rows.getChildCount() + " 项功能 · " + com.aion.assistant.BuildConfig.VERSION_NAME, 12, false);
+        footer.addView(summary, new LinearLayout.LayoutParams(0, -2, 1));
+        tvHeaderStatus = glassButton("ADB · 读取中", this::showAdbDialog);
+        tvHeaderStatus.setId(R.id.tv_header_status);
+        footer.addView(tvHeaderStatus, new LinearLayout.LayoutParams(-2, dp(48)));
+        panel.addView(footer);
+    }
+
+    private GradientDrawable glassSurface(boolean subtle) {
+        return HomeGlassDrawable.surface(getResources().getDisplayMetrics().density, palette.night, subtle);
+    }
+
+    private TextView glassText(String text, float size, boolean strong) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(strong ? palette.text : palette.sub);
+        if (strong) view.setTypeface(null, Typeface.BOLD);
+        return view;
+    }
+
+    private TextView glassButton(String text, Runnable action) {
+        TextView view = glassText(text, 14, false);
+        view.setTextColor(palette.accent);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(10), 0, dp(10), 0);
+        addRipple(view);
+        view.setOnClickListener(v -> action.run());
+        return view;
+    }
+
+    private void addMatching(LinearLayout target, List<Feature> source, String... titles) {
+        List<Feature> selected = new ArrayList<>();
+        for (Feature feature : source) for (String title : titles) if (feature.title.equals(title)) selected.add(feature);
+        addListRows(target, selected);
     }
 
     private void addListRows(LinearLayout list, List<Feature> features) {
@@ -346,15 +453,15 @@ public class MainActivity extends ImmersiveBaseActivity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(cardBg());
+            row.setBackground(glassSurface(true));
             row.setPadding(dp(18), dp(12), dp(18), dp(12));
-            row.setElevation(dp(2));
+            row.setMinimumHeight(dp(80));
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             rlp.bottomMargin = dp(8);
             row.setLayoutParams(rlp);
 
-            View icon = buildIcon(f, 56, 22f);
+            View icon = buildIcon(f, 48, 22f);
             row.addView(icon);
 
             LinearLayout texts = new LinearLayout(this);
@@ -529,7 +636,7 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     /** 主题选择：先选款式，再选昼夜（跟随车机/锁定浅色/锁定深色），保存后 recreate 即时生效。 */
     private void showThemeDialog() {
-        final String[] styles = {"浅色卡片", "深色夜驾", "侧栏列表"};
+        final String[] styles = {"浅色卡片", "深色夜驾", "玻璃侧栏"};
         final int[] picked = {ThemeManager.getStyle(this)};
         immersiveBuilder()
                 .setTitle("选择主题")
@@ -621,7 +728,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
         TextView heroSub = findViewById(R.id.tv_hero_sub);
         if (heroSub != null) {
-            heroSub.setText("TCP " + portText + (enabled == 1 ? " · 可通过电脑远程连接" : " · 点这里开启"));
+            heroSub.setText("TCP " + portText + (enabled == 1
+                    ? (port == null || port.isEmpty() ? " · 网络连接未配置" : " · 网络可达性待验证")
+                    : " · 点这里开启"));
         }
     }
 
@@ -633,12 +742,12 @@ public class MainActivity extends ImmersiveBaseActivity {
         String message = "adb_enabled = " + enabled + (enabled == 1 ? "（开启）" : "（关闭）")
                 + "\nTCP 端口 = " + portText;
 
-        immersiveBuilder()
+        AlertDialog adbDialog = immersiveBuilder()
                 .setTitle("ADB 开关")
                 .setMessage(message)
                 .setNeutralButton("刷新状态", null)
                 .setPositiveButton(enabled == 1 ? "关闭 ADB" : "打开 ADB", (dialog, which) -> {
-                    final boolean wantEnable = (enabled != 1);
+                    final boolean wantEnable = (AdbController.readAdbEnabled(this) != 1);
                     if (wantEnable) {
                         AdbController.enableAdb(this);
                     } else {
@@ -657,7 +766,16 @@ public class MainActivity extends ImmersiveBaseActivity {
                     refreshAdbStatus();
                 })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+        adbDialog.setOnShowListener(ignored -> adbDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            int current = AdbController.readAdbEnabled(this);
+            String currentPort = AdbController.readTcpPort(this);
+            adbDialog.setMessage("adb_enabled = " + current + (current == 1 ? "（开启）" : "（关闭）")
+                    + "\nTCP 端口 = " + (currentPort == null || currentPort.isEmpty() ? "未设置" : currentPort));
+            adbDialog.getButton(AlertDialog.BUTTON_POSITIVE).setText(current == 1 ? "关闭 ADB" : "打开 ADB");
+            refreshAdbStatus();
+        }));
+        adbDialog.show();
     }
 
     /** 系统信息：只读，使用 Build 类。 */

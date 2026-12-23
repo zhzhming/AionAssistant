@@ -130,8 +130,10 @@ public final class ThemeManager {
     }
 
     public static int getStyle(Context c) {
-        int s = prefs(c).getInt(KEY_STYLE, STYLE_CARD);
-        return (s >= 0 && s <= 2) ? s : STYLE_CARD;
+        // Only implicit defaults migrate. Explicitly saved legacy styles 0/1 remain selectable.
+        // No repeated override and no night-mode change from homepage migration.
+        int s = prefs(c).getInt(KEY_STYLE, STYLE_SIDEBAR);
+        return (s >= 0 && s <= 2) ? s : STYLE_SIDEBAR;
     }
 
     public static int getNightMode(Context c) {

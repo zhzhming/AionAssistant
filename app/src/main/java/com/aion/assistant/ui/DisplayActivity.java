@@ -24,7 +24,7 @@ import com.aion.assistant.display.DisplayController;
  * 1. 沉浸模式：App 内粘性沉浸（v0.5.1，不再写全局 policy_control）
  *      - 开启 → 只写 SharedPreferences 标记 app_immersive_enabled=true，
  *        ImmersiveBaseActivity 据此套 IMMERSIVE_STICKY | HIDE_NAVIGATION | FULLSCREEN；
- *        从屏幕底部上滑临时显示状态栏 / 导航栏，约 2 秒后自动隐藏；退出 App 自动恢复。
+ *        助手页面内底边上滑提供约 2 秒临时显示兜底；原生边缘手势由 ROM 处理；退出 App 自动恢复。
  *      - 关闭 → 清标记，Activity 恢复 SYSTEM_UI_FLAG_VISIBLE，系统栏立刻回来；
  *        同时兼容清理历史版本遗留的全局 policy_control 沉浸值。
  * 2. 屏幕旋转：accelerometer_rotation（自动旋转开关）+ user_rotation（0/90/180/270 四档锁定）

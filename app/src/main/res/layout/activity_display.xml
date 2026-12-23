@@ -105,7 +105,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="本 App 沉浸：只在本助手内全屏，退出自动恢复。全局沉浸：所有 App 都隐藏系统栏（助手自身除外，开关够得着）。"
+                android:text="本 App 沉浸：助手页面内从底边快速上滑可临时显示上下系统栏，约 2 秒后恢复；退出自动恢复。全局沉浸：所有 App 都隐藏系统栏（助手自身除外）。其他 App 的边缘手势由车机系统决定。"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
