@@ -10,6 +10,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.aion.assistant.R;
+import com.aion.assistant.boottask.TaskRunManager;
 import com.aion.assistant.tools.SystemTools;
 
 /**
@@ -25,6 +26,12 @@ import com.aion.assistant.tools.SystemTools;
  * 所有业务逻辑都在 {@link SystemTools} 里，本类只负责「读 → 显示 → 响应点击」。
  */
 public class ToolsActivity extends ImmersiveBaseActivity {
+    private TaskRunManager mRuns;
+    private String mShownCleanup="";
+    private final android.os.Handler cleanupHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable cleanupPoll=new Runnable() {
+        public void run() { renderCleanup(); cleanupHandler.postDelayed(this,500); }
+    };
 
     /** 内存 / 进程数的自动刷新周期（毫秒） */
     private static final long REFRESH_INTERVAL_MS = 2000L;
@@ -74,6 +81,8 @@ public class ToolsActivity extends ImmersiveBaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_tools);
+        mRuns=TaskRunManager.get(this);
+        if (savedInstanceState!=null) mShownCleanup=savedInstanceState.getString("shown_cleanup", "");
 
         bindViews();
         bindListeners();
@@ -88,6 +97,7 @@ public class ToolsActivity extends ImmersiveBaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        cleanupHandler.post(cleanupPoll);
         // 回到页面时全量刷新一次（用户在别处改了动画/旋转也能立刻反映出来）
         refreshAll();
         // 启动周期刷新
@@ -97,6 +107,7 @@ public class ToolsActivity extends ImmersiveBaseActivity {
 
     @Override
     protected void onPause() {
+        cleanupHandler.removeCallbacks(cleanupPoll);
         super.onPause();
         // 页面不可见时停掉所有回调，避免后台空转和内存泄漏
         handler.removeCallbacksAndMessages(null);
@@ -212,16 +223,23 @@ public class ToolsActivity extends ImmersiveBaseActivity {
 
     /** 「清理后台」：遍历非系统进程逐个 killBackgroundProcesses，并 Toast 清理数量。 */
     private void onCleanClicked() {
-        int killed = SystemTools.cleanBackgroundProcesses(this);
-        if (killed > 0) {
-            Toast.makeText(this, "已清理 " + killed + " 个后台进程", Toast.LENGTH_SHORT).show();
-        } else {
-            Toast.makeText(this, "没有可清理的第三方后台进程", Toast.LENGTH_SHORT).show();
+        final android.content.Context app=getApplicationContext();
+        if (!mRuns.submit("cleanup",()->SystemTools.cleanBackgroundProcessesReport(app),null))
+            Toast.makeText(this,"应用级作业忙或状态 UNKNOWN，未提交清理",Toast.LENGTH_SHORT).show();
+        renderCleanup();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out); out.putString("shown_cleanup",mShownCleanup);
+    }
+    private void renderCleanup() {
+        findViewById(R.id.btn_clean).setEnabled(!mRuns.isBusy());
+        TaskRunManager.Snapshot job=mRuns.snapshot("cleanup");
+        if (job!=null && !job.active && !job.runId.equals(mShownCleanup)) {
+            mShownCleanup=job.runId;
+            appCompatImmersiveBuilder().setTitle("清理作业 "+job.state)
+                    .setMessage("runId="+job.runId+"\n"+job.output).setPositiveButton("关闭",null).show();
         }
-        // 先刷一次，再延迟刷一次（系统杀进程是异步的，内存回收需要一点时间）
-        refreshMemory();
-        handler.removeCallbacks(delayedMemoryRefresh);
-        handler.postDelayed(delayedMemoryRefresh, CLEAN_REFRESH_DELAY_MS);
     }
 
     /**

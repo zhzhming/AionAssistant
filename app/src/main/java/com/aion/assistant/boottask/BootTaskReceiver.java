@@ -23,8 +23,8 @@ import java.util.List;
  * <ol>
  *   <li><b>去重</b>：上述广播在同一次开机里往往几秒内先后到达，如果不去重，
  *       同一批命令会被执行 2~3 次。这里用「开机场次标识」
- *       （wall clock - elapsedRealtime，同一次开机内基本恒定）判断本次开机是否已经跑过，
- *       再加一个 10 秒的时间窗兜底。</li>
+ *       （kernel boot_id；不可读时用系统 boot_count）原子领取并同步落盘；
+ *       同一 boot 的在途或完成记录都不自动重放。</li>
  *   <li><b>不阻塞主线程</b>：{@code onReceive} 只有约 10 秒就 ANR，
  *       所以用 {@link #goAsync()} 拿 PendingResult 延长生命周期，把真正的执行放到后台线程，
  *       执行完必须 {@code finish()}，否则系统会认为广播没处理完。</li>
@@ -43,15 +43,6 @@ public class BootTaskReceiver extends BroadcastReceiver {
 
     private static final String TAG = "BootTaskReceiver";
 
-    /**
-     * 「同一次开机」的判定容差：开机后系统时间可能被 NTP 校正几秒，
-     * 所以不要求场次标识完全相等，相差 30 秒以内都算同一次开机。
-     */
-    private static final long BOOT_SESSION_TOLERANCE_MS = 30_000L;
-
-    /** 兜底去重窗口：同一次开机内 10 秒内重复到达的广播只执行一次 */
-    private static final long DEDUPE_WINDOW_MS = 10_000L;
-
     @Override
     public void onReceive(Context context, Intent intent) {
         if (context == null || intent == null) {
@@ -66,67 +57,58 @@ public class BootTaskReceiver extends BroadcastReceiver {
         final Context appContext = context.getApplicationContext();
         final BootTaskStore store = BootTaskStore.getInstance(appContext);
 
-        // ---------- ① 去重：同一次开机只执行一轮 ----------
-        long now = System.currentTimeMillis();
-        long bootId = now - SystemClock.elapsedRealtime(); // 本次开机的「场次标识」
-        long lastBootId = store.getLastBootId();
-        boolean sameBootSession = lastBootId != Long.MIN_VALUE
-                && Math.abs(bootId - lastBootId) <= BOOT_SESSION_TOLERANCE_MS;
-        long lastTrigger = store.getLastTriggerTime();
-        boolean tooSoon = lastTrigger > 0 && (now - lastTrigger) < DEDUPE_WINDOW_MS;
-        if (sameBootSession || tooSoon) {
-            Log.i(TAG, "本次开机已执行过开机任务，跳过广播：" + action);
-            return;
-        }
-
-        // ---------- ② 取「已启用」的任务 ----------
-        final List<BootTask> tasks = store.getEnabledTasks();
-        if (tasks.isEmpty()) {
-            Log.i(TAG, "没有启用的开机任务，跳过广播：" + action);
-            return;
-        }
-
-        // 先把「已触发」记下来，防止广播重入 / 多个广播并发时重复执行
-        store.setLastBootId(bootId);
-        store.setLastTriggerTime(now);
-
-        // ---------- ③ goAsync + 后台线程执行 ----------
+        // Obtain the async lifetime before any disk IO; claiming/commit stays off main.
         final PendingResult pendingResult = goAsync();
-        Thread worker = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                String log = null;
-                try {
-                    Log.i(TAG, "开始执行开机任务，共 " + tasks.size() + " 个；触发广播：" + action);
-                    // 单条 30 秒超时 + 整批 45 秒总预算：
-                    // 到预算就收手，剩余任务标「跳过（超总时长）」，保证不会拖到广播 ANR 被杀
-                    log = BootTaskExecutor.executeTasks(tasks, action,
-                            BootTaskExecutor.BOOT_TASK_TIMEOUT_MS, BootTaskExecutor.TOTAL_BUDGET_MS);
-                    Log.i(TAG, "开机任务执行完毕");
-                } catch (Throwable t) {
-                    // 兜底：任何异常都不能让广播进程崩溃
-                    Log.e(TAG, "执行开机任务出错", t);
-                    log = "执行开机任务出错：" + t.getClass().getSimpleName()
-                            + (t.getMessage() == null ? "" : "（" + t.getMessage() + "）");
-                } finally {
-                    // ① 先落盘：finish() 之后系统随时可能回收本进程，
-                    //    日志必须在 finish() 之前写进 SharedPreferences，否则「上次执行」很可能丢
+        try {
+        Thread dispatcher = new Thread(() -> {
+            try {
+                final TaskRunManager runs=TaskRunManager.get(appContext);
+                if (!runs.awaitReady(2000) || !runs.submit("boot", () -> {
+                    String runId=null, log=null;
+                    boolean completed=false;
                     try {
-                        store.saveLastRunLog(log == null ? "（本次没有产生日志）" : log);
-                    } catch (Exception e) {
-                        Log.w(TAG, "保存执行日志失败: " + e.getMessage());
+                        List<BootTask> tasks=store.getEnabledTasks();
+                        if (tasks.isEmpty()) return "没有已启用的开机任务";
+                        runId=store.claimBootRun(readBootIdentity(appContext),SystemClock.elapsedRealtime());
+                        if (runId==null) return "同 boot 已领取或身份/持久化 UNKNOWN；未启动命令";
+                        if (!store.markBootRunStarted(runId))
+                            return log="RUNNING 未能持久化，未启动命令";
+                        log=BootTaskExecutor.executeTasks(tasks,action,
+                                BootTaskExecutor.BOOT_TASK_TIMEOUT_MS,BootTaskExecutor.TOTAL_BUDGET_MS);
+                        completed=!Thread.currentThread().isInterrupted() && !BootTaskExecutor.isShellQuarantined();
+                        return log;
+                    } finally {
+                        if (runId!=null && !store.finishBootRun(runId,log,completed))
+                            throw new IllegalStateException("最终 boot 状态未落盘；不自动重放");
                     }
-                    // ② 最后才 finish()：无论成功失败都要调用，否则系统会认为广播一直没处理完
-                    try {
-                        pendingResult.finish();
-                    } catch (Exception ignored) {
-                        // 忽略重复 finish 之类的异常
-                    }
+                }, pendingResult::finish)) {
+                    Log.i(TAG,"应用级作业忙/恢复失败/UNKNOWN，本次广播未启动命令");
+                    pendingResult.finish();
                 }
+            } catch(Throwable failure) {
+                Log.e(TAG,"分派开机作业失败",failure); pendingResult.finish();
             }
-        }, "boot-task-runner");
-        worker.setDaemon(true);
-        worker.start();
+        },"boot-task-dispatch");
+        dispatcher.setDaemon(true);
+        dispatcher.start();
+        } catch(Throwable failure) { pendingResult.finish(); Log.e(TAG,"初始化或启动分派失败",failure); }
+    }
+
+    /** Keep BOTH available sources, so fallback -> kernel recovery is not a new boot. */
+    private static String readBootIdentity(Context context) {
+        String kernel = null;
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.FileReader("/proc/sys/kernel/random/boot_id"))) {
+            String value = reader.readLine();
+            if (value != null && value.matches("[0-9a-fA-F-]{36}")) kernel = "kernel:" + value;
+        } catch (Exception unavailable) { }
+        String count = null;
+        try {
+            int value = android.provider.Settings.Global.getInt(context.getContentResolver(), "boot_count");
+            if (value >= 0) count = "count:" + value;
+        } catch (Exception unavailable) { }
+        if (kernel == null) return count;
+        return count == null ? kernel : kernel + "|" + count;
     }
 
     /** 判断是不是开机类广播。 */

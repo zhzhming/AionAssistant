@@ -29,7 +29,7 @@ import java.util.List;
  * <p><b>权限说明</b>：{@code getActiveSessions()} 要求调用方满足下面任意一条，否则抛
  * {@code SecurityException}：</p>
  * <ul>
- *   <li>持有 {@code android.permission.MEDIA_CONTENT_CONTROL}（系统 App / system uid 才拿得到）；</li>
+ *   <li>持有 {@code android.permission.MEDIA_CONTENT_CONTROL}（由签名或特权身份授予，并非仅取决于 UID1000）；</li>
  *   <li>或者被用户授予了「通知使用权」，且把 {@link MediaMonitorService} 的组件名传给系统做校验。</li>
  * </ul>
  *
@@ -213,9 +213,10 @@ public final class MediaMonitor {
         }
 
         MediaInfo fallback = null;
+        boolean[] readFailed = new boolean[1];
         for (int i = 0; i < sessions.size(); i++) {
             MediaController controller = sessions.get(i);
-            MediaInfo info = readController(controller);
+            MediaInfo info = readController(controller, readFailed);
             if (info == null) {
                 continue;
             }
@@ -230,7 +231,10 @@ public final class MediaMonitor {
         if (fallback != null) {
             return PlaybackResult.ok(fallback, sessions.size());
         }
-        // 有会话，但一条元数据都读不到
+        // 没有可用结果时，读取异常不能冒充播放器没有提供元数据。
+        if (readFailed[0]) {
+            return PlaybackResult.unavailable();
+        }
         return PlaybackResult.noMetadata(sessions.size());
     }
 
@@ -313,6 +317,10 @@ public final class MediaMonitor {
      * @return 媒体信息，读不到返回 null
      */
     public static MediaInfo readController(MediaController controller) {
+        return readController(controller, null);
+    }
+
+    private static MediaInfo readController(MediaController controller, boolean[] readFailed) {
         if (controller == null) {
             return null;
         }
@@ -321,6 +329,9 @@ public final class MediaMonitor {
         try {
             metadata = controller.getMetadata();
         } catch (Throwable t) {
+            if (readFailed != null) {
+                readFailed[0] = true;
+            }
             Log.w(TAG, "getMetadata 失败", t);
         }
         if (metadata == null) {
@@ -335,9 +346,9 @@ public final class MediaMonitor {
             Log.w(TAG, "getPlaybackState 失败", t);
         }
 
-        String title = text(metadata, MediaMetadata.METADATA_KEY_TITLE);
-        String artist = text(metadata, MediaMetadata.METADATA_KEY_ARTIST);
-        String album = text(metadata, MediaMetadata.METADATA_KEY_ALBUM);
+        String title = text(metadata, readFailed, MediaMetadata.METADATA_KEY_TITLE);
+        String artist = text(metadata, readFailed, MediaMetadata.METADATA_KEY_ARTIST);
+        String album = text(metadata, readFailed, MediaMetadata.METADATA_KEY_ALBUM);
 
         // ---- 兜底 1：MediaDescription（部分 App 只填描述不填 KEY_*）----
         try {
@@ -354,15 +365,23 @@ public final class MediaMonitor {
                 }
             }
         } catch (Throwable t) {
+            if (readFailed != null) {
+                readFailed[0] = true;
+            }
             Log.w(TAG, "读取 MediaDescription 失败", t);
         }
 
         // ---- 兜底 2：展示用字段 / 专辑歌手字段 ----
         if (title.isEmpty()) {
-            title = text(metadata, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
+            title = text(metadata, readFailed, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
         }
         if (artist.isEmpty()) {
-            artist = text(metadata, MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
+            artist = text(metadata, readFailed, MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
+        }
+
+        // 空对象同样不是歌曲；不能让其遮蔽后面真正播放的会话。
+        if (title.isEmpty() && artist.isEmpty() && album.isEmpty()) {
+            return null;
         }
 
         boolean playing = playbackState != null
@@ -385,13 +404,16 @@ public final class MediaMonitor {
      *
      * @return 取不到返回空串，绝不返回 null
      */
-    private static String text(MediaMetadata metadata, String key) {
+    private static String text(MediaMetadata metadata, boolean[] readFailed, String key) {
         if (metadata == null) {
             return "";
         }
         try {
             return charSeq(metadata.getText(key));
         } catch (Throwable t) {
+            if (readFailed != null) {
+                readFailed[0] = true;
+            }
             return "";
         }
     }

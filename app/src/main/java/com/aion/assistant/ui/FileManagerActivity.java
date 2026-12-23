@@ -28,6 +28,33 @@ import org.json.JSONArray;
  * {@link #refresh()} 统一从 pref 与 service 读回显示。</p>
  */
 public class FileManagerActivity extends ImmersiveBaseActivity {
+    private final android.os.Handler serviceStateHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable serviceStateRefresh = new Runnable() {
+        @Override public void run() {
+            updateServiceStatus();
+            serviceStateHandler.postDelayed(this, 1000L);
+        }
+    };
+
+    @Override protected void onPause() {
+        serviceStateHandler.removeCallbacks(serviceStateRefresh);
+        super.onPause();
+    }
+
+    private void updateServiceStatus() {
+        boolean desired = FileSharePrefs.isEnabled(this);
+        String state = FileShareService.getRuntimeState();
+        String label = "RUNNING".equals(state) ? "已监听（端口 " + HTTP_PORT + "）"
+                : "FAILED".equals(state) ? "启动失败，请关闭后重试"
+                : desired ? "正在启动，尚未确认监听" : "未启动";
+        String statusText = "当前：" + label;
+        if (!android.text.TextUtils.equals(tvServiceState.getText(), statusText))
+            tvServiceState.setText(statusText);
+        char[] pin = FileShareService.getCurrentPin();
+        String pinText = "RUNNING".equals(state) && pin != null ? new String(pin) : "未启动";
+        if (!android.text.TextUtils.equals(tvPin.getText(), pinText)) tvPin.setText(pinText);
+    }
 
     /** HTTP 服务端口，与 FileShareServer 保持一致，仅用于展示访问地址。 */
     private static final int HTTP_PORT = 8088;
@@ -87,8 +114,10 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        // 主题换肤由基类 onResume 处理；这里只刷新 PIN / 地址 / 日志等业务状态
+        // Poll actual service state only while visible; desired preference is not readiness.
         refresh();
+        serviceStateHandler.removeCallbacks(serviceStateRefresh);
+        serviceStateHandler.post(serviceStateRefresh);
     }
 
     /** 整行可点：开关所在行点击即切换，触控区远大于开关本身。 */
@@ -136,11 +165,7 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
     private void refresh() {
         boolean enabled = FileSharePrefs.isEnabled(this);
         setCheckedQuietly(swServiceEnabled, enabled);
-        tvServiceState.setText(enabled ? "当前：已开启（端口 " + HTTP_PORT + "）" : "当前：未启动");
-
-        char[] pin = FileShareService.getCurrentPin();
-        String pinText = (pin == null || pin.length == 0) ? null : new String(pin);
-        tvPin.setText(pinText == null ? "未启动" : pinText);
+        updateServiceStatus();
 
         refreshUrls();
 
@@ -224,7 +249,7 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
             FileSharePrefs.setEnabled(this, true);
             FileShareService.start(this);
             refresh();
-            toast("本地 HTTP 服务已开启");
+            toast("启动请求已发送，请以监听状态为准");
             return;
         }
         immersiveBuilder()
@@ -238,7 +263,7 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
                 })
                 .setNegativeButton("取消", (d, w) -> {
                     setCheckedQuietly(swServiceEnabled, true);
-                    tvServiceState.setText("当前：已开启（端口 " + HTTP_PORT + "）");
+                    updateServiceStatus();
                 })
                 .show();
     }

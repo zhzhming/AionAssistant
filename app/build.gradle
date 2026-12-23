@@ -12,8 +12,8 @@ android {
         applicationId 'com.aion.assistant'
         minSdk 24          // Android 7.0+；车机 8.1 (API 27) 兼容
         targetSdk 28
-        versionCode 65
-        versionName '0.5.15'
+        versionCode 67
+        versionName '0.5.17'
     }
 
     buildTypes {
@@ -28,11 +28,11 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
 
-    // 车机自用、不上架 Google Play：关闭 release 构建的 lint 阻断
-    // （lintVitalRelease 会因 targetSdk 28 < 31 报 "Google Play requires target API 31"）
+    // Lint errors block CI and release. Only documented, location-scoped exceptions
+    // are allowed in lint.xml / individual manifest permission declarations.
     lint {
-        checkReleaseBuilds false
-        abortOnError false
+        checkReleaseBuilds true
+        abortOnError true
     }
 }
 

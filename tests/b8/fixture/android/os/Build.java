@@ -1,0 +1,1 @@
+package android.os;public class Build {public static String MANUFACTURER="",BRAND="",MODEL="",DEVICE="",PRODUCT="",BOARD="",HARDWARE="",FINGERPRINT="";public static String[] SUPPORTED_ABIS={"test"};public static class VERSION {public static int SDK_INT=27;public static String RELEASE="8.1";}public static class VERSION_CODES {public static int O=26;}}

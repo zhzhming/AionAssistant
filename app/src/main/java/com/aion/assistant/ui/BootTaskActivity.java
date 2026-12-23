@@ -24,6 +24,7 @@ import com.aion.assistant.R;
 import com.aion.assistant.boottask.BootTask;
 import com.aion.assistant.boottask.BootTaskExecutor;
 import com.aion.assistant.boottask.BootTaskStore;
+import com.aion.assistant.boottask.TaskRunManager;
 
 import java.util.List;
 
@@ -59,7 +60,12 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
     /** 立即执行按钮 */
     private Button mBtnRunNow;
     /** 是否正在手动执行（防止连点重复执行） */
-    private boolean mRunning = false;
+    private TaskRunManager mRuns;
+    private String mRenderedRunId = "";
+    private final android.os.Handler mRunHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable mPollRun = new Runnable() {
+        public void run() { renderRun(); mRunHandler.postDelayed(this,400); }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,6 +73,8 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         setContentView(R.layout.activity_boot_task);
 
         mStore = BootTaskStore.getInstance(this);
+        mRuns = TaskRunManager.get(this);
+        if (savedInstanceState != null) mRenderedRunId = savedInstanceState.getString("rendered_run_id", "");
 
         // 顶部返回
         View btnBack = findViewById(R.id.tv_back);
@@ -378,8 +386,10 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
      * 命令执行是阻塞操作，必须放到后台线程；执行完回到主线程弹日志。
      */
     private void runEnabledTasksNow() {
-        if (mRunning) {
-            Toast.makeText(this, "正在执行中，请稍候…", Toast.LENGTH_SHORT).show();
+        TaskRunManager.Snapshot running=mRuns.snapshot("batch");
+        if (running!=null && running.active) { mRuns.cancel(running.runId); renderRun(); return; }
+        if (mRuns.isBusy()) {
+            Toast.makeText(this, "作业运行中、恢复中或状态 UNKNOWN，未启动新批次", Toast.LENGTH_SHORT).show();
             return;
         }
         final List<BootTask> tasks = mStore.getEnabledTasks();
@@ -388,31 +398,31 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
             return;
         }
 
-        mRunning = true;
-        mBtnRunNow.setEnabled(false);
-        mBtnRunNow.setText("执行中…");
+        final BootTaskStore store=mStore; // Never capture this Activity in the owner worker.
+        if (!mRuns.submit("batch", () -> {
+            String log=BootTaskExecutor.executeTasks(tasks,"手动立即执行",BootTaskExecutor.BOOT_TASK_TIMEOUT_MS);
+            store.saveLastRunLog(log);
+            return log;
+        }, null)) Toast.makeText(this,"已有应用级作业，本次未启动",Toast.LENGTH_SHORT).show();
+        renderRun();
+    }
 
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final String log = BootTaskExecutor.executeTasks(
-                        tasks, "手动立即执行", BootTaskExecutor.BOOT_TASK_TIMEOUT_MS);
-                mStore.saveLastRunLog(log);
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        mRunning = false;
-                        if (isFinishing() || isDestroyed()) {
-                            return;
-                        }
-                        mBtnRunNow.setEnabled(true);
-                        mBtnRunNow.setText("立即执行");
-                        refreshLastRun();
-                        showLogDialog("执行结果（" + tasks.size() + " 个任务）", log);
-                    }
-                });
-            }
-        }, "boot-task-manual").start();
+    @Override protected void onStart() { super.onStart(); mRunHandler.post(mPollRun); }
+    @Override protected void onStop() { mRunHandler.removeCallbacks(mPollRun); super.onStop(); }
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out); out.putString("rendered_run_id",mRenderedRunId);
+    }
+    private void renderRun() {
+        TaskRunManager.Snapshot job=mRuns.snapshot("batch");
+        boolean own=job!=null && job.active;
+        mBtnRunNow.setEnabled(own || !mRuns.isBusy());
+        String text=own ? ("CANCEL_REQUESTED".equals(job.state)?"正在取消…":"取消本批次")
+                : mRuns.isQuarantined()?"状态 UNKNOWN":mRuns.isBusy()?"其他作业/恢复中…":"立即执行";
+        if (!text.contentEquals(mBtnRunNow.getText())) mBtnRunNow.setText(text);
+        if (job!=null && !job.active && !job.runId.equals(mRenderedRunId)) {
+            mRenderedRunId=job.runId; refreshLastRun();
+            showLogDialog("作业 "+job.state,"runId="+job.runId+"\n"+job.output);
+        }
     }
 
     /** 查看上一次的执行日志。 */

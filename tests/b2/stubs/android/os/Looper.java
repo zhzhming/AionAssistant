@@ -1,0 +1,1 @@
+package android.os;public class Looper {static final Looper MAIN=new Looper();public static Thread mainThread;public static Looper myLooper(){return Thread.currentThread()==mainThread?MAIN:null;}public static Looper getMainLooper(){return MAIN;}}

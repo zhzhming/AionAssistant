@@ -67,7 +67,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:text="读取车机当前播放的音乐信息（来自各音乐 App 的 MediaSession）。需要「通知使用权」才能读取，授权后回到本页会自动刷新。"
+        android:text="读取车机当前播放的音乐信息（来自各音乐 App 的 MediaSession）。具备系统媒体访问权限，或授予「通知使用权」后，可读取播放信息；返回本页会自动刷新。"
         android:textColor="@color/ios_subtext"
         android:textSize="15sp" />
 

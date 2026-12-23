@@ -1,0 +1,1 @@
+package android.view.inputmethod;public class EditorInfo{public static final int IME_ACTION_SEND=1,IME_ACTION_GO=2,IME_ACTION_DONE=3,IME_NULL=0;}

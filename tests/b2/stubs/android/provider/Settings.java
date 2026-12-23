@@ -1,0 +1,1 @@
+package android.provider;public class Settings{public static class Global{public static volatile int count=7;public static volatile boolean unavailable;public static int getInt(android.content.ContentResolver r,String n)throws Exception{if(unavailable)throw new Exception("no counter");return count;}}}

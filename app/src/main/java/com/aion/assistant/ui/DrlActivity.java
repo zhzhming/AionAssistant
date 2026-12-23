@@ -262,7 +262,7 @@ public class DrlActivity extends ImmersiveBaseActivity {
         if (state == DrlController.STATE_ON) {
             tvDrlState.setTextColor(color(R.color.ios_green));
         } else if (state == DrlController.STATE_OFF) {
-            tvDrlState.setTextColor(color(R.color.ios_text));
+            tvDrlState.setTextColor(ThemeManager.palette(this).text);
         } else {
             tvDrlState.setTextColor(color(R.color.ios_subtext));
         }

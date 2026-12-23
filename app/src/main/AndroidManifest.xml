@@ -11,16 +11,21 @@
   与 platform 签名（AOSP testkey c8a2e9bc）配合即可获得 android.uid.system（uid 1000）。
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:sharedUserId="android.uid.system">
 
+    <!-- ProtectedPermissions exceptions are per declaration, not global: this build
+         targets an OEM platform-signed system identity. Ordinary UID builds do not
+         gain these permissions from this lint annotation; runtime capability checks
+         and matching signer/UID validation remain mandatory. -->
     <!-- 写系统设置（开 ADB 的核心权限） -->
-    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- 安装应用（本地商店静默安装） -->
-    <uses-permission android:name="android.permission.INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.INSTALL_PACKAGES" tools:ignore="ProtectedPermissions" />
     <!-- 安装未知来源（canRequestPackageInstalls 检查 / 设置页开关，targetSdk 28 需要） -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 媒体会话读取（MediaSessionManager.getActiveSessions，系统签名才授予） -->
-    <uses-permission android:name="android.permission.MEDIA_CONTENT_CONTROL" />
+    <uses-permission android:name="android.permission.MEDIA_CONTENT_CONTROL" tools:ignore="ProtectedPermissions" />
     <!-- 读取外部存储（商店 APK 缓存） -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
@@ -34,24 +39,24 @@
     <!-- 系统工具：清理后台进程 -->
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <!-- 系统工具：写 Settings.System（自动旋转等） -->
-    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- 应用管理：强制停止 -->
-    <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" />
+    <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" tools:ignore="ProtectedPermissions" />
     <!-- 应用管理：停用/启用 -->
-    <uses-permission android:name="android.permission.CHANGE_COMPONENT_ENABLED_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_COMPONENT_ENABLED_STATE" tools:ignore="ProtectedPermissions" />
     <!-- 应用管理：卸载 -->
-    <uses-permission android:name="android.permission.DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.DELETE_PACKAGES" tools:ignore="ProtectedPermissions" />
     <!-- 应用管理：清除数据 -->
-    <uses-permission android:name="android.permission.CLEAR_APP_USER_DATA" />
+    <uses-permission android:name="android.permission.CLEAR_APP_USER_DATA" tools:ignore="ProtectedPermissions" />
     <!-- 权限管理：运行时权限授予/撤销 + AppOps 读写（system uid / platform 签名自动授予） -->
-    <uses-permission android:name="android.permission.GRANT_RUNTIME_PERMISSIONS" />
-    <uses-permission android:name="android.permission.REVOKE_RUNTIME_PERMISSIONS" />
-    <uses-permission android:name="android.permission.MANAGE_APP_OPS_MODES" />
-    <uses-permission android:name="android.permission.GET_APP_OPS_STATS" />
+    <uses-permission android:name="android.permission.GRANT_RUNTIME_PERMISSIONS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.REVOKE_RUNTIME_PERMISSIONS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.MANAGE_APP_OPS_MODES" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.GET_APP_OPS_STATS" tools:ignore="ProtectedPermissions" />
     <!-- 悬浮返回键：悬浮窗 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 悬浮返回键：注入系统 BACK 键（platform 签名 system app 才有） -->
-    <uses-permission android:name="android.permission.INJECT_EVENTS" />
+    <uses-permission android:name="android.permission.INJECT_EVENTS" tools:ignore="ProtectedPermissions" />
     <!-- 车机壁纸：设置动态壁纸组件（normal 权限；切换用的 SET_WALLPAPER_COMPONENT 由 platform 签名自动授予） -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <!-- 文件管理：传输期 WakeLock（带超时、finally 释放） -->

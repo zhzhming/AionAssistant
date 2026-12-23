@@ -1,0 +1,1 @@
+package com.aion.assistant.boottask; public class BootTask {public String getName(){return "test";} public String getCommand(){return "";} public boolean isCommandEmpty(){return true;}}

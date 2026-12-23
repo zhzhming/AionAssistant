@@ -5,12 +5,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Matrix;
-import android.graphics.Paint;
-import android.graphics.SurfaceTexture;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Handler;
@@ -21,9 +15,7 @@ import android.util.Log;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 
-import java.io.File;
 import java.io.FileInputStream;
-import java.io.IOException;
 
 /**
  * Aion 车机动态壁纸服务：静态图 / 本地视频按昼夜自动切换。
@@ -40,6 +32,13 @@ import java.io.IOException;
 public class AionWallpaperService extends WallpaperService {
 
     private static final String TAG = "AionWallpaper";
+    private final java.util.Set<AionEngine> engines = new java.util.HashSet<>();
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        for (AionEngine engine : new java.util.ArrayList<>(engines)) engine.nightObserver.onChange(false);
+    }
+
 
     @Override
     public Engine onCreateEngine() {
@@ -54,7 +53,7 @@ public class AionWallpaperService extends WallpaperService {
 
         private final Handler handler = new Handler(Looper.getMainLooper());
 
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private WallpaperRenderer renderer;
 
         /** 当前已解码的静态图；视频模式下为 null。 */
         private Bitmap bitmap;
@@ -74,6 +73,23 @@ public class AionWallpaperService extends WallpaperService {
 
         private long lastToken = -1L;
         private boolean nightMode;
+        private boolean destroyed, prepared;
+        private final LatestImageLoader imageLoader = new LatestImageLoader();
+        private final LatestImageLoader.Callback imageCallback = loaded -> {
+            if (destroyed || !surfaceReady || activeVideo) {
+                if (loaded != null) loaded.recycle();
+                return;
+            }
+            bitmap = loaded;
+            if (loaded == null) clearSurfaceBlack();
+            else drawStatic(activePath);
+        };
+        private boolean forceSourceRefresh;
+        private final Runnable redrawTask = () -> {
+            if (destroyed) return;
+            if (forceSourceRefresh) { forceSourceRefresh = false; releaseMedia(); }
+            redraw();
+        };
 
         private final ContentObserver nightObserver = new ContentObserver(handler) {
             @Override
@@ -105,6 +121,7 @@ public class AionWallpaperService extends WallpaperService {
         @Override
         public void onCreate(SurfaceHolder surfaceHolder) {
             super.onCreate(surfaceHolder);
+            engines.add(this);
             // 壁纸不吃触摸事件，避免拦截桌面交互
             setTouchEventsEnabled(false);
             WallpaperPrefs.registerListener(AionWallpaperService.this, this);
@@ -118,18 +135,25 @@ public class AionWallpaperService extends WallpaperService {
 
         @Override
         public void onDestroy() {
+            destroyed = true;
+            surfaceReady = false;
+            handler.removeCallbacks(redrawTask);
+            imageLoader.close();
+            engines.remove(this);
             WallpaperPrefs.unregisterListener(AionWallpaperService.this, this);
             ContentResolver cr = getContentResolver();
             if (cr != null) {
                 cr.unregisterContentObserver(nightObserver);
             }
             releaseMedia();
+            closeRenderer();
             super.onDestroy();
         }
 
         @Override
         public void onSurfaceCreated(SurfaceHolder holder) {
             super.onSurfaceCreated(holder);
+            if (destroyed) return;
             surfaceReady = true;
             measureSurface(holder);
             redraw();
@@ -138,6 +162,7 @@ public class AionWallpaperService extends WallpaperService {
         @Override
         public void onSurfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             super.onSurfaceChanged(holder, format, width, height);
+            if (destroyed) return;
             surfaceReady = true;
             surfaceWidth = width;
             surfaceHeight = height;
@@ -147,7 +172,7 @@ public class AionWallpaperService extends WallpaperService {
         @Override
         public void onSurfaceRedrawNeeded(SurfaceHolder holder) {
             super.onSurfaceRedrawNeeded(holder);
-            surfaceReady = true;
+            if (destroyed || !surfaceReady) return;
             measureSurface(holder);
             redraw();
         }
@@ -156,7 +181,8 @@ public class AionWallpaperService extends WallpaperService {
         public void onVisibilityChanged(boolean visible) {
             super.onVisibilityChanged(visible);
             this.visible = visible;
-            if (mediaPlayer != null) {
+            if (visible) nightObserver.onChange(false);
+            if (mediaPlayer != null && prepared && surfaceReady && !destroyed) {
                 try {
                     if (visible && !mediaPlayer.isPlaying()) {
                         mediaPlayer.start();
@@ -173,8 +199,11 @@ public class AionWallpaperService extends WallpaperService {
         public void onSurfaceDestroyed(SurfaceHolder holder) {
             surfaceReady = false;
             visible = false;
+            surfaceWidth = surfaceHeight = 0;
+            handler.removeCallbacks(redrawTask);
             // 必须释放：MediaPlayer 持有 Surface 引用，Bitmap 占内存
             releaseMedia();
+            closeRenderer();
             super.onSurfaceDestroyed(holder);
         }
 
@@ -198,25 +227,21 @@ public class AionWallpaperService extends WallpaperService {
 
         @Override
         public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
-            if (key == null || WallpaperPrefs.KEY_ENGINE_REFRESH_TOKEN.equals(key)
-                    || WallpaperPrefs.KEY_DAY_PATH.equals(key)
-                    || WallpaperPrefs.KEY_NIGHT_PATH.equals(key)
-                    || WallpaperPrefs.KEY_DAY_IS_VIDEO.equals(key)
-                    || WallpaperPrefs.KEY_NIGHT_IS_VIDEO.equals(key)
-                    || WallpaperPrefs.KEY_CROP_FX.equals(key)
-                    || WallpaperPrefs.KEY_CROP_FY.equals(key)
-                    || WallpaperPrefs.KEY_CROP_ZOOM.equals(key)) {
-                // 路径 / 裁剪变化：强制重新解码；纯 zoom 变化下面的 redraw 也会更新矩阵
-                if (key != null && !WallpaperPrefs.KEY_CROP_ZOOM.equals(key)) {
-                    activePath = "";
-                }
-                redraw();
+            if (destroyed) return;
+            boolean source = key == null || WallpaperPrefs.KEY_ENGINE_REFRESH_TOKEN.equals(key)
+                    || WallpaperPrefs.KEY_DAY_PATH.equals(key) || WallpaperPrefs.KEY_NIGHT_PATH.equals(key)
+                    || WallpaperPrefs.KEY_DAY_IS_VIDEO.equals(key) || WallpaperPrefs.KEY_NIGHT_IS_VIDEO.equals(key);
+            if (source || WallpaperPrefs.KEY_CROP_FX.equals(key)
+                    || WallpaperPrefs.KEY_CROP_FY.equals(key) || WallpaperPrefs.KEY_CROP_ZOOM.equals(key)) {
+                forceSourceRefresh |= source;
+                handler.removeCallbacks(redrawTask);
+                handler.post(redrawTask); // Merge the keys of one atomic preferences transaction.
             }
         }
 
         /** 渲染入口：根据昼夜 + prefs 选择图源，静态走 Canvas，视频走 MediaPlayer。 */
         void redraw() {
-            if (!surfaceReady || surfaceWidth <= 0 || surfaceHeight <= 0) {
+            if (destroyed || !surfaceReady || surfaceWidth <= 0 || surfaceHeight <= 0) {
                 return;
             }
             final String path = nightMode
@@ -227,7 +252,7 @@ public class AionWallpaperService extends WallpaperService {
                     : WallpaperPrefs.isDayVideo(AionWallpaperService.this);
             activeNight = nightMode;
 
-            if (path == null || path.length() == 0 || !new File(path).exists()) {
+            if (path == null || path.length() == 0) {
                 // 没有图源：清成纯黑，不显示旧壁纸残影
                 releaseMedia();
                 clearSurfaceBlack();
@@ -245,25 +270,19 @@ public class AionWallpaperService extends WallpaperService {
         // -----------------------------------------------------------------
 
         private void drawStatic(String path) {
-            releaseMedia();
-            if (!path.equals(activePath) || bitmap == null) {
-                bitmap = decodeSampled(path, 2048);
+            if (mediaPlayer != null || activeVideo || !path.equals(activePath)) {
+                releaseMedia();
                 activePath = path;
+                activeVideo = false;
+                imageLoader.load(path, 2048, imageCallback);
             }
             if (bitmap == null) {
                 clearSurfaceBlack();
                 return;
             }
 
-            SurfaceHolder holder = getSurfaceHolder();
-            Canvas canvas = null;
+            if (!ensureRenderer()) return;
             try {
-                canvas = holder.lockCanvas();
-                if (canvas == null) {
-                    return;
-                }
-                canvas.drawColor(Color.BLACK);
-
                 final int imgW = bitmap.getWidth();
                 final int imgH = bitmap.getHeight();
                 final float vw = surfaceWidth;
@@ -288,61 +307,42 @@ public class AionWallpaperService extends WallpaperService {
                 float tx = vw / 2f - imgW * fx * scale;
                 float ty = vh / 2f - imgH * fy * scale;
 
-                Matrix matrix = new Matrix();
-                matrix.setScale(scale, scale);
-                matrix.postTranslate(tx, ty);
-                canvas.drawBitmap(bitmap, matrix, paint);
-            } catch (Throwable t) {
-                Log.w(TAG, "drawStatic failed: " + t);
-            } finally {
-                if (canvas != null) {
-                    try {
-                        holder.unlockCanvasAndPost(canvas);
-                    } catch (Throwable t) {
-                        Log.w(TAG, "unlockCanvasAndPost failed: " + t);
-                    }
-                }
+                renderer.drawBitmap(bitmap, scale, tx, ty);
+            } catch (RuntimeException failure) {
+                renderFailed(failure);
             }
         }
 
-        /** inJustDecodeBounds 先量尺寸，再按 max(w,h)/2048 采样，避免 OOM。 */
-        private Bitmap decodeSampled(String path, int maxDim) {
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(path, bounds);
-            int w = bounds.outWidth;
-            int h = bounds.outHeight;
-            if (w <= 0 || h <= 0) {
-                return null;
-            }
-            int sample = Math.max(1, Math.max(w, h) / maxDim);
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = sample;
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+        private boolean ensureRenderer() {
+            if (destroyed || !surfaceReady || surfaceWidth <= 0 || surfaceHeight <= 0) return false;
             try {
-                return BitmapFactory.decodeFile(path, opts);
-            } catch (OutOfMemoryError e) {
-                Log.w(TAG, "decode OOM, retry with larger sample: " + e);
-                opts.inSampleSize = sample * 2;
-                return BitmapFactory.decodeFile(path, opts);
+                if (renderer == null) renderer = new WallpaperRenderer(
+                        getSurfaceHolder().getSurface(), surfaceWidth, surfaceHeight);
+                renderer.resize(surfaceWidth, surfaceHeight);
+                return true;
+            } catch (RuntimeException failure) {
+                Log.w(TAG, "wallpaper EGL initialization failed", failure);
+                closeRenderer();
+                return false;
             }
+        }
+
+        private void closeRenderer() {
+            if (renderer != null) {
+                try { renderer.close(); } catch (RuntimeException failure) { Log.w(TAG, "renderer close failed", failure); }
+                renderer = null;
+            }
+        }
+
+        private void renderFailed(RuntimeException failure) {
+            Log.w(TAG, "wallpaper render failed", failure);
+            releaseMedia();
+            closeRenderer(); // Never fall back to Canvas: that would reconnect the CPU producer.
         }
 
         private void clearSurfaceBlack() {
-            SurfaceHolder holder = getSurfaceHolder();
-            Canvas canvas = null;
-            try {
-                canvas = holder.lockCanvas();
-                if (canvas != null) {
-                    canvas.drawColor(Color.BLACK);
-                }
-            } catch (Throwable t) {
-                Log.w(TAG, "clearSurfaceBlack failed: " + t);
-            } finally {
-                if (canvas != null) {
-                    holder.unlockCanvasAndPost(canvas);
-                }
-            }
+            if (!ensureRenderer()) return;
+            try { renderer.clear(); } catch (RuntimeException failure) { renderFailed(failure); }
         }
 
         // -----------------------------------------------------------------
@@ -350,54 +350,63 @@ public class AionWallpaperService extends WallpaperService {
         // -----------------------------------------------------------------
 
         private void startVideo(String path) {
-            if (path.equals(activePath) && mediaPlayer != null) {
-                // 同一个视频只调整可见性，不重建
+            if (!ensureRenderer()) return;
+            if (path.equals(activePath) && activeVideo && mediaPlayer != null) {
+                try { renderer.drawVideo(); } catch (RuntimeException failure) { renderFailed(failure); }
                 return;
             }
             releaseMedia();
-            activePath = path;
-            MediaPlayer mp = new MediaPlayer();
+            activePath = path; activeVideo = true;
+            MediaPlayer mp = null;
             try {
-                FileInputStream fis = new FileInputStream(path);
-                mp.setDataSource(fis.getFD());
-                fis.close();
-                mp.setSurface(getSurfaceHolder().getSurface());
+                renderer.clear();
+                mp = new MediaPlayer();
+                mediaPlayer = mp; // Identity is installed before any callback can run.
+                try (FileInputStream input = new FileInputStream(path)) {
+                    mp.setDataSource(input.getFD());
+                }
+                mp.setSurface(renderer.openVideo(handler, () -> {
+                    if (!destroyed && surfaceReady && activeVideo && visible && renderer != null) {
+                        try { renderer.drawVideo(); } catch (RuntimeException failure) { renderFailed(failure); }
+                    }
+                }, () -> {
+                    releaseMedia();
+                    clearSurfaceBlack();
+                }));
                 mp.setLooping(true);
-                mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING);
                 mp.setVolume(0f, 0f);
+                mp.setOnVideoSizeChangedListener((player, width, height) -> {
+                    if (player != mediaPlayer || destroyed || !surfaceReady || renderer == null) return;
+                    renderer.videoSize(width, height);
+                    if (visible) {
+                        try { renderer.drawVideo(); } catch (RuntimeException failure) { renderFailed(failure); }
+                    }
+                });
                 mp.setOnPreparedListener(this);
                 mp.setOnErrorListener(this);
                 mp.prepareAsync();
-                mediaPlayer = mp;
-                Log.i(TAG, "video prepareAsync: " + path);
-            } catch (IOException | IllegalStateException | IllegalArgumentException e) {
-                Log.w(TAG, "startVideo failed: " + e);
-                try {
-                    mp.release();
-                } catch (Throwable ignored) {
-                }
-                mediaPlayer = null;
+            } catch (Throwable failure) {
+                Log.w(TAG, "startVideo failed: " + failure.getClass().getSimpleName());
+                releaseMedia();
                 clearSurfaceBlack();
             }
         }
 
         @Override
         public void onPrepared(MediaPlayer mp) {
-            if (mp != mediaPlayer) {
-                return;
-            }
+            if (mp != mediaPlayer || destroyed || !surfaceReady) return;
+            prepared = true;
+            if (renderer != null) renderer.videoSize(mp.getVideoWidth(), mp.getVideoHeight());
             try {
-                mp.start();
-                if (!visible) {
-                    mp.pause();
-                }
-            } catch (IllegalStateException e) {
-                Log.w(TAG, "video start failed: " + e);
+                if (visible) mp.start();
+            } catch (IllegalStateException failure) {
+                Log.w(TAG, "video start failed: " + failure);
             }
         }
 
         @Override
         public boolean onError(MediaPlayer mp, int what, int extra) {
+            if (mp != mediaPlayer || destroyed || !surfaceReady) return true;
             Log.w(TAG, "video error what=" + what + " extra=" + extra);
             releaseMedia();
             clearSurfaceBlack();
@@ -406,37 +415,23 @@ public class AionWallpaperService extends WallpaperService {
 
         /** 统一释放媒体与位图资源。 */
         private void releaseMedia() {
-            if (mediaPlayer != null) {
-                try {
-                    mediaPlayer.setOnPreparedListener(null);
-                    mediaPlayer.setOnErrorListener(null);
-                    if (mediaPlayer.isPlaying()) {
-                        mediaPlayer.stop();
-                    }
-                } catch (IllegalStateException ignored) {
-                }
-                try {
-                    mediaPlayer.release();
-                } catch (Throwable ignored) {
-                }
-                mediaPlayer = null;
+            imageLoader.invalidate();
+            MediaPlayer old = mediaPlayer;
+            mediaPlayer = null; prepared = false;
+            if (old != null) {
+                try { old.setOnPreparedListener(null); old.setOnErrorListener(null); old.setOnVideoSizeChangedListener(null); }
+                catch (Throwable ignored) { }
+                try { old.release(); } catch (Throwable ignored) { }
             }
-            if (bitmap != null) {
-                // 只在切换图源 / 销毁时回收；同路径重绘复用
-                bitmap.recycle();
-                bitmap = null;
-            }
-            activePath = "";
+            if (renderer != null) { renderer.closeVideo(); renderer.forgetImage(); }
+            // GL uploads are synchronous on main; the decoder worker never sees this bitmap.
+            if (bitmap != null) { bitmap.recycle(); bitmap = null; }
+            activePath = ""; activeVideo = false;
         }
     }
 
-    /** Settings.Secure.ui_night_mode == 2 视为夜间；其余（含 0 自动 / 读不到）按日间处理。 */
+    /** Shared resolver: explicit 1/2 override; automatic/missing follows Configuration. */
     static boolean isNight(Context context) {
-        try {
-            return Settings.Secure.getInt(context.getContentResolver(), "ui_night_mode", 1) == 2;
-        } catch (Throwable t) {
-            Log.w(TAG, "read ui_night_mode failed, assume day: " + t);
-            return false;
-        }
+        return com.aion.assistant.daynight.DayNightController.isSystemNight(context);
     }
 }

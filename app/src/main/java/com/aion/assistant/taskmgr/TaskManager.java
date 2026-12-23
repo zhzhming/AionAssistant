@@ -2,6 +2,7 @@ package com.aion.assistant.taskmgr;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import com.aion.assistant.core.SafetyPolicy;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Process;
@@ -274,7 +275,11 @@ public final class TaskManager {
                     }
                     RunningApp existing = merged.get(pkg);
                     if (existing == null) {
-                        putMerged(merged, pm, myUid, pkg, pkg, 0, 0,
+                        int uid = -1;
+                        try {
+                            uid = pm.getApplicationInfo(pkg, PackageManager.MATCH_DISABLED_COMPONENTS).uid;
+                        } catch (Exception ignored) { }
+                        putMerged(merged, pm, myUid, pkg, pkg, uid, 0,
                                 ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND, 0);
                     } else if (existing.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
                         // 保持最靠前的状态；RunningApp.importance 为 final，这里只记录日志
@@ -304,7 +309,8 @@ public final class TaskManager {
     private static void putMerged(Map<String, RunningApp> merged, PackageManager pm, int myUid,
                                   String pkg, String processName, int uid, int pid,
                                   int importance, long memoryKb) {
-        boolean protectedApp = isWhitelisted(pkg) || uid == myUid;
+        boolean protectedApp = isWhitelisted(pkg) || uid <= 0
+                || (uid % 100000) < 10000 || uid == myUid;
         RunningApp old = merged.get(pkg);
         if (old == null) {
             merged.put(pkg, new RunningApp(pkg, processName, labelOf(pm, pkg),
@@ -340,7 +346,8 @@ public final class TaskManager {
         }
         int cleaned = 0;
         for (String pkg : packageNames) {
-            if (pkg == null || pkg.isEmpty() || isWhitelisted(pkg)) {
+            if (pkg == null || pkg.isEmpty() || isWhitelisted(pkg)
+                    || SafetyPolicy.blocksDestructiveOperation(context, pkg)) {
                 Log.i(TAG, "skip protected package: " + pkg);
                 continue;
             }
@@ -350,6 +357,35 @@ public final class TaskManager {
         }
         Log.i(TAG, "cleanPackages: cleaned=" + cleaned);
         return cleaned;
+    }
+
+    /** Per-package outcomes are request submission, NEVER a claim that the process exited. */
+    public static String cleanPackagesReport(Context context, List<String> packages, boolean force) {
+        if (context==null || packages==null) return "UNKNOWN：上下文或目标缺失";
+        ActivityManager am=(ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am==null) return "UNKNOWN：ActivityManager 不可用";
+        StringBuilder log=new StringBuilder("清理结果（SUBMITTED 仅代表调用已提交，不代表进程已退出）\n");
+        for (String pkg:new java.util.LinkedHashSet<>(packages)) {
+            if (Thread.currentThread().isInterrupted()) { log.append("后续目标取消，未提交\n"); break; }
+            if (log.length()>60000) { log.append("日志预算用尽，后续目标未提交\n"); break; }
+            boolean protectedTarget=pkg==null || pkg.isEmpty() || isWhitelisted(pkg)
+                    || SafetyPolicy.blocksDestructiveOperation(context,pkg);
+            if (!force && !protectedTarget) {
+                try {
+                    ApplicationInfo info=context.getPackageManager().getApplicationInfo(pkg,0);
+                    protectedTarget=(info.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))!=0;
+                } catch (Throwable unknown) { protectedTarget=true; }
+            }
+            if (protectedTarget) {
+                log.append(pkg).append(" : PROTECTED/UNKNOWN，未提交\n"); continue;
+            }
+            boolean submitted=false;
+            if (force) submitted=forceStop(am,pkg);
+            else try { am.killBackgroundProcesses(pkg); submitted=true; }
+            catch (Throwable failure) { Log.w(TAG,"background request failed "+pkg,failure); }
+            log.append(pkg).append(submitted ? " : SUBMITTED（退出状态未核实）\n" : " : FAILED（请求失败）\n");
+        }
+        return log.toString();
     }
 
     /**

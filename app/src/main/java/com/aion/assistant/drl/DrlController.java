@@ -154,6 +154,28 @@ public final class DrlController {
 
     /** 单线程 Executor：保证「写 → 读」按顺序执行，且绝不占用主线程 */
     private static ExecutorService executor;
+    private static final java.util.concurrent.atomic.AtomicBoolean rpcBusy =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private static volatile long requestGeneration;
+    private static final long RPC_TIMEOUT_MS = 4000L;
+
+    /** A timed-out Binder cannot be interrupted: release UI/callback but retain one busy slot. */
+    private static final class Request implements Callback {
+        private Callback target;
+        private final long generation = requestGeneration;
+        private final java.util.concurrent.atomic.AtomicBoolean delivered =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        final Runnable timeout = () -> deliver(this, false, STATE_UNKNOWN,
+                "车辆服务响应超时，结果未知；旧请求仍在执行时不再提交新请求");
+        Request(Callback target) { this.target = target; }
+        @Override public void onResult(boolean ok, int state, String message) {
+            if (!delivered.compareAndSet(false, true)) return;
+            MAIN.removeCallbacks(timeout);
+            Callback cb = target; target = null;
+            if (generation == requestGeneration && cb != null) cb.onResult(ok, state, message);
+        }
+    }
+
 
     /** 工具类不允许实例化 */
     private DrlController() {
@@ -161,7 +183,7 @@ public final class DrlController {
 
     private static ExecutorService executor() {
         synchronized (LOCK) {
-            if (executor == null) {
+            if (executor == null || executor.isShutdown()) {
                 executor = Executors.newSingleThreadExecutor(new ThreadFactory() {
                     @Override
                     public Thread newThread(Runnable r) {
@@ -360,10 +382,11 @@ public final class DrlController {
             // 页面都关了，排队的回调没人接了，直接丢掉（避免回调到已销毁的 Activity）
             pendingBindCallbacks.clear();
             binding = false;
+            requestGeneration++;
         }
         unbindInternal();
         synchronized (LOCK) {
-            if (executor != null) {
+            if (executor != null && !rpcBusy.get()) {
                 executor.shutdownNow();
                 executor = null;
             }
@@ -423,6 +446,7 @@ public final class DrlController {
         final String actionText = on ? "开启" : "关闭";
         final int value = on ? DRL_VALUE_ON : DRL_VALUE_OFF;
 
+        final Request request = new Request(callback);
         runAsync(new Runnable() {
             @Override
             public void run() {
@@ -454,7 +478,7 @@ public final class DrlController {
                 }
 
                 if (!sent) {
-                    deliver(callback, false, STATE_UNKNOWN, error);
+                    deliver(request, false, STATE_UNKNOWN, error);
                     return;
                 }
 
@@ -477,9 +501,9 @@ public final class DrlController {
                     message = "已发送「" + actionText + "日行灯」指令，但读回状态仍是「"
                             + describeState(actual) + "」（该车型可能不支持）";
                 }
-                deliver(callback, true, actual, message);
+                deliver(request, actual == (on ? STATE_ON : STATE_OFF), actual, message);
             }
-        });
+        }, request);
     }
 
     // =====================================================================
@@ -498,17 +522,18 @@ public final class DrlController {
             deliver(callback, false, STATE_UNKNOWN, MSG_NOT_CONNECTED);
             return;
         }
+        final Request request = new Request(callback);
         runAsync(new Runnable() {
             @Override
             public void run() {
                 final int state = readStateInternal(b);
                 if (state == STATE_UNKNOWN) {
-                    deliver(callback, false, STATE_UNKNOWN, MSG_READ_FAILED);
+                    deliver(request, false, STATE_UNKNOWN, MSG_READ_FAILED);
                 } else {
-                    deliver(callback, true, state, "日行灯：" + describeState(state));
+                    deliver(request, true, state, "日行灯：" + describeState(state));
                 }
             }
-        });
+        }, request);
     }
 
     /**
@@ -564,21 +589,26 @@ public final class DrlController {
     // =====================================================================
 
     /** 丢到单线程 Executor 里跑（任何异常都在里面兜住，绝不让线程池把异常抛给系统）。 */
-    private static void runAsync(final Runnable task) {
+    private static void runAsync(final Runnable task, final Request request) {
+        if (!rpcBusy.compareAndSet(false, true)) {
+            deliver(request, false, STATE_UNKNOWN, "上一次车辆请求尚未结束，本次未执行");
+            return;
+        }
+        MAIN.postDelayed(request.timeout, RPC_TIMEOUT_MS);
         try {
-            executor().execute(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        task.run();
-                    } catch (Throwable t) {
-                        Log.w(TAG, "drl task failed: " + t);
-                    }
+            executor().execute(() -> {
+                try {
+                    if (request.generation == requestGeneration) task.run();
+                } catch (Throwable failure) {
+                    deliver(request, false, STATE_UNKNOWN, "车辆请求失败，结果未知");
+                } finally {
+                    rpcBusy.set(false);
+                    MAIN.removeCallbacks(request.timeout);
                 }
             });
-        } catch (Throwable t) {
-            // 线程池已关（页面刚销毁）等极端情况
-            Log.w(TAG, "submit drl task failed: " + t);
+        } catch (Throwable failure) {
+            rpcBusy.set(false);
+            deliver(request, false, STATE_UNKNOWN, "无法提交车辆请求");
         }
     }
 

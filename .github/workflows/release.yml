@@ -12,7 +12,14 @@ permissions:
   contents: write
 
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+      actions: write
+
   build:
+    needs: verify
     runs-on: ubuntu-latest
 
     steps:
@@ -48,9 +55,8 @@ jobs:
         run: |
           set -e
           if [ -z "$PLATFORM_PK8_B64" ] || [ -z "$PLATFORM_CERT_B64" ]; then
-            echo "::warning::PLATFORM_PK8_B64 / PLATFORM_CERT_B64 secrets not set — skipping signing"
-            cp app/build/outputs/apk/release/app-release-unsigned.apk AionAssistant-unsigned.apk
-            exit 0
+            echo "::error::Signing material is required for release artifacts"
+            exit 1
           fi
           echo "$PLATFORM_PK8_B64" | base64 -d > /tmp/platform.pk8
           echo "$PLATFORM_CERT_B64" | base64 -d > /tmp/platform.x509.pem
@@ -62,6 +68,7 @@ jobs:
             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled false \
             --out "$NAME" \
             app/build/outputs/apk/release/app-release-unsigned.apk
+          "$BT/apksigner" verify --verbose --print-certs "$NAME"
           rm -f /tmp/platform.pk8 /tmp/platform.x509.pem
           ls -la "$NAME"
           sha256sum "$NAME"

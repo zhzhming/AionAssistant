@@ -159,8 +159,15 @@ public class MediaActivity extends ImmersiveBaseActivity {
      * <p>每次调用都会领一个新的请求序号；只有序号仍然有效的那次回调才允许改界面，
      * 所以无论回调被丢弃、被清掉还是被打断，界面状态都不会卡在「读取中」。</p>
      */
+    /** One capability predicate for both entry gating and asynchronous status rendering. */
+    private boolean hasMediaAccess() {
+        return MediaMonitor.isNotificationAccessGranted(this)
+                || checkCallingOrSelfPermission("android.permission.MEDIA_CONTENT_CONTROL")
+                   == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
     private void refresh() {
-        final boolean granted = MediaMonitor.isNotificationAccessGranted(this);
+        final boolean granted = hasMediaAccess();
         updatePermissionView(granted);
 
         if (!granted) {
@@ -207,8 +214,12 @@ public class MediaActivity extends ImmersiveBaseActivity {
                             return;
                         }
                         setRefreshBusy(false);
-                        // 授权状态可能在读取过程中被用户改掉，顺手再刷一次胶囊
-                        updatePermissionView(MediaMonitor.isNotificationAccessGranted(MediaActivity.this));
+                        // 读取完成不代表此刻仍有权限；降权后不得呈现旧成功结果。
+                        if (!hasMediaAccess()) {
+                            refresh();
+                            return;
+                        }
+                        updatePermissionView(true);
                         showResult(result);
                     }
                 });

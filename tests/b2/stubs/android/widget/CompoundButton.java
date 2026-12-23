@@ -1,0 +1,1 @@
+package android.widget;public class CompoundButton extends Button{public CompoundButton(android.content.Context c){super(c);}public interface OnCheckedChangeListener{void onCheckedChanged(CompoundButton b,boolean c);}}

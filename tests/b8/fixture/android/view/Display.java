@@ -1,0 +1,1 @@
+package android.view;public class Display {public void getRealMetrics(android.util.DisplayMetrics d){}}

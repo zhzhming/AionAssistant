@@ -16,6 +16,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 
 import com.aion.assistant.R;
+import com.aion.assistant.boottask.TaskRunManager;
 import com.aion.assistant.taskmgr.TaskManager;
 
 import java.util.ArrayList;
@@ -37,11 +38,19 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
     private TextView tvCount;
     private TextView tvLoading;
     private AppAdapter adapter;
+    private TaskRunManager mRuns;
+    private String mShownCleanup="";
+    private final android.os.Handler cleanupHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable cleanupPoll=new Runnable() {
+        public void run() { renderCleanup(); cleanupHandler.postDelayed(this,500); }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_taskmgr);
+        mRuns=TaskRunManager.get(this);
+        if (savedInstanceState!=null) mShownCleanup=savedInstanceState.getString("shown_cleanup", "");
 
         findViewById(R.id.tv_back).setOnClickListener(v -> finish());
         findViewById(R.id.btn_clean).setOnClickListener(v -> onCleanClicked());
@@ -53,6 +62,21 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
         lvRunning.setAdapter(adapter);
 
         loadApps();
+    }
+
+    @Override protected void onStart() { super.onStart(); cleanupHandler.post(cleanupPoll); }
+    @Override protected void onStop() { cleanupHandler.removeCallbacks(cleanupPoll); super.onStop(); }
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out); out.putString("shown_cleanup",mShownCleanup);
+    }
+    private void renderCleanup() {
+        findViewById(R.id.btn_clean).setEnabled(!mRuns.isBusy());
+        TaskRunManager.Snapshot job=mRuns.snapshot("cleanup");
+        if (job!=null && !job.active && !job.runId.equals(mShownCleanup)) {
+            mShownCleanup=job.runId;
+            appCompatImmersiveBuilder().setTitle("清理作业 "+job.state)
+                    .setMessage("runId="+job.runId+"\n"+job.output).setPositiveButton("关闭",null).show();
+        }
     }
 
     /** 后台线程读进程，回主线程刷新列表。 */
@@ -82,6 +106,7 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
 
     /** 清理前二次确认。 */
     private void onCleanClicked() {
+        if (mRuns.isBusy()) return;
         final List<String> selected = new ArrayList<>();
         for (TaskManager.RunningApp app : apps) {
             if (app.selected && !app.protectedApp) {
@@ -97,9 +122,10 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
                 .setMessage("这会强制停止选中的 App，车机核心服务已自动保护，不会清理。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("确定清理", (dialog, which) -> {
-                    final int cleaned = TaskManager.cleanPackages(getApplicationContext(), selected);
-                    Toast.makeText(this, "已清理 " + cleaned + " 个 App", Toast.LENGTH_SHORT).show();
-                    loadApps();
+                    final android.content.Context app=getApplicationContext();
+                    if (!mRuns.submit("cleanup",()->TaskManager.cleanPackagesReport(app,selected,true),null))
+                        Toast.makeText(this,"应用级作业忙或状态 UNKNOWN，未提交清理",Toast.LENGTH_SHORT).show();
+                    renderCleanup();
                 })
                 .show();
     }

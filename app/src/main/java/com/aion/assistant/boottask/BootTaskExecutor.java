@@ -143,7 +143,7 @@ public final class BootTaskExecutor {
             if (footerOverride != null) {
                 sb.append(footerOverride);
             } else if (timedOut) {
-                sb.append("[已超时 ").append(timeoutMs).append(" ms，进程被强制结束]");
+                sb.append("[已超时 ").append(timeoutMs).append(" ms，终止详情见输出]");
             } else {
                 sb.append("[退出码 ").append(exitCode).append("，耗时 ").append(durationMs).append(" ms]");
             }
@@ -196,91 +196,11 @@ public final class BootTaskExecutor {
      *   └─ 当前线程：waitFor() 等进程结束 → 收尾 → 组装 Result
      * </pre>
      */
+    /** True means a prior owned process group could not be confirmed gone. */
+    public static boolean isShellQuarantined() { return OwnedShell.isCleanupUnknown(); }
+
     public static Result execResult(String command, long timeoutMs) {
-        long start = SystemClock.elapsedRealtime();
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            // 只警告不抛异常：万一被误用也不至于让 App 直接崩溃
-            Log.w(TAG, "execResult 在主线程被调用，执行期间会阻塞 UI");
-        }
-        final String cmd = command == null ? "" : command.trim();
-        final long timeout = timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
-        if (cmd.isEmpty()) {
-            return new Result("", "命令为空，未执行", -1, false, 0L, timeout);
-        }
-
-        // ① 启动进程：/system/bin/sh -c <cmd>，等价于在终端里敲这条命令
-        final Process process;
-        try {
-            process = Runtime.getRuntime().exec(new String[]{SHELL_PATH, "-c", cmd});
-        } catch (IOException e) {
-            long cost = SystemClock.elapsedRealtime() - start;
-            Log.w(TAG, "启动 shell 失败: " + e.getMessage());
-            return new Result(cmd, "启动 shell 失败：" + e.getMessage(), -1, false, cost, timeout);
-        }
-
-        // ② 两个读线程把 stdout / stderr 合并到同一个缓冲区（StringBuffer 本身线程安全）
-        final StringBuffer buffer = new StringBuffer();
-        final AtomicBoolean truncated = new AtomicBoolean(false);
-        StreamDrainer outDrainer = new StreamDrainer("boottask-stdout", process.getInputStream(), buffer, truncated);
-        StreamDrainer errDrainer = new StreamDrainer("boottask-stderr", process.getErrorStream(), buffer, truncated);
-        outDrainer.start();
-        errDrainer.start();
-
-        // ③ 关闭子进程的标准输入：本执行器不支持交互输入，
-        //    立刻关掉 stdin 可以让 cat / read 这类等待输入的命令马上读到 EOF，
-        //    而不是傻等到超时被杀掉（sh -c 的普通命令不受影响）。
-        closeQuietly(process.getOutputStream());
-
-        // ④ 看门狗：到点还没结束就杀掉进程（destroyForcibly 需要 API 26，低版本退回 destroy）
-        final AtomicBoolean finished = new AtomicBoolean(false);
-        final AtomicBoolean timedOut = new AtomicBoolean(false);
-        Thread watchdog = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Thread.sleep(timeout);
-                } catch (InterruptedException e) {
-                    return; // 命令正常结束，看门狗被唤醒退出
-                }
-                if (!finished.get()) {
-                    timedOut.set(true);
-                    Log.w(TAG, "命令执行超时（" + timeout + " ms），强制结束进程：" + cmd);
-                    destroyQuietly(process);
-                }
-            }
-        }, "boottask-watchdog");
-        watchdog.setDaemon(true);
-        watchdog.start();
-
-        // ⑤ 等进程结束；进程被看门狗 destroy 后 waitFor 会立即返回
-        int exitCode;
-        try {
-            exitCode = process.waitFor();
-        } catch (InterruptedException e) {
-            // 调用线程被中断（例如界面销毁）：主动结束进程并恢复中断标志
-            Thread.currentThread().interrupt();
-            destroyQuietly(process);
-            exitCode = -1;
-        }
-        finished.set(true);
-        watchdog.interrupt();
-
-        // ⑥ 收尾：等读线程把管道里剩余数据读完。
-        //    正常退出等满 2 秒；被强杀（超时/超预算）只给 300 ms —— 孤儿孙进程占着管道时，
-        //    等太久会让超时预算形同虚设，反正已经读到输出都进缓冲区了。
-        long joinTimeout = timedOut.get() ? KILLED_DRAIN_JOIN_TIMEOUT_MS : DRAIN_JOIN_TIMEOUT_MS;
-        joinQuietly(outDrainer, joinTimeout);
-        joinQuietly(errDrainer, joinTimeout);
-        closeQuietly(process.getInputStream());
-        closeQuietly(process.getErrorStream());
-        closeQuietly(process.getOutputStream());
-
-        long duration = SystemClock.elapsedRealtime() - start;
-        boolean timeoutFlag = timedOut.get();
-        if (truncated.get()) {
-            buffer.append("\n…（输出超过 ").append(MAX_OUTPUT_CHARS / 1024).append(" KB，后续内容已丢弃）\n");
-        }
-        return new Result(cmd, buffer.toString(), timeoutFlag ? -1 : exitCode, timeoutFlag, duration, timeout);
+        return OwnedShell.execute(command, timeoutMs);
     }
 
     /**
@@ -337,6 +257,11 @@ public final class BootTaskExecutor {
         boolean budgetExhausted = false;
 
         for (int i = 0; i < tasks.size(); i++) {
+            if (Thread.currentThread().isInterrupted() || isShellQuarantined()) {
+                log.append("\n[已取消或作业清理 UNKNOWN，后续命令均未启动]\n");
+                break;
+            }
+            if (log.length() > MAX_OUTPUT_CHARS) log.delete(0, log.length() - MAX_OUTPUT_CHARS);
             BootTask task = tasks.get(i);
             if (task == null) {
                 continue;
@@ -373,7 +298,7 @@ public final class BootTaskExecutor {
             if (result.timedOut && limitedByBudget) {
                 // 被总预算掐断：写清楚是「超总时长」，不是命令自己的超时
                 log.append(result.toDisplayText(
-                        "[超出总时长预算 " + budget + " ms，命令被强制结束]")).append('\n');
+                        "[超出总时长预算 " + budget + " ms，终止详情见输出]")).append('\n');
                 budgetExhausted = true;
                 failure++;
             } else {
@@ -401,6 +326,7 @@ public final class BootTaskExecutor {
             log.append("提示：本次触发了总时长预算（").append(budget).append(" ms），已提前收手；")
                     .append("未执行的任务请缩短命令耗时或减少任务数量。\n");
         }
+        if (log.length() > MAX_OUTPUT_CHARS) log.delete(0, log.length()-MAX_OUTPUT_CHARS);
         return log.toString();
     }
 

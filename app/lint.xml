@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Private Android 8.1 head-unit build, NOT a Google Play submission.
+         Raising targetSdk changes OEM behaviour and is a separate migration.
+         Only this Play publishing policy at this exact Gradle file is exempt.
+         NewApi, WrongConstant and all runtime correctness errors still block. -->
+    <issue id="ExpiredTargetSdkVersion">
+        <ignore path="build.gradle" />
+    </issue>
+</lint>

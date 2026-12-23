@@ -17,6 +17,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.aion.assistant.R;
 import com.aion.assistant.boottask.BootTaskExecutor;
+import com.aion.assistant.boottask.TaskRunManager;
 
 /**
  * 「Shell 终端」界面。
@@ -59,12 +60,19 @@ public class ShellActivity extends ImmersiveBaseActivity {
     /** 本次会话累积的输出（同时写入 TextView） */
     private final StringBuilder mSessionLog = new StringBuilder();
     /** 是否正在执行，防止连点重复跑同一条命令 */
-    private boolean mRunning = false;
+    private TaskRunManager mRuns;
+    private String mRenderedRunId = "";
+    private final android.os.Handler mRunHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable mPollRun = new Runnable() {
+        public void run() { renderRun(); mRunHandler.postDelayed(this, 400); }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_shell);
+        mRuns = TaskRunManager.get(this);
+        if (savedInstanceState != null) mRenderedRunId = savedInstanceState.getString("rendered_run_id", "");
 
         mEtCommand = findViewById(R.id.et_command);
         mBtnRun = findViewById(R.id.btn_run);
@@ -134,7 +142,8 @@ public class ShellActivity extends ImmersiveBaseActivity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putString(STATE_OUTPUT, mSessionLog.toString());
+        outState.putString(STATE_OUTPUT, mSessionLog.substring(Math.max(0, mSessionLog.length() - 8192)));
+        outState.putString("rendered_run_id", mRenderedRunId);
         outState.putString(STATE_COMMAND, mEtCommand.getText().toString());
     }
 
@@ -142,8 +151,10 @@ public class ShellActivity extends ImmersiveBaseActivity {
 
     /** 取输入框里的命令并执行（后台线程）。 */
     private void runCommand() {
-        if (mRunning) {
-            Toast.makeText(this, "上一条命令还在执行中…", Toast.LENGTH_SHORT).show();
+        TaskRunManager.Snapshot running = mRuns.snapshot("shell");
+        if (running != null && running.active) { mRuns.cancel(running.runId); renderRun(); return; }
+        if (mRuns.isBusy()) {
+            Toast.makeText(this, "作业运行中、恢复中或状态 UNKNOWN，未启动新命令", Toast.LENGTH_SHORT).show();
             return;
         }
         final String command = mEtCommand.getText().toString().trim();
@@ -154,38 +165,35 @@ public class ShellActivity extends ImmersiveBaseActivity {
 
         // 收起软键盘，避免挡住输出区
         hideKeyboard();
-        setRunning(true);
-
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                // 阻塞执行：sh -c 解释命令，stdout/stderr 合并，超时自动杀进程
-                final BootTaskExecutor.Result result =
-                        BootTaskExecutor.execResult(command, BootTaskExecutor.DEFAULT_TIMEOUT_MS);
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        setRunning(false);
-                        if (isFinishing() || isDestroyed()) {
-                            return;
-                        }
-                        appendOutput(result.toDisplayText() + "\n\n");
-                    }
-                });
-            }
-        }, "shell-terminal").start();
+        if (!mRuns.submit("shell", () -> BootTaskExecutor.execResult(
+                command, BootTaskExecutor.DEFAULT_TIMEOUT_MS).toDisplayText(), null))
+            Toast.makeText(this, "已有应用级作业，本次未启动", Toast.LENGTH_SHORT).show();
+        renderRun();
     }
 
-    /** 切换「执行中」状态：改按钮文案/可用性，防止连点。 */
-    private void setRunning(boolean running) {
-        mRunning = running;
-        mBtnRun.setEnabled(!running);
-        mBtnRun.setText(running ? "执行中…" : "执行");
+    @Override protected void onStart() {
+        super.onStart(); mRunHandler.post(mPollRun);
+    }
+    @Override protected void onStop() {
+        mRunHandler.removeCallbacks(mPollRun); super.onStop();
+    }
+    private void renderRun() {
+        TaskRunManager.Snapshot job=mRuns.snapshot("shell");
+        boolean own=job!=null && job.active;
+        mBtnRun.setEnabled(own || !mRuns.isBusy());
+        String label=own ? ("CANCEL_REQUESTED".equals(job.state) ? "正在取消…" : "取消执行")
+                : mRuns.isQuarantined() ? "状态 UNKNOWN" : mRuns.isBusy() ? "其他作业/恢复中…" : "执行";
+        if (!label.contentEquals(mBtnRun.getText())) mBtnRun.setText(label);
+        if (job!=null && !job.active && !job.runId.equals(mRenderedRunId)) {
+            mRenderedRunId=job.runId;
+            appendOutput("[runId="+job.runId+" · "+job.state+"]\n"+job.output+"\n\n");
+        }
     }
 
     /** 把新输出追加到会话文本并滚到底部。 */
     private void appendOutput(String text) {
         mSessionLog.append(text);
+        if (mSessionLog.length() > 65536) mSessionLog.delete(0, mSessionLog.length() - 65536);
         mTvOutput.setText(mSessionLog.toString());
         scrollToBottom();
     }

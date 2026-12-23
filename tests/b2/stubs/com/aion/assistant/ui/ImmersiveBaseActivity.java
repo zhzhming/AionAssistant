@@ -1,0 +1,1 @@
+package com.aion.assistant.ui;public class ImmersiveBaseActivity extends androidx.appcompat.app.AppCompatActivity{public androidx.appcompat.app.AlertDialog.Builder appCompatImmersiveBuilder(){return new androidx.appcompat.app.AlertDialog.Builder();}public void applyImmersiveToWindow(Object w){}}

@@ -1,0 +1,1 @@
+package android.util;public class DisplayMetrics {public int widthPixels,heightPixels,densityDpi;public float density,scaledDensity;public void setTo(DisplayMetrics d){}}

@@ -69,6 +69,7 @@ import android.widget.Toast;
  * 本类不依赖任何第三方库，只使用 Android Framework API。
  */
 public class BackKeyService extends Service {
+    private AlertDialog activeMenu;
 
     private static final String TAG = "BackKeyService";
 
@@ -115,6 +116,7 @@ public class BackKeyService extends Service {
     private boolean viewAdded = false;
     /** 服务是否正在销毁：防止后台线程准备好的视图在销毁后才 addView */
     private boolean destroyed = false;
+    private volatile boolean prepared;
     /** 触发点击判定的系统滑动阈值（px） */
     private int touchSlop;
     /** 悬浮球呼吸动效（scale 1.0 ↔ 1.06 循环） */
@@ -228,7 +230,7 @@ public class BackKeyService extends Service {
             return START_NOT_STICKY;
         }
         // 再次 start（主界面重新开启）时，如果视图被隐藏过，补加回来
-        if (!viewAdded && floatingView == null && !BackKeyPrefs.isBallHidden(this)
+        if (prepared && !viewAdded && floatingView == null && !BackKeyPrefs.isBallHidden(this)
                 && windowManager != null) {
             mainHandler.post(new Runnable() {
                 @Override
@@ -245,6 +247,7 @@ public class BackKeyService extends Service {
 
     @Override
     public void onDestroy() {
+        if (activeMenu != null) { activeMenu.dismiss(); activeMenu = null; }
         Log.i(TAG, "onDestroy");
         destroyed = true;
         removeFloatingButton();
@@ -368,6 +371,7 @@ public class BackKeyService extends Service {
             @Override
             public void run() {
                 if (!destroyed) {
+                    prepared = true;
                     addFloatingButton();
                 }
             }
@@ -531,7 +535,9 @@ public class BackKeyService extends Service {
     /** 悬浮球：实心蓝渐变 + 白描边 + 投影环 + 自绘矢量图标（随点击行为变返回/主页/关闭） */
     private View buildButtonView() {
         OrbView view = new OrbView(this);
-        view.setContentDescription("悬浮返回键");
+        view.setContentDescription("悬浮返回键，长按打开功能设置");
+        view.setOnClickListener(v -> { if (!destroyed) performConfiguredAction(); });
+        view.setOnLongClickListener(v -> { if (destroyed) return false; showFunctionMenu(); return true; });
         return view;
     }
 
@@ -746,7 +752,7 @@ public class BackKeyService extends Service {
                         Log.w(TAG, "service destroyed, skip click action");
                     } else {
                         // 没怎么移动（< touchSlop）：当成点击 → 按当前配置执行动作
-                        performConfiguredAction();
+                        v.performClick();
                     }
                     dragging = false;
                     return true;
@@ -776,7 +782,7 @@ public class BackKeyService extends Service {
             }
             longPressed = true;
             if (floatingView instanceof OrbView) ((OrbView) floatingView).setPressedVisual(false);
-            showFunctionMenu();
+            floatingView.performLongClick();
         }
     };
 
@@ -890,11 +896,13 @@ public class BackKeyService extends Service {
         builder.setNegativeButton("完成", null);
 
         final AlertDialog dialog = builder.create();
+        activeMenu = dialog;
         dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface d) {
                 menuShowing = false;
                 menuView = null;
+                if (activeMenu == dialog) activeMenu = null;
             }
         });
         menuShowing = true;
@@ -928,11 +936,14 @@ public class BackKeyService extends Service {
         };
     }
 
-    private static void applyImmersiveToDialogWindow(Window window) {
+    private void applyImmersiveToDialogWindow(Window window) {
         if (window == null) {
             return;
         }
-        window.getDecorView().setSystemUiVisibility(IMMERSIVE_FLAGS);
+        boolean immersive = DisplayController.isAppImmersiveEnabled(this);
+        if (immersive) window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        window.getDecorView().setSystemUiVisibility(immersive ? IMMERSIVE_FLAGS : View.SYSTEM_UI_FLAG_VISIBLE);
         // 服务没有 Activity token，普通弹窗会 BadTokenException；
         // 本 App 是 platform 签名 system app 且已持有悬浮窗权限，用 overlay 类型即可显示。
         try {
@@ -1059,12 +1070,14 @@ public class BackKeyService extends Service {
             }
             case 4: {
                 // 全局沉浸紧急出口：只关不开启，开启走显示调优页（带风险确认）
-                if (!DisplayController.isGlobalImmersiveEnabled(this)) {
-                    toast = "全局沉浸未开启";
+                if (DisplayController.readPolicyControl(this).isEmpty()
+                        && !DisplayController.isAppImmersiveEnabled(this)) {
+                    toast = "沉浸未开启";
                 } else {
                     toast = "正在关闭全局沉浸…";
-                    DisplayController.disableGlobalImmersive(this, success -> {
-                        boolean stillOn = DisplayController.isGlobalImmersiveEnabled(this);
+                    DisplayController.exitAllImmersive(this, success -> {
+                        boolean stillOn = !DisplayController.isAllImmersiveOff(this);
+                        if (activeMenu != null) { activeMenu.dismiss(); activeMenu = null; }
                         Toast.makeText(getApplicationContext(),
                                 success && !stillOn ? "已关闭全局沉浸，系统栏已恢复"
                                         : "关闭全局沉浸未生效，请回显示调优点全部关闭",

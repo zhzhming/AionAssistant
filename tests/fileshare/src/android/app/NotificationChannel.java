@@ -1,0 +1,1 @@
+package android.app; public class NotificationChannel {public NotificationChannel(String a,CharSequence b,int c){}public void setDescription(String s){}}

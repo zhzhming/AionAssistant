@@ -455,20 +455,16 @@ public class DisplayActivity extends ImmersiveBaseActivity {
 
     /** 「全部关闭并恢复」：本 App + 全局沉浸一起关，policy_control 恢复原值（紧急出口）。 */
     private void onImmersiveRestoreClicked() {
-        DisplayController.restorePolicyControl(this, appSuccess ->
-                DisplayController.disableGlobalImmersive(this, globalSuccess -> {
-                    final boolean appOn = DisplayController.isAppImmersiveEnabled(this);
-                    final boolean globalOn = DisplayController.isGlobalImmersiveEnabled(this);
-                    if (!appSuccess || !globalSuccess || appOn || globalOn) {
-                        toastLong("全部关闭未完全生效：本App=" + appOn + "，全局=" + globalOn
-                                + "，policy_control=" + DisplayController.describePolicyControl(
-                                        DisplayController.readPolicyControl(this)));
-                    } else {
-                        toast("已全部关闭并恢复系统栏");
-                    }
-                    applyImmersiveFullscreen();
-                    refreshImmersive();
-                }));
+        DisplayController.exitAllImmersive(this, success -> {
+            boolean appOn = DisplayController.isAppImmersiveEnabled(this);
+            String policy = DisplayController.readPolicyControl(this);
+            boolean anyImmersive = !DisplayController.stripImmersiveRules(policy).equals(policy);
+            if (!success || appOn || anyImmersive) {
+                toastLong("全部关闭未确认：" + DisplayController.describePolicyControl(policy));
+            } else toast("已全部关闭沉浸并恢复系统栏");
+            applyImmersiveFullscreen();
+            refreshImmersive();
+        });
     }
 
     // =====================================================================

@@ -1,0 +1,1 @@
+package android.os;import java.util.*;public class Handler{public static final List<Runnable> pending=new ArrayList<>();public Handler(Looper l){}public boolean post(Runnable r){pending.add(r);return true;}public boolean postDelayed(Runnable r,long m){pending.add(r);return true;}public void removeCallbacks(Runnable r){pending.removeIf(x->x==r);}}

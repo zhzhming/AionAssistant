@@ -93,6 +93,17 @@ public final class FileShareServer {
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final Object lifecycleLock = new Object();
     private final Object authLock = new Object();
+    private final java.util.Set<Socket> connections = java.util.Collections.newSetFromMap(
+            new java.util.concurrent.ConcurrentHashMap<Socket, Boolean>());
+    private final ThreadLocal<Long> requestGeneration = new ThreadLocal<Long>();
+    private long generation;
+    private java.util.concurrent.ScheduledExecutorService deadlines;
+
+    private boolean mayCommit() {
+        Long request = requestGeneration.get();
+        return request == null || (started.get() && request.longValue() == generation);
+    }
+
     private final Map<String, FailureRecord> failuresByIp = new HashMap<String, FailureRecord>();
     private final Map<String, Long> globalRetryAfter = new HashMap<String, Long>();
     private volatile int globalFailures = 0;
@@ -163,6 +174,10 @@ public final class FileShareServer {
                 ss.setReuseAddress(true);
                 ss.bind(new InetSocketAddress(port));
                 this.serverSocket = ss;
+                generation++;
+                deadlines = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "fileshare-deadlines"); t.setDaemon(true); return t;
+                });
                 this.boundPort = ss.getLocalPort();
                 final ThreadFactory factory = new ThreadFactory() {
                     private int index = 0;
@@ -207,6 +222,10 @@ public final class FileShareServer {
             if (!started.getAndSet(false)) {
                 return;
             }
+            generation++;
+            for (Socket connection : connections) closeQuietly(connection);
+            connections.clear();
+            if (deadlines != null) { deadlines.shutdownNow(); deadlines = null; }
             ServerSocket ss = serverSocket;
             serverSocket = null;
             if (ss != null) {
@@ -222,11 +241,6 @@ public final class FileShareServer {
             workers = null;
             if (pool != null) {
                 pool.shutdownNow();
-                try {
-                    pool.awaitTermination(2, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
             }
             synchronized (authLock) {
                 failuresByIp.clear();
@@ -286,20 +300,26 @@ public final class FileShareServer {
                 socket = ss.accept();
                 final Socket accepted = socket;
                 socket = null;
-                try {
-                    ExecutorService pool = workers;
-                    if (pool == null) {
-                        throw new RejectedExecutionException("pool stopped");
+                synchronized (lifecycleLock) {
+                    if (!started.get() || workers == null || deadlines == null) {
+                        closeQuietly(accepted); continue;
                     }
-                    pool.execute(new Runnable() {
-                        @Override
-                        public void run() {
-                            handleConnection(accepted);
-                        }
-                    });
-                } catch (RejectedExecutionException e) {
-                    // M4：队列满/已关闭时直接关闭连接，不排队、不响应。
-                    closeQuietly(accepted);
+                    final long acceptedGeneration = generation;
+                    connections.add(accepted);
+                    final java.util.concurrent.ScheduledFuture<?> expiry = deadlines.schedule(
+                            () -> closeQuietly(accepted), 120, TimeUnit.SECONDS);
+                    try {
+                        workers.execute(() -> {
+                            requestGeneration.set(acceptedGeneration);
+                            try { handleConnection(accepted); }
+                            finally {
+                                requestGeneration.remove(); expiry.cancel(false);
+                                connections.remove(accepted);
+                            }
+                        });
+                    } catch (RejectedExecutionException e) {
+                        expiry.cancel(false); connections.remove(accepted); closeQuietly(accepted);
+                    }
                 }
             } catch (SocketException e) {
                 if (!started.get()) {
@@ -341,7 +361,12 @@ public final class FileShareServer {
             clientIp = ip;
             socket.setSoTimeout(SOCKET_TIMEOUT_MS); // M4：慢连接靠 SoTimeout 防拖死。
             socket.setTcpNoDelay(true);
-            InputStream in = socket.getInputStream();
+            java.util.concurrent.ScheduledFuture<?> headerExpiry;
+            synchronized (lifecycleLock) {
+                if (!mayCommit() || deadlines == null) return;
+                headerExpiry = deadlines.schedule(() -> closeQuietly(socket), 15, TimeUnit.SECONDS);
+            }
+            InputStream in = new BufferedInputStream(socket.getInputStream());
             OutputStream out = socket.getOutputStream();
             RequestLine requestLine = readRequestLine(in);
             if (requestLine == null) {
@@ -351,6 +376,8 @@ public final class FileShareServer {
             if (headers == null) {
                 return;
             }
+            headerExpiry.cancel(false);
+            synchronized (lifecycleLock) { if (!mayCommit()) return; }
             String host = header(headers, "Host");
             writeLog(clientIp + " " + requestLine.method + " " + safePath(requestLine.target)
                     + " host=" + safeHeader(host));
@@ -979,15 +1006,10 @@ public final class FileShareServer {
                 writeResponse(out, 403, "Forbidden", null, text("Forbidden"), "text/plain; charset=utf-8");
                 return;
             }
-            if (target.exists()) {
-                // M6：目标存在则拒绝，不覆盖。
-                writeResponse(out, 409, "Conflict", null, text("Target exists"), "text/plain; charset=utf-8");
-                return;
-            }
-            if (!temp.renameTo(target)) {
-                // M4：rename 失败删除临时文件。
-                writeResponse(out, 500, "Internal Server Error", null, text("Rename failed"),
-                        "text/plain; charset=utf-8");
+            int committed = commitMove(temp, target);
+            if (committed != 200) {
+                writeResponse(out, committed, committed == 409 ? "Conflict" : "Service Unavailable",
+                        null, text("Upload not committed"), "text/plain; charset=utf-8");
                 return;
             }
             temp = null;
@@ -1012,133 +1034,93 @@ public final class FileShareServer {
     /** multipart 流式解析：按 boundary 分块读，边读边写文件，绝不整包载入内存。 */
     private MultipartResult streamMultipartFile(InputStream in, File temp,
                                                 byte[] boundary, long contentLength) throws IOException {
-        // 修复 Bug1：统一以 "\r\n--<boundary>" 作为 part 数据结束符，
-        // 并保留 delimiter.length - 1 字节滑动窗口跨块匹配；命中后只写 delimiter 之前的字节，
-        // 因此结束 boundary（"--<boundary>--"）及其尾部 CRLF 绝不会落入文件。
-        byte[] buffer = new byte[8192];
-        // 注意：入参 boundary 已是 "--<boundary>"，故结束分隔符只需前置 "\r\n"。
+        // The form emits exactly one file part. Consume each byte once, with a bounded
+        // header and a rolling delimiter window; never treat a boundary prefix as EOF.
+        final long[] remaining = { contentLength };
+        InputStream body = new InputStream() {
+            @Override public int read() throws IOException {
+                if (remaining[0] <= 0) return -1;
+                int value = in.read();
+                if (value < 0) throw new IOException("truncated multipart body");
+                remaining[0]--; return value;
+            }
+            @Override public int read(byte[] data, int off, int len) throws IOException {
+                if (remaining[0] <= 0) return -1;
+                int count = in.read(data, off, (int) Math.min(len, remaining[0]));
+                if (count < 0) throw new IOException("truncated multipart body");
+                remaining[0] -= count; return count;
+            }
+        };
+        ByteArrayOutputStream head = new ByteArrayOutputStream();
+        int state = 0;
+        byte[] terminator = {13, 10, 13, 10};
+        while (state < 4) {
+            int value = body.read();
+            if (value < 0 || head.size() >= MAX_HEADER_BYTES) return null;
+            head.write(value);
+            state = value == terminator[state] ? state + 1 : (value == 13 ? 1 : 0);
+        }
+        byte[] headers = head.toByteArray();
+        byte[] opening = (new String(boundary, UTF8) + "\r\n").getBytes(UTF8);
+        if (headers.length < opening.length + 4) return null;
+        for (int i = 0; i < opening.length; i++) if (headers[i] != opening[i]) return null;
+        String name = extractPartFileName(new String(headers, opening.length,
+                headers.length - opening.length - 4, UTF8));
+        if (name == null) return null;
         byte[] delimiter = ("\r\n" + new String(boundary, UTF8)).getBytes(UTF8);
-        int keep = delimiter.length - 1;
-        ByteArrayOutputStream probe = new ByteArrayOutputStream(4096);
-        long consumed = 0L;
-        // 阶段 1：流式找到第一个 boundary（只缓存不超过 64KB 探测数据）。
-        boolean foundFirst = false;
-        while (consumed < contentLength) {
-            int wanted = (int) Math.min(buffer.length, contentLength - consumed);
-            int n = in.read(buffer, 0, wanted);
-            if (n < 0) {
-                break;
-            }
-            consumed += n;
-            probe.write(buffer, 0, n);
-            if (indexOf(probe.toByteArray(), boundary) >= 0) {
-                foundFirst = true;
-                break;
-            }
-            if (probe.size() > 65536) {
-                break;
-            }
-        }
-        if (!foundFirst) {
-            return null;
-        }
-        byte[] head = probe.toByteArray();
-        int boundaryAt = indexOf(head, boundary);
-        int pos = boundaryAt + boundary.length;
-        if (pos + 1 < head.length && head[pos] == '-' && head[pos + 1] == '-') {
-            return null; // 空 multipart（结束 boundary）。
-        }
-        // 跳过 boundary 后的 CRLF。
-        if (pos < head.length && head[pos] == '\r') {
-            pos++;
-        }
-        if (pos < head.length && head[pos] == '\n') {
-            pos++;
-        }
-        // 阶段 2：读取该 part 的 headers（限制 16KB，防止头部撑爆内存）。
-        ByteArrayOutputStream headerBuf = new ByteArrayOutputStream(1024);
-        while (true) {
-            int crlf = findCRLFCRLF(head, pos);
-            if (crlf >= 0) {
-                headerBuf.write(head, pos, crlf - pos);
-                pos = crlf + 4;
-                break;
-            }
-            headerBuf.write(head, pos, head.length - pos);
-            if (headerBuf.size() > MAX_HEADER_BYTES) {
-                throw new IOException("part headers too large");
-            }
-            int wanted = (int) Math.min(buffer.length, contentLength - consumed);
-            if (wanted <= 0) {
-                return null;
-            }
-            int n = in.read(buffer, 0, wanted);
-            if (n < 0) {
-                return null;
-            }
-            consumed += n;
-            byte[] merged = new byte[head.length - pos + n];
-            System.arraycopy(head, pos, merged, 0, head.length - pos);
-            System.arraycopy(buffer, 0, merged, head.length - pos, n);
-            head = merged;
-            pos = 0;
-        }
-        String partHeaders = new String(headerBuf.toByteArray(), UTF8);
-        String fileName = extractPartFileName(partHeaders);
-        if (fileName == null) {
-            return null;
-        }
-        // 阶段 3：把 headers 之后的剩余字节送入统一的滑动窗口写文件循环。
-        FileOutputStream fos = new FileOutputStream(temp);
-        try {
-            byte[] carry = new byte[keep];
-            int carryLen = 0;
-            byte[] pending = head;
-            int pendingOff = pos;
-            int pendingLen = head.length - pos;
-            while (pendingLen > 0 || consumed < contentLength) {
-                byte[] chunk;
-                int total;
-                if (pendingLen > 0) {
-                    chunk = new byte[carryLen + pendingLen];
-                    System.arraycopy(carry, 0, chunk, 0, carryLen);
-                    System.arraycopy(pending, pendingOff, chunk, carryLen, pendingLen);
-                    total = carryLen + pendingLen;
-                    pendingLen = 0; // 已读入的数据本轮全部处理完，后续从网络读。
-                } else {
-                    int wanted = (int) Math.min(buffer.length, contentLength - consumed);
-                    int n = in.read(buffer, 0, wanted);
-                    if (n < 0) {
-                        break;
+        int keep = delimiter.length + 3;
+        byte[] carry = new byte[keep];
+        int carryLength = 0;
+        byte[] incoming = new byte[8192];
+        try (FileOutputStream output = new FileOutputStream(temp)) {
+            while (true) {
+                int n = body.read(incoming);
+                if (n < 0) return null;
+                if (n == 0) continue;
+                byte[] chunk = new byte[carryLength + n];
+                System.arraycopy(carry, 0, chunk, 0, carryLength);
+                System.arraycopy(incoming, 0, chunk, carryLength, n);
+                for (int i = 0; i + delimiter.length + 2 <= chunk.length; i++) {
+                    boolean match = true;
+                    for (int j = 0; j < delimiter.length; j++) {
+                        if (chunk[i + j] != delimiter[j]) { match = false; break; }
                     }
-                    consumed += n;
-                    chunk = new byte[carryLen + n];
-                    System.arraycopy(carry, 0, chunk, 0, carryLen);
-                    System.arraycopy(buffer, 0, chunk, carryLen, n);
-                    total = carryLen + n;
-                }
-                int delimAt = indexOf(chunk, total, delimiter);
-                if (delimAt >= 0) {
-                    if (delimAt > 0) {
-                        fos.write(chunk, 0, delimAt);
+                    if (!match) continue;
+                    int suffix = i + delimiter.length;
+                    if (chunk[suffix] == '-' && chunk[suffix + 1] == '-') {
+                        int after = suffix + 2;
+                        // --boundary--X is literal file data, not a valid closing delimiter.
+                        if (after == chunk.length) {
+                            if (remaining[0] != 0) continue;
+                        } else {
+                            if (chunk[after] != 13) continue;
+                            if (after + 1 == chunk.length) continue;
+                            if (chunk[after + 1] != 10) continue;
+                        }
+                        output.write(chunk, 0, i);
+                        // A closing delimiter permits only optional CRLF. Reject declared
+                        // truncation, additional parts or arbitrary trailing bytes.
+                        ByteArrayOutputStream tail = new ByteArrayOutputStream(2);
+                        tail.write(chunk, suffix + 2, chunk.length - suffix - 2);
+                        if (tail.size() > 2) return null;
+                        int value;
+                        while ((value = body.read()) >= 0) {
+                            if (tail.size() >= 2) return null;
+                            tail.write(value);
+                        }
+                        byte[] ending = tail.toByteArray();
+                        if (ending.length != 0 && !(ending.length == 2
+                                && ending[0] == 13 && ending[1] == 10)) return null;
+                        return new MultipartResult(name);
                     }
-                    return new MultipartResult(fileName);
+                    if (chunk[suffix] == 13 && chunk[suffix + 1] == 10) return null;
+                    // Not a MIME delimiter: keep the complete literal prefix as file data.
                 }
-                int flush = total - keep;
-                if (flush > 0) {
-                    fos.write(chunk, 0, flush);
-                    System.arraycopy(chunk, flush, carry, 0, keep);
-                    carryLen = keep;
-                } else {
-                    System.arraycopy(chunk, 0, carry, 0, total);
-                    carryLen = total;
-                }
+                int flush = Math.max(0, chunk.length - keep);
+                output.write(chunk, 0, flush);
+                carryLength = chunk.length - flush;
+                System.arraycopy(chunk, flush, carry, 0, carryLength);
             }
-            // 无结束 boundary 的畸形请求（读到 EOF）：返回 null 拒绝，不让截断文件落盘。
-            // （保留结构性注释）仅写出安全范围内的残留字节，不写任何 boundary 字节。
-            return null;
-        } finally {
-            closeQuietly(fos);
         }
     }
 
@@ -1214,7 +1196,7 @@ public final class FileShareServer {
                     if (name.length() >= 2 && name.charAt(0) == '"' && name.charAt(name.length() - 1) == '"') {
                         name = name.substring(1, name.length() - 1);
                     }
-                    return decode(name);
+                    return name;
                 }
             }
         }
@@ -1258,8 +1240,11 @@ public final class FileShareServer {
                 return;
             }
         }
-        if (!file.delete()) {
-            writeResponse(out, 500, "Internal Server Error", null, text("Delete failed"), "text/plain; charset=utf-8");
+        boolean deleted;
+        synchronized (lifecycleLock) { deleted = mayCommit() && file.delete(); }
+        if (!deleted) {
+            writeResponse(out, 503, "Service Unavailable", null, text("Delete not committed"),
+                    "text/plain; charset=utf-8");
             return;
         }
         writeResponse(out, 200, "OK", null, text("Deleted"), "text/plain; charset=utf-8");
@@ -1312,21 +1297,23 @@ public final class FileShareServer {
             writeResponse(out, 404, "Not Found", null, text("Not Found"), "text/plain; charset=utf-8");
             return;
         }
-        if (to.exists()) {
-            // M6：同名目标存在则拒绝，不覆盖。
-            writeResponse(out, 409, "Conflict", null, text("Target exists"), "text/plain; charset=utf-8");
-            return;
-        }
         File parent = to.getParentFile();
-        if (parent == null || !parent.isDirectory()) {
-            writeResponse(out, 409, "Conflict", null, text("Invalid parent"), "text/plain; charset=utf-8");
-            return;
-        }
-        if (!from.renameTo(to)) {
-            writeResponse(out, 500, "Internal Server Error", null, text("Rename failed"), "text/plain; charset=utf-8");
+        int committed = parent == null || !parent.isDirectory() ? 409 : commitMove(from, to);
+        if (committed != 200) {
+            writeResponse(out, committed, committed == 409 ? "Conflict" : "Service Unavailable",
+                    null, text("Rename not committed"), "text/plain; charset=utf-8");
             return;
         }
         writeResponse(out, 200, "OK", null, text("Renamed"), "text/plain; charset=utf-8");
+    }
+
+    /** No network I/O while holding the lifecycle/commit lock. Shares one lock with stop. */
+    private int commitMove(File source, File target) {
+        synchronized (lifecycleLock) {
+            if (!mayCommit()) return 503;
+            if (target.exists()) return 409;
+            return source.renameTo(target) ? 200 : 503;
+        }
     }
 
     /** M4：非上传 POST 的 body 必须被消费/丢弃，避免影响连接关闭。
@@ -1365,17 +1352,7 @@ public final class FileShareServer {
         if (raw == null) {
             return null;
         }
-        String decoded = decode(raw);
-        if (decoded == null) {
-            return null;
-        }
-        // M6：双重编码兜底，解码一次后若仍含 % 再解一次并校验。
-        if (decoded.indexOf('%') >= 0) {
-            String twice = decode(decoded);
-            if (twice == null || twice.indexOf('\0') >= 0 || isAbsoluteInjection(twice)) {
-                return null;
-            }
-        }
+        String decoded = raw;
         if (decoded.indexOf('\0') >= 0 || isAbsoluteInjection(decoded)) {
             return null;
         }
@@ -1455,7 +1432,7 @@ public final class FileShareServer {
         if (name == null) {
             return null;
         }
-        String s = decode(name);
+        String s = name;
         if (s == null || s.indexOf('\0') >= 0) {
             return null;
         }
@@ -1526,9 +1503,17 @@ public final class FileShareServer {
     /** M4：请求头读取上限 16KB，超限返回 null（调用方直接关闭连接）。 */
     private Map<String, String> readHeaders(InputStream in) throws IOException {
         Map<String, String> headers = new LinkedHashMap<String, String>();
+        final InputStream source = in;
+        InputStream bounded = new InputStream() {
+            int count;
+            @Override public int read() throws IOException {
+                if (count >= MAX_HEADER_BYTES) throw new IOException("headers too large");
+                int value = source.read(); if (value >= 0) count++; return value;
+            }
+        };
         int total = 0;
         while (true) {
-            byte[] line = readLineBytes(in, MAX_HEADER_BYTES - total);
+            byte[] line = readLineBytes(bounded, MAX_HEADER_BYTES);
             if (line == null) {
                 return null;
             }
@@ -1552,7 +1537,9 @@ public final class FileShareServer {
     private static byte[] readLineBytes(InputStream in, int limit) throws IOException {
         ByteArrayOutputStream buf = new ByteArrayOutputStream(128);
         int c;
+        int wireBytes = 0;
         while ((c = in.read()) >= 0) {
+            if (++wireBytes > limit) return null;
             if (c == '\n') {
                 break;
             }

@@ -235,6 +235,24 @@ public final class SystemTools {
         return killed;
     }
 
+    /** Same application-owned cleanup lane as the selected-package page. */
+    public static String cleanBackgroundProcessesReport(Context context) {
+        ActivityManager am=getActivityManager(context);
+        if (am==null) return "UNKNOWN：ActivityManager 不可用";
+        List<ActivityManager.RunningAppProcessInfo> processes;
+        try { processes=am.getRunningAppProcesses(); }
+        catch (Throwable failure) { return "UNKNOWN：运行列表读取失败"; }
+        if (processes==null) return "UNKNOWN：运行列表不可用";
+        java.util.LinkedHashSet<String> targets=new java.util.LinkedHashSet<>();
+        for (ActivityManager.RunningAppProcessInfo info:processes) {
+            if (info==null) continue;
+            if (info.pkgList!=null) java.util.Collections.addAll(targets,info.pkgList);
+            else if (info.processName!=null) targets.add(extractPackageName(info.processName));
+        }
+        return com.aion.assistant.taskmgr.TaskManager.cleanPackagesReport(
+                context,new java.util.ArrayList<>(targets),false);
+    }
+
     /** 从进程名中取包名："com.a.b:remote" -> "com.a.b"；"com.a.b" -> "com.a.b"。 */
     private static String extractPackageName(String processName) {
         int index = processName.indexOf(':');
@@ -392,13 +410,8 @@ public final class SystemTools {
      */
     public static void setAnimationScale(Context context, String key, float scale,
                                          ResultCallback callback) {
-        float value = scale < 0f ? 0f : scale;
-        if (putAnimationScaleDirect(context, key, value)) {
-            notifyResult(callback, true);
-            return;
-        }
-        // 兜底：settings 命令后台线程跑（同样是本 App 的 system uid 身份执行）
-        runShellAsync("settings put global " + key + " " + formatNumber(value), callback);
+        com.aion.assistant.display.DisplayController.setAnimationScales(context,new String[]{key},scale,
+                ok -> notifyResult(callback,ok));
     }
 
     /** Java 层直写一个动画倍率（同步、轻量）。返回 false 表示需要走 shell 兜底。 */
@@ -424,40 +437,9 @@ public final class SystemTools {
      */
     public static void setAllAnimationScales(Context context, float scale,
                                              final ResultCallback callback) {
-        final float value = scale < 0f ? 0f : scale;
-        String[] keys = {
-                KEY_WINDOW_ANIMATION_SCALE,
-                KEY_TRANSITION_ANIMATION_SCALE,
-                KEY_ANIMATOR_DURATION_SCALE
-        };
-
-        // 第一轮：全部尝试 Java 直写（同步、快）
-        final List<String> fallbackKeys = new ArrayList<>();
-        for (String key : keys) {
-            if (!putAnimationScaleDirect(context, key, value)) {
-                fallbackKeys.add(key);
-            }
-        }
-        if (fallbackKeys.isEmpty()) {
-            // 三个都直写成功：直接回调，不再碰 shell
-            notifyResult(callback, true);
-            return;
-        }
-
-        // 第二轮：直写失败的逐项走后台 shell 兜底，全部结束后统一回调一次
-        final AtomicInteger pending = new AtomicInteger(fallbackKeys.size());
-        final AtomicBoolean allOk = new AtomicBoolean(true);
-        for (String key : fallbackKeys) {
-            runShellAsync("settings put global " + key + " " + formatNumber(value), ok -> {
-                if (!ok) {
-                    allOk.set(false);
-                }
-                // 最后一个兜底任务结束时，把汇总结果交回主线程
-                if (pending.decrementAndGet() == 0) {
-                    notifyResult(callback, allOk.get());
-                }
-            });
-        }
+        com.aion.assistant.display.DisplayController.setAnimationScales(context,new String[]{
+                KEY_WINDOW_ANIMATION_SCALE,KEY_TRANSITION_ANIMATION_SCALE,KEY_ANIMATOR_DURATION_SCALE},
+                scale,ok -> notifyResult(callback,ok));
     }
 
     /** 三档动画是否全部为 0（即「关闭动画」）。 */
@@ -496,27 +478,8 @@ public final class SystemTools {
      */
     public static void setAutoRotateEnabled(Context context, boolean enabled,
                                             ResultCallback callback) {
-        int value = enabled ? 1 : 0;
-        boolean direct = false;
-        try {
-            direct = Settings.System.putInt(context.getContentResolver(),
-                    Settings.System.ACCELEROMETER_ROTATION, value);
-            if (direct) {
-                Log.i(TAG, "setAutoRotateEnabled: " + value);
-            } else {
-                Log.w(TAG, "setAutoRotateEnabled: putInt 返回 false");
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "setAutoRotateEnabled 异常: " + e.getMessage());
-            direct = false;
-        }
-        if (direct) {
-            notifyResult(callback, true);
-            return;
-        }
-        // 兜底：settings 命令在后台线程执行（仍是本 App 的 system uid 身份）
-        runShellAsync("settings put system " + Settings.System.ACCELEROMETER_ROTATION + " " + value,
-                callback);
+        com.aion.assistant.display.DisplayController.setAutoRotateEnabled(context,enabled,
+                ok -> notifyResult(callback,ok));
     }
 
     // =====================================================================

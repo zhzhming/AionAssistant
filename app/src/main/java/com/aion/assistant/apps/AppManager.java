@@ -4,6 +4,7 @@ import android.app.ActivityManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import com.aion.assistant.core.SafetyPolicy;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
@@ -125,6 +126,9 @@ public final class AppManager {
     public static boolean isCriticalSystemPackage(String packageName) {
         if (packageName == null || packageName.isEmpty()) {
             return false;
+        }
+        if (SafetyPolicy.isProtectedName(packageName)) {
+            return true;
         }
         if (CRITICAL_SYSTEM_PACKAGES.contains(packageName)) {
             return true;
@@ -310,7 +314,8 @@ public final class AppManager {
      */
     public static OpResult forceStop(Context context, String packageName) {
         // 安全护栏：关键系统应用一律拒绝
-        if (isCriticalSystemPackage(packageName)) {
+        if (isCriticalSystemPackage(packageName)
+                || SafetyPolicy.blocksDestructiveOperation(context, packageName)) {
             Log.w(TAG, "拒绝强制停止关键系统应用: " + packageName);
             return OpResult.fail(BLOCKED_MESSAGE);
         }
@@ -348,9 +353,10 @@ public final class AppManager {
      * （ActivityManager.clearApplicationUserData 仅限自己这个包，且隐藏版本在 8.x 之后已移除）。
      * 成功时 pm 会输出 "Success"。</p>
      */
-    public static OpResult clearData(String packageName) {
+    public static OpResult clearData(Context context, String packageName) {
         // 安全护栏：关键系统应用一律拒绝
-        if (isCriticalSystemPackage(packageName)) {
+        if (isCriticalSystemPackage(packageName)
+                || SafetyPolicy.blocksDestructiveOperation(context, packageName)) {
             Log.w(TAG, "拒绝清除关键系统应用数据: " + packageName);
             return OpResult.fail(BLOCKED_MESSAGE);
         }
@@ -378,8 +384,12 @@ public final class AppManager {
      * flags 传 0，与 pm 命令的行为保持一致。</p>
      */
     public static OpResult setEnabled(Context context, String packageName, boolean enable) {
-        // 安全护栏：关键系统应用一律拒绝（既不能停用也不能启用）
-        if (isCriticalSystemPackage(packageName)) {
+        // Destructive disable is guarded; restoring an existing disabled package remains possible.
+        if (context == null || packageName == null || packageName.isEmpty()) {
+            return OpResult.fail("无效应用");
+        }
+        if (!enable && (isCriticalSystemPackage(packageName)
+                || SafetyPolicy.blocksDestructiveOperation(context, packageName))) {
             Log.w(TAG, "拒绝停用/启用关键系统应用: " + packageName);
             return OpResult.fail(BLOCKED_MESSAGE);
         }
@@ -388,9 +398,11 @@ public final class AppManager {
             int newState = enable
                     ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                     : PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER;
+            pm.getApplicationInfo(packageName, PackageManager.MATCH_DISABLED_COMPONENTS);
             pm.setApplicationEnabledSetting(packageName, newState, 0);
-            Log.i(TAG, "setApplicationEnabledSetting OK: " + packageName + " → " + newState);
-            return OpResult.ok((enable ? "已启用：" : "已停用：") + packageName);
+            if (pm.getApplicationEnabledSetting(packageName) == newState) {
+                return OpResult.ok((enable ? "已启用：" : "已停用：") + packageName);
+            }
         } catch (Throwable t) {
             // 权限不足 / 包不存在（IllegalArgumentException）等 → 退回 pm 命令再试一次
             Log.w(TAG, "setApplicationEnabledSetting 失败，改用 pm 命令: " + packageName, t);
@@ -401,8 +413,15 @@ public final class AppManager {
                 : "pm disable-user --user 0 " + shellQuote(packageName);
         ShellResult r = execShell(command);
         Log.i(TAG, command + " → exit=" + r.exitCode + " out=" + r.output.trim());
-        if (r.exitCode == 0 && r.output.contains("new state")) {
-            return OpResult.ok((enable ? "已启用：" : "已停用：") + packageName);
+        try {
+            PackageManager pm = context.getApplicationContext().getPackageManager();
+            int expected = enable ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    : PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER;
+            if (r.exitCode == 0 && pm.getApplicationEnabledSetting(packageName) == expected) {
+                return OpResult.ok((enable ? "已启用：" : "已停用：") + packageName);
+            }
+        } catch (Throwable unknown) {
+            return OpResult.fail("状态读取失败，无法确认操作结果");
         }
         return OpResult.fail((enable ? "启用失败：" : "停用失败：") + r.firstLine());
     }
@@ -438,7 +457,8 @@ public final class AppManager {
     public static void uninstall(final Context context, final String packageName,
                                  final OpCallback callback) {
         // 安全护栏：关键系统应用一律拒绝
-        if (isCriticalSystemPackage(packageName)) {
+        if (isCriticalSystemPackage(packageName)
+                || SafetyPolicy.blocksDestructiveOperation(context, packageName)) {
             Log.w(TAG, "拒绝卸载关键系统应用: " + packageName);
             deliverResult(callback, OpResult.fail(BLOCKED_MESSAGE));
             return;
@@ -449,7 +469,7 @@ public final class AppManager {
             // requestCode 用递增计数器，action 里带上同一个序号：每次卸载请求都唯一，
             // 同一个包连点两次「卸载」也不会互相覆盖 PendingIntent / 收到对方的结果
             final int requestCode = UNINSTALL_REQUEST_CODE.incrementAndGet();
-            final String action = uninstallResultAction(appContext) + "." + requestCode;
+            final String action = uninstallResultAction(appContext) + "." + requestCode + "." + java.util.UUID.randomUUID();
 
             receiver = new UninstallReceiver(appContext, callback, packageName);
             // 注册接收器 + 起 60 秒超时计时（内部都用主线程 Handler）
@@ -460,7 +480,8 @@ public final class AppManager {
             // IllegalArgumentException（该常量 API 23 就有，minSdk 24 可直接用）
             PendingIntent pendingIntent = PendingIntent.getBroadcast(
                     appContext, requestCode, resultIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                            | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
 
             PackageInstaller installer = appContext.getPackageManager().getPackageInstaller();
             installer.uninstall(packageName, pendingIntent.getIntentSender());
@@ -469,8 +490,9 @@ public final class AppManager {
         } catch (Throwable t) {
             Log.w(TAG, "PackageInstaller.uninstall 失败，改用 pm uninstall: " + packageName, t);
             // 请求没发出去：注销接收器 + 取消超时计时，避免泄漏（结果由下面的 pm uninstall 回调给出）
-            if (receiver != null) {
-                receiver.cancel();
+            if (receiver != null && !receiver.cancel()) {
+                // Timeout/final callback already won; never issue a second uninstall or callback.
+                return;
             }
         }
 
@@ -479,8 +501,8 @@ public final class AppManager {
             ShellResult r = execShell("pm uninstall " + shellQuote(packageName));
             Log.i(TAG, "pm uninstall " + packageName + " → exit=" + r.exitCode + " out=" + r.output.trim());
             OpResult result;
-            if (r.output.contains("Success") || r.output.contains("成功")) {
-                result = OpResult.ok("已卸载：" + packageName);
+            if (r.exitCode == 0 && (r.output.contains("Success") || r.output.contains("成功"))) {
+                result = verifyUninstalled(appContext, packageName);
             } else {
                 result = OpResult.fail("卸载失败：" + r.firstLine());
             }
@@ -508,6 +530,8 @@ public final class AppManager {
         private final Runnable timeoutTask;
         /** 是否已经收尾（false → true 只有一次能成功） */
         private final AtomicBoolean finished = new AtomicBoolean(false);
+        private final AtomicBoolean confirming = new AtomicBoolean(false);
+        private final AtomicBoolean verifying = new AtomicBoolean(false);
 
         UninstallReceiver(Context appContext, OpCallback callback, String packageName) {
             this.appContext = appContext;
@@ -527,16 +551,37 @@ public final class AppManager {
         }
 
         /** 请求没发出去时立即撤销注册并取消计时，不回调。 */
-        void cancel() {
-            if (finished.compareAndSet(false, true)) {
-                mainHandler.removeCallbacks(timeoutTask);
-                safeUnregister();
-            }
+        boolean cancel() {
+            if (!finished.compareAndSet(false, true)) return false;
+            mainHandler.removeCallbacks(timeoutTask);
+            safeUnregister();
+            return true;
         }
 
         @Override
         public void onReceive(Context context, Intent intent) {
-            finish(parseResult(intent));
+            if (finished.get()) return;
+            int status=intent==null ? PackageInstaller.STATUS_FAILURE
+                    : intent.getIntExtra(PackageInstaller.EXTRA_STATUS,PackageInstaller.STATUS_FAILURE);
+            if (status==PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                if (!confirming.compareAndSet(false,true)) return;
+                try {
+                    Intent confirmation=intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                    if (confirmation==null) throw new IllegalStateException("缺少系统确认 Intent");
+                    confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    appContext.startActivity(confirmation); // User must decide; never auto-confirms.
+                } catch (Throwable failure) {
+                    finish(OpResult.fail("无法打开系统卸载确认，未确认卸载："+packageName));
+                }
+                return; // Keep receiver and its original timeout until final system result.
+            }
+            if (status!=PackageInstaller.STATUS_SUCCESS) { finish(parseResult(intent)); return; }
+            if (!verifying.compareAndSet(false,true)) return;
+            Thread verifier=new Thread(() -> finish(verifyUninstalled(appContext,packageName)),
+                    "apps-uninstall-verify");
+            verifier.setDaemon(true);
+            try { verifier.start(); }
+            catch (Throwable failure) { finish(OpResult.fail("卸载状态 UNKNOWN：核验线程未启动")); }
         }
 
         /** 把系统回传的 Intent 解析成 OpResult。 */
@@ -572,6 +617,18 @@ public final class AppManager {
             } catch (Throwable ignored) {
                 // 已注销过
             }
+        }
+    }
+
+    /** Current-user package state, not merely status=SUCCESS or shell output. */
+    private static OpResult verifyUninstalled(Context context, String packageName) {
+        try {
+            context.getPackageManager().getPackageInfo(packageName,0);
+            return OpResult.fail("卸载状态 UNKNOWN：包仍安装，请重新扫描核实："+packageName);
+        } catch (PackageManager.NameNotFoundException absent) {
+            return OpResult.ok("已核实当前用户不再安装："+packageName);
+        } catch (Throwable unavailable) {
+            return OpResult.fail("卸载状态 UNKNOWN：最终包状态不可读："+packageName);
         }
     }
 

@@ -1,0 +1,1 @@
+package android.content;public class Intent {public static final String ACTION_BOOT_COMPLETED="android.intent.action.BOOT_COMPLETED",ACTION_LOCKED_BOOT_COMPLETED="android.intent.action.LOCKED_BOOT_COMPLETED",ACTION_USER_UNLOCKED="android.intent.action.USER_UNLOCKED";final String a;public Intent(String s){a=s;}public String getAction(){return a;}}

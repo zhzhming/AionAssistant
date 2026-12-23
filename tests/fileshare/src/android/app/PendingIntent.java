@@ -1,0 +1,1 @@
+package android.app; public class PendingIntent {public static int FLAG_UPDATE_CURRENT=1,FLAG_IMMUTABLE=2;public static PendingIntent getActivity(android.content.Context c,int i,android.content.Intent x,int f){return null;}}

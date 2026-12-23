@@ -1,0 +1,1 @@
+package android.content; public class ContentResolver { public void notifyChange(Object uri,Object o){} }

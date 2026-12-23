@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
+import com.aion.assistant.boottask.BootTaskExecutor;
 
 import java.lang.reflect.Method;
 import java.util.concurrent.ExecutorService;
@@ -257,13 +258,18 @@ public final class DisplayController {
      * App 内沉浸开关绝不能把它清掉。
      */
     private static void clearLegacyPolicyControl(Context context, ResultCallback callback) {
-        String policy = readPolicyControl(context);
-        if (!containsImmersiveFull(policy) || containsGlobalImmersiveRule(policy)) {
-            notifyResult(callback, true);
-            return;
-        }
-        // 有备份时恢复备份值，没备份时写空串（等价于取消任何沉浸策略）。
-        putGlobalString(context, KEY_POLICY_CONTROL, expectedPolicyAfterRestore(context), callback);
+        final Context app = context.getApplicationContext();
+        shellExecutor().execute(() -> {
+            if (!allowSettingsWrite(app)) { notifyResult(callback, false); return; }
+            try {
+                String policy = Settings.Global.getString(app.getContentResolver(), KEY_POLICY_CONTROL);
+                if (!containsImmersiveFull(policy) || containsGlobalImmersiveRule(policy)) {
+                    notifyResult(callback, true);
+                    return;
+                }
+                putGlobalStringOrdered(app, KEY_POLICY_CONTROL, expectedPolicyAfterRestore(app), callback);
+            } catch (Exception unknown) { notifyResult(callback, false); }
+        });
     }
 
     // =====================================================================
@@ -372,12 +378,16 @@ public final class DisplayController {
             notifyResult(callback, false);
             return;
         }
-        String current = readPolicyControl(context);
-        if (!containsGlobalImmersiveRule(current)) {
-            savePolicyBackup(context, current);
-        }
-        prefs(context).edit().putBoolean(PREF_GLOBAL_IMMERSIVE_ENABLED, true).apply();
-        putGlobalString(context, KEY_POLICY_CONTROL, mergeGlobalImmersive(current), callback);
+        final Context app = context.getApplicationContext();
+        shellExecutor().execute(() -> {
+            if (!allowSettingsWrite(app)) { notifyResult(callback, false); return; }
+            try {
+                String current = Settings.Global.getString(app.getContentResolver(), KEY_POLICY_CONTROL);
+                if (!containsGlobalImmersiveRule(current)) savePolicyBackup(app, current);
+                prefs(app).edit().putBoolean(PREF_GLOBAL_IMMERSIVE_ENABLED, true).apply();
+                putGlobalStringOrdered(app, KEY_POLICY_CONTROL, mergeGlobalImmersive(current), callback);
+            } catch (Exception unknown) { notifyResult(callback, false); }
+        });
     }
 
     /**
@@ -390,20 +400,35 @@ public final class DisplayController {
             notifyResult(callback, false);
             return;
         }
-        String current = readPolicyControl(context);
-        String backup = readPolicyBackup(context);
-        String target;
-        if (backup != null && mergeGlobalImmersive(backup).equals(current)) {
-            target = backup;
-        } else {
-            target = stripImmersiveRules(current);
-        }
-        prefs(context).edit().putBoolean(PREF_GLOBAL_IMMERSIVE_ENABLED, false).apply();
-        if (target.equals(current)) {
-            notifyResult(callback, true);
-            return;
-        }
-        putGlobalString(context, KEY_POLICY_CONTROL, target, callback);
+        final Context app = context.getApplicationContext();
+        shellExecutor().execute(() -> {
+            if (!allowSettingsWrite(app)) { notifyResult(callback, false); return; }
+            try {
+                String current = Settings.Global.getString(app.getContentResolver(), KEY_POLICY_CONTROL);
+                String backup = readPolicyBackup(app);
+                String target = backup != null && mergeGlobalImmersive(backup).equals(current)
+                        ? backup : stripImmersiveRules(current);
+                prefs(app).edit().putBoolean(PREF_GLOBAL_IMMERSIVE_ENABLED, false).apply();
+                putGlobalStringOrdered(app, KEY_POLICY_CONTROL, target, callback);
+            } catch (Exception unknown) { notifyResult(callback, false); }
+        });
+    }
+
+    /** Emergency exit removes all immersive rules, never re-enables a historical one. */
+    public static void exitAllImmersive(Context context, ResultCallback callback) {
+        if (context == null) { notifyResult(callback, false); return; }
+        final Context app = context.getApplicationContext();
+        // Keep the policy read/transform/write in one transaction. A queued older
+        // policy write must not be followed by an exit derived from a stale value.
+        shellExecutor().execute(() -> {
+            if (!allowSettingsWrite(app)) { notifyResult(callback, false); return; }
+            setAppImmersiveEnabled(app, false);
+            prefs(app).edit().putBoolean(PREF_GLOBAL_IMMERSIVE_ENABLED, false).apply();
+            final String current;
+            try { current = Settings.Global.getString(app.getContentResolver(), KEY_POLICY_CONTROL); }
+            catch (Exception unknown) { notifyResult(callback, false); return; }
+            putGlobalStringOrdered(app, KEY_POLICY_CONTROL, stripImmersiveRules(current), callback);
+        });
     }
 
     /**
@@ -468,19 +493,28 @@ public final class DisplayController {
      *
      * @param callback 结果回调（主线程），可为 null
      */
-    public static void setAutoRotateEnabled(Context context, boolean enabled,
+    /** Queue the entire direct/fallback/readback transaction, never only its fallback. */
+    public static void setAutoRotateEnabled(Context context, boolean enabled, ResultCallback callback) {
+        if (context == null) { notifyResult(callback, false); return; }
+        final Context app = context.getApplicationContext();
+        shellExecutor().execute(() -> setAutoRotateEnabledOrdered(app, enabled, success ->
+                notifyResult(callback, success && systemValuesMatch(app, new String[]{Settings.System.ACCELEROMETER_ROTATION}, new int[]{enabled ? 1 : 0}))));
+    }
+
+    private static void setAutoRotateEnabledOrdered(Context context, boolean enabled,
                                             ResultCallback callback) {
+        if (!allowSettingsWrite(context)) { callback.onResult(false); return; }
         if (context == null) {
-            notifyResult(callback, false);
+            callback.onResult(false);
             return;
         }
         final int value = enabled ? 1 : 0;
         if (putSystemIntDirect(context, Settings.System.ACCELEROMETER_ROTATION, value)) {
             notifySystemChanged(context, Settings.System.ACCELEROMETER_ROTATION);
-            notifyResult(callback, true);
+            callback.onResult(true);
             return;
         }
-        runShellAsync("settings put system " + Settings.System.ACCELEROMETER_ROTATION + " " + value,
+        runShellAsync(context, "settings put system " + Settings.System.ACCELEROMETER_ROTATION + " " + value,
                 callback);
     }
 
@@ -494,10 +528,19 @@ public final class DisplayController {
      * @param rotation 0/1/2/3（会自动收敛到 0-3）
      * @param callback 结果回调（主线程），可为 null
      */
-    public static void setUserRotationLocked(Context context, final int rotation,
+    /** Queue the entire direct/fallback/readback transaction, never only its fallback. */
+    public static void setUserRotationLocked(Context context, final int rotation, ResultCallback callback) {
+        if (context == null) { notifyResult(callback, false); return; }
+        final Context app = context.getApplicationContext();
+        shellExecutor().execute(() -> setUserRotationLockedOrdered(app, rotation, success ->
+                notifyResult(callback, success && systemValuesMatch(app, new String[]{Settings.System.ACCELEROMETER_ROTATION, KEY_USER_ROTATION}, new int[]{0, ((rotation % 4) + 4) % 4}))));
+    }
+
+    private static void setUserRotationLockedOrdered(Context context, final int rotation,
                                              final ResultCallback callback) {
+        if (!allowSettingsWrite(context)) { callback.onResult(false); return; }
         if (context == null) {
-            notifyResult(callback, false);
+            callback.onResult(false);
             return;
         }
         final int target = ((rotation % 4) + 4) % 4;
@@ -508,8 +551,8 @@ public final class DisplayController {
         notifySystemChanged(context, KEY_USER_ROTATION);
 
         if (autoOk && rotationOk) {
-            // 两项都直写成功：同步回调，界面零延迟
-            notifyResult(callback, true);
+            // 两项都直写成功：仍在同一串行事务内完成读回
+            callback.onResult(true);
             return;
         }
 
@@ -525,7 +568,7 @@ public final class DisplayController {
             }
             cmd.append("settings put system ").append(KEY_USER_ROTATION).append(' ').append(target);
         }
-        runShellAsync(cmd.toString(), callback);
+        runShellAsync(context, cmd.toString(), callback);
     }
 
     // =====================================================================
@@ -671,19 +714,28 @@ public final class DisplayController {
      *
      * @param callback 结果回调（主线程），可为 null
      */
-    public static void setAutoBrightnessEnabled(Context context, boolean auto,
+    /** Queue the entire direct/fallback/readback transaction, never only its fallback. */
+    public static void setAutoBrightnessEnabled(Context context, boolean auto, ResultCallback callback) {
+        if (context == null) { notifyResult(callback, false); return; }
+        final Context app = context.getApplicationContext();
+        shellExecutor().execute(() -> setAutoBrightnessEnabledOrdered(app, auto, success ->
+                notifyResult(callback, success && systemValuesMatch(app, new String[]{Settings.System.SCREEN_BRIGHTNESS_MODE}, new int[]{auto ? BRIGHTNESS_MODE_AUTO : BRIGHTNESS_MODE_MANUAL}))));
+    }
+
+    private static void setAutoBrightnessEnabledOrdered(Context context, boolean auto,
                                                 ResultCallback callback) {
+        if (!allowSettingsWrite(context)) { callback.onResult(false); return; }
         if (context == null) {
-            notifyResult(callback, false);
+            callback.onResult(false);
             return;
         }
         final int mode = auto ? BRIGHTNESS_MODE_AUTO : BRIGHTNESS_MODE_MANUAL;
         if (putSystemIntDirect(context, Settings.System.SCREEN_BRIGHTNESS_MODE, mode)) {
             notifyBrightnessChanged(context);
-            notifyResult(callback, true);
+            callback.onResult(true);
             return;
         }
-        runShellAsync("settings put system " + Settings.System.SCREEN_BRIGHTNESS_MODE + " " + mode,
+        runShellAsync(context, "settings put system " + Settings.System.SCREEN_BRIGHTNESS_MODE + " " + mode,
                 callback);
     }
 
@@ -706,9 +758,18 @@ public final class DisplayController {
      * @param value    目标亮度，越界会被收敛到 0..getBrightnessMax(context)
      * @param callback 结果回调（主线程），可为 null
      */
-    public static void setManualBrightness(Context context, int value, final ResultCallback callback) {
+    /** Queue the entire direct/fallback/readback transaction, never only its fallback. */
+    public static void setManualBrightness(Context context, int value, ResultCallback callback) {
+        if (context == null) { notifyResult(callback, false); return; }
+        final Context app = context.getApplicationContext();
+        shellExecutor().execute(() -> setManualBrightnessOrdered(app, value, success ->
+                notifyResult(callback, success && systemValuesMatch(app, new String[]{Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS}, new int[]{BRIGHTNESS_MODE_MANUAL, clamp(value, BRIGHTNESS_MIN, getBrightnessMax(app))}))));
+    }
+
+    private static void setManualBrightnessOrdered(Context context, int value, final ResultCallback callback) {
+        if (!allowSettingsWrite(context)) { callback.onResult(false); return; }
         if (context == null) {
-            notifyResult(callback, false);
+            callback.onResult(false);
             return;
         }
         // 上界用「本机真实档位上限」：车机 15，标准 AOSP 255
@@ -725,7 +786,7 @@ public final class DisplayController {
         notifyBrightnessChanged(context);
 
         if (modeOk && valueOk) {
-            notifyResult(callback, true);
+            callback.onResult(true);
             return;
         }
 
@@ -741,7 +802,7 @@ public final class DisplayController {
             cmd.append("settings put system ").append(Settings.System.SCREEN_BRIGHTNESS)
                     .append(' ').append(target);
         }
-        runShellAsync(cmd.toString(), callback);
+        runShellAsync(context, cmd.toString(), callback);
     }
 
     /** 主动通知亮度设置变了（Settings.System 的 URI），让系统重新读亮度。 */
@@ -780,18 +841,27 @@ public final class DisplayController {
      *
      * @param callback 结果回调（主线程），可为 null
      */
-    public static void setScreenOffTimeout(Context context, int millis,
+    /** Queue the entire direct/fallback/readback transaction, never only its fallback. */
+    public static void setScreenOffTimeout(Context context, int millis, ResultCallback callback) {
+        if (context == null) { notifyResult(callback, false); return; }
+        final Context app = context.getApplicationContext();
+        shellExecutor().execute(() -> setScreenOffTimeoutOrdered(app, millis, success ->
+                notifyResult(callback, success && systemValuesMatch(app, new String[]{Settings.System.SCREEN_OFF_TIMEOUT}, new int[]{millis}))));
+    }
+
+    private static void setScreenOffTimeoutOrdered(Context context, int millis,
                                            final ResultCallback callback) {
+        if (!allowSettingsWrite(context)) { callback.onResult(false); return; }
         if (context == null || millis <= 0) {
-            notifyResult(callback, false);
+            callback.onResult(false);
             return;
         }
         if (putSystemIntDirect(context, Settings.System.SCREEN_OFF_TIMEOUT, millis)) {
             notifySystemChanged(context, Settings.System.SCREEN_OFF_TIMEOUT);
-            notifyResult(callback, true);
+            callback.onResult(true);
             return;
         }
-        runShellAsync("settings put system " + Settings.System.SCREEN_OFF_TIMEOUT + " " + millis,
+        runShellAsync(context, "settings put system " + Settings.System.SCREEN_OFF_TIMEOUT + " " + millis,
                 callback);
     }
 
@@ -860,21 +930,68 @@ public final class DisplayController {
     private static void putGlobalString(Context context, String key, String value,
                                         ResultCallback callback) {
         final String target = value == null ? "" : value;
-        boolean ok = false;
-        try {
-            ok = Settings.Global.putString(context.getContentResolver(), key, target);
-            if (!ok) {
-                Log.w(TAG, "putGlobalString(" + key + "=" + target + ") 返回 false");
+        final Context app = context.getApplicationContext();
+        // Direct write, fallback and verification share one queue. A stale fallback can
+        // never run after a newer emergency-exit callback has reported success.
+        shellExecutor().execute(() -> putGlobalStringOrdered(app, key, target, callback));
+    }
+
+    /** Already on the settings lane; never enqueue a nested write behind newer work. */
+    private static void putGlobalStringOrdered(Context app, String key, String target,
+                                                ResultCallback callback) {
+            if (!allowSettingsWrite(app)) { notifyResult(callback, false); return; }
+            boolean written = false;
+            try { written = Settings.Global.putString(app.getContentResolver(), key, target); }
+            catch (Exception failure) { Log.w(TAG, "global write failed", failure); }
+            if (!written) written = runShellBlocking(app,
+                    "settings put global " + key + " " + shellQuote(target), SHELL_TIMEOUT_MS);
+            boolean verified = false;
+            try {
+                String actual = Settings.Global.getString(app.getContentResolver(), key);
+                verified = target.equals(actual == null ? "" : actual);
+            } catch (Exception unknown) { Log.w(TAG, "global readback unavailable", unknown); }
+            notifyResult(callback, written && verified);
+    }
+
+    /** Tools uses this SAME lane: animation direct/fallback/readback cannot bypass quarantine. */
+    public static void setAnimationScales(Context context, String[] requestedKeys, float scale,
+                                          ResultCallback callback) {
+        if (context==null || requestedKeys==null || requestedKeys.length==0
+                || Float.isNaN(scale) || Float.isInfinite(scale)) { notifyResult(callback,false); return; }
+        final String[] keys=requestedKeys.clone();
+        for (String key:keys) {
+            if (!"window_animation_scale".equals(key) && !"transition_animation_scale".equals(key)
+                    && !"animator_duration_scale".equals(key)) { notifyResult(callback,false); return; }
+        }
+        final Context app=context.getApplicationContext();
+        final float value=Math.max(0f,scale);
+        shellExecutor().execute(() -> {
+            if (!allowSettingsWrite(app)) { notifyResult(callback,false); return; }
+            boolean all=true;
+            for (String key:keys) {
+                // A previous fallback in THIS transaction may have quarantined the lane.
+                if (!allowSettingsWrite(app)) { all=false; break; }
+                boolean written=false;
+                try { written=Settings.Global.putFloat(app.getContentResolver(),key,value); }
+                catch (Exception unknown) { Log.w(TAG,"animation direct write failed",unknown); }
+                if (!written) written=runShellBlocking(app,"settings put global "+key+" "+Float.toString(value),SHELL_TIMEOUT_MS);
+                boolean match=false;
+                try { match=Float.compare(Settings.Global.getFloat(app.getContentResolver(),key),value)==0; }
+                catch (Exception unknown) { Log.w(TAG,"animation strict readback unavailable",unknown); }
+                all &= written && match;
             }
-        } catch (Exception e) {
-            Log.w(TAG, "putGlobalString(" + key + "=" + target + ") 异常: " + e.getMessage());
-        }
-        if (ok) {
-            notifyResult(callback, true);
-            return;
-        }
-        // 兜底：settings put global policy_control 'immersive.full=*'（空值也要给个 ''）
-        runShellAsync("settings put global " + key + " " + shellQuote(target), callback);
+            notifyResult(callback,all);
+        });
+    }
+
+    /** Shared emergency-exit postcondition: unknown reads are never success. */
+    public static boolean isAllImmersiveOff(Context context) {
+        if (context == null || isAppImmersiveEnabled(context)) return false;
+        try {
+            String actual = Settings.Global.getString(context.getContentResolver(), KEY_POLICY_CONTROL);
+            actual = actual == null ? "" : actual;
+            return actual.equals(stripImmersiveRules(actual));
+        } catch (Exception unknown) { return false; }
     }
 
     /** 给 shell 命令做单引号转义（policy_control 的取值里有 = * , 等字符，必须引起来）。 */
@@ -948,14 +1065,16 @@ public final class DisplayController {
     }
 
     /** 提交一条 shell 兜底命令到后台线程执行，结果回到主线程回调。 */
-    private static void runShellAsync(final String command, final ResultCallback callback) {
-        shellExecutor().execute(new Runnable() {
-            @Override
-            public void run() {
-                boolean ok = runShellBlocking(command, SHELL_TIMEOUT_MS);
-                notifyResult(callback, ok);
-            }
-        });
+    private static void runShellAsync(Context context, final String command, final ResultCallback callback) {
+        callback.onResult(runShellBlocking(context, command, SHELL_TIMEOUT_MS));
+    }
+
+    private static boolean systemValuesMatch(Context context, String[] keys, int[] expected) {
+        try {
+            for (int i = 0; i < keys.length; i++)
+                if (Settings.System.getInt(context.getContentResolver(), keys[i]) != expected[i]) return false;
+            return true;
+        } catch (Exception unknown) { return false; }
     }
 
     /** 把结果投递到主线程执行（当前已在主线程则直接执行）；callback 为 null 时什么都不做。 */
@@ -976,65 +1095,44 @@ public final class DisplayController {
         }
     }
 
-    /**
-     * 执行一条 shell 命令（仅作为 Settings 写入失败时的兜底手段），带超时强杀。
-     *
-     * 实现要点：
-     * - 【禁止主线程调用】：方法开头直接拒绝主线程调用，杜绝 fork + wait 卡 UI；
-     * - 解释器用绝对路径 "/system/bin/sh"，不依赖 PATH；
-     * - 阻塞的 process.waitFor() 放到独立线程里跑，本方法用 Thread.join(超时) 等它
-     *   （minSdk 24 没有 waitFor(超时, 单位)）；
-     * - 超时直接 process.destroy() 并按失败返回，子进程不会变僵尸或挂死。
-     * 用 java.lang.Process 全限定名，避免和 android.os.Process 冲突。
-     *
-     * @return true 表示命令在超时内结束且退出码为 0
-     */
-    private static boolean runShellBlocking(String command, long timeoutMs) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            Log.e(TAG, "runShellBlocking 被主线程调用，已拒绝执行: " + command);
-            return false;
-        }
-        java.lang.Process process = null;
+    // Written BEFORE a fallback is allowed to start. A crash or unconfirmed cleanup
+    // keeps the durable latch set, so recreating the Activity/process cannot permit B.
+    // No automatic reset: recovery requires verifying outstanding writers externally.
+    private static final String PREF_SHELL_PENDING = "settings_shell_pending_v1";
+    private static volatile boolean sSettingsQuarantined;
+
+    private static boolean allowSettingsWrite(Context context) {
         try {
-            process = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", command});
-            // 不向子进程写输入，直接关掉输入管道
-            process.getOutputStream().close();
+            if (!sSettingsQuarantined && !BootTaskExecutor.isShellQuarantined()
+                    && !prefs(context).getBoolean(PREF_SHELL_PENDING, false)) return true;
+        } catch (Exception unknown) { /* Read failure is not permission to write. */ }
+        sSettingsQuarantined = true;
+        Log.w(TAG, "设置作业清理 UNKNOWN，禁止后续直写和回退；须先核实残留");
+        return false;
+    }
 
-            // 单独开线程做阻塞的 waitFor，当前线程只按超时 join
-            final java.lang.Process target = process;
-            final int[] exitCode = {-1};
-            Thread waiter = new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        exitCode[0] = target.waitFor();
-                    } catch (InterruptedException e) {
-                        // 被打断就按失败处理（退出码保持 -1），并恢复中断标记
-                        Thread.currentThread().interrupt();
-                    }
-                }
-            }, "aion-display-shell-wait");
-            waiter.setDaemon(true);
-            waiter.start();
-            waiter.join(timeoutMs);
-
-            if (waiter.isAlive()) {
-                // 超时：强杀子进程，避免它挂死后把后台线程也一起拖住
-                Log.w(TAG, "runShellBlocking 超时(" + timeoutMs + "ms)，强制结束: " + command);
-                process.destroy();
+    /** Owned group cleanup, not destroy(), defines when the next writer may start. */
+    private static boolean runShellBlocking(Context context, String command, long timeoutMs) {
+        if (Looper.myLooper() == Looper.getMainLooper() || !allowSettingsWrite(context)) return false;
+        try {
+            if (!prefs(context).edit().putBoolean(PREF_SHELL_PENDING, true).commit()) {
+                sSettingsQuarantined = true;
                 return false;
             }
-            if (exitCode[0] != 0) {
-                Log.w(TAG, "runShellBlocking 退出码 " + exitCode[0] + ": " + command);
+            BootTaskExecutor.Result result = BootTaskExecutor.execResult(command, timeoutMs);
+            if (BootTaskExecutor.isShellQuarantined()) {
+                sSettingsQuarantined = true;
+                return false; // Durable pending remains set, including across process death.
             }
-            return exitCode[0] == 0;
-        } catch (Exception e) {
-            Log.w(TAG, "runShellBlocking 异常: " + command + " -> " + e.getMessage());
+            if (!prefs(context).edit().putBoolean(PREF_SHELL_PENDING, false).commit()) {
+                sSettingsQuarantined = true;
+                return false;
+            }
+            return result.isSuccess();
+        } catch (Throwable unknown) {
+            sSettingsQuarantined = true;
+            Log.w(TAG, "设置回退结果或清理 UNKNOWN", unknown);
             return false;
-        } finally {
-            if (process != null) {
-                process.destroy();
-            }
         }
     }
 

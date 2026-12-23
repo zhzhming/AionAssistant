@@ -301,7 +301,7 @@ public final class DayNightController {
      * 由 BootReceiver / LampBootReceiver 在开机时调用即可（本次不改这些模块）。
      */
     public static void scheduleBootRetries(Context context) {
-        if (context == null) {
+        if (context == null || !isAutoFollowEnabled(context)) {
             return;
         }
         final Context app = context.getApplicationContext() == null
@@ -312,7 +312,7 @@ public final class DayNightController {
                 @Override
                 public void run() {
                     try {
-                        applyBySystem(app);
+                        if (isAutoFollowEnabled(app)) applyBySystem(app);
                     } catch (Throwable t) {
                         Log.w(TAG, "boot retry failed: " + t);
                     }

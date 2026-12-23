@@ -45,8 +45,8 @@ import java.util.Set;
  *
  * <p><b>为什么查询要带 MATCH_DISABLED_COMPONENTS（0x200）</b>：默认查询会把「被禁用」的组件过滤掉。
  * 那样一旦我们把某组件禁用，它就从列表里消失了，用户再也点不回来。带上这个 flag 才能
- * 「禁用后仍在列表里，只是开关变成关」。该常量是 @SystemApi，SDK 的 android.jar 里不一定
- * 暴露，所以这里直接写字面值 {@link #MATCH_DISABLED_COMPONENTS}。</p>
+ * 「禁用后仍在列表里，只是开关变成关」。minSdk 24 已提供公开常量，
+ * 使用 PackageManager 的符号值以保留 SDK 的查询标志类型信息。</p>
  *
  * <p><b>权限</b>：本 App 是 {@code sharedUserId=android.uid.system} 的 platform 签名系统应用（uid 1000），
  * 持有 manifest 里声明的 {@code CHANGE_COMPONENT_ENABLED_STATE}，可以直接调
@@ -88,11 +88,11 @@ public final class AutoStartManager {
     private static final String KEY_SNAPSHOT_LAUNCHER = "snapshot_launcher";
 
     /**
-     * {@code PackageManager.MATCH_DISABLED_COMPONENTS} 的字面值。
+     * {@code PackageManager.MATCH_DISABLED_COMPONENTS} 的公开 SDK 别名。
      *
-     * <p>含义：查询时「不要过滤掉被禁用的组件」。@SystemApi 常量，为免 SDK 差异这里直接用数值。</p>
+     * <p>含义：查询时「不要过滤掉被禁用的组件」。API 24+ 公开常量，数值仍为 0x200。</p>
      */
-    private static final int MATCH_DISABLED_COMPONENTS = 0x00000200;
+    private static final int MATCH_DISABLED_COMPONENTS = PackageManager.MATCH_DISABLED_COMPONENTS;
 
     /**
      * shell 兜底命令（pm disable / pm enable）最长等待毫秒数。
@@ -338,7 +338,8 @@ public final class AutoStartManager {
             return true;
         }
         // 系统关键包（桌面 / 设置 / 电话 / 输入法 / 通信provider…）
-        return AppManager.isCriticalSystemPackage(packageName);
+        return AppManager.isCriticalSystemPackage(packageName)
+                || com.aion.assistant.core.SafetyPolicy.blocksDestructiveOperation(context, packageName);
     }
 
     // ------------------------------------------------------------------
@@ -660,7 +661,7 @@ public final class AutoStartManager {
             return pm.getComponentEnabledSetting(cn);
         } catch (Throwable t) {
             Log.w(TAG, "读取组件状态失败：" + cn.flattenToString(), t);
-            return PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+            return -2; // UNKNOWN, never a valid target setting
         }
     }
 
@@ -790,7 +791,7 @@ public final class AutoStartManager {
      * @param group   要操作的分组（必须是 {@link #loadBootGroups} / {@link #loadLauncherGroups} 返回的对象）
      * @param enabled true = 开启（解除屏蔽 / 图标恢复显示），false = 关闭（禁止自启 / 隐藏图标）
      */
-    public static OpResult setGroupEnabled(Context context, Group group, boolean enabled) {
+    public static synchronized OpResult setGroupEnabled(Context context, Group group, boolean enabled) {
         if (group == null) {
             return OpResult.fail("无效的列表项");
         }
@@ -798,6 +799,9 @@ public final class AutoStartManager {
         // 护栏 2：即使 UI 被绕过，这里也再拦一道
         if (isProtectedPackage(appContext, group.packageName)) {
             return OpResult.fail(BLOCKED_MESSAGE + "：" + group.label);
+        }
+        if (enabled && !isAppEnabled(appContext.getPackageManager(), group.packageName)) {
+            return OpResult.fail("应用整体已停用或状态未知，请先在应用管理中启用");
         }
         if (group.entries.isEmpty()) {
             return OpResult.fail("「" + group.label + "」没有可操作的组件");
@@ -812,12 +816,16 @@ public final class AutoStartManager {
             final Entry e = group.entries.get(i);
             final String key = e.component.flattenToString();
             if (!snapshot.containsKey(key)) {
-                snapshot.put(key, Integer.valueOf(e.setting));   // e.setting 就是「改动前」的原始值
+                int before = readSetting(pm, e.component);
+                if (before < 0) return OpResult.fail("无法读取原始组件状态，未修改");
+                snapshot.put(key, Integer.valueOf(before));
                 snapshotChanged = true;
             }
         }
         if (snapshotChanged) {
-            writeSnapshot(appContext, group.kind, snapshot);
+            if (!writeSnapshot(appContext, group.kind, snapshot)) {
+                return OpResult.fail("恢复快照保存失败，未修改任何组件");
+            }
         }
 
         // ---- 2) 逐个改 + 读回校验 ----
@@ -827,7 +835,9 @@ public final class AutoStartManager {
             final Entry e = group.entries.get(i);
             final Integer original = snapshot.get(e.component.flattenToString());
             final int originalSetting = original == null ? ORIGINAL_UNKNOWN : original.intValue();
-            final int target = targetSetting(enabled, originalSetting);
+            final int target = enabled && !e.manifestEnabled
+                    ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    : targetSetting(enabled, originalSetting);
             if (applySetting(pm, e.component, target)) {
                 okCount++;
             } else {
@@ -912,7 +922,7 @@ public final class AutoStartManager {
             return true;
         }
         // 兜底：偶尔厂商 ROM 上 API 没落地，用同 uid 的 pm 命令再试一次
-        shellSetComponentEnabled(cn, target == PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
+        shellSetComponentEnabled(cn, target);
         return readSetting(pm, cn) == target;
     }
 
@@ -963,8 +973,18 @@ public final class AutoStartManager {
      *
      * <p>用 exitValue 轮询 + 超时强杀的方式等待，避免没有任何超时保护的 waitFor 把后台线程挂死。</p>
      */
-    private static void shellSetComponentEnabled(ComponentName cn, boolean disable) {
-        final String cmd = (disable ? "pm disable " : "pm enable ") + cn.flattenToString();
+    private static void shellSetComponentEnabled(ComponentName cn, int target) {
+        final String action;
+        switch (target) {
+            case PackageManager.COMPONENT_ENABLED_STATE_DEFAULT: action = "default-state"; break;
+            case PackageManager.COMPONENT_ENABLED_STATE_ENABLED: action = "enable"; break;
+            case PackageManager.COMPONENT_ENABLED_STATE_DISABLED: action = "disable"; break;
+            case PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER: action = "disable-user"; break;
+            case PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED: action = "disable-until-used"; break;
+            default: return; // Never approximate an unknown restore value with ENABLED.
+        }
+        final String component = cn.flattenToString().replace("'", "'\"'\"'");
+        final String cmd = "pm " + action + " --user 0 '" + component + "'";
         Process process = null;
         try {
             process = Runtime.getRuntime().exec(new String[]{"sh", "-c", cmd});
@@ -1013,7 +1033,7 @@ public final class AutoStartManager {
      *
      * <p><b>耗时操作，必须在后台线程调用。</b></p>
      */
-    public static OpResult restoreAll(Context context) {
+    public static synchronized OpResult restoreAll(Context context) {
         final Context appContext = context.getApplicationContext();
         final PackageManager pm = appContext.getPackageManager();
         int restored = 0;
@@ -1036,11 +1056,10 @@ public final class AutoStartManager {
                     dropped++;
                     continue;
                 }
-                if (!componentExists(pm, cn)) {
-                    // 组件/应用已经不存在（被卸载或升级后改名），没法恢复，丢掉
-                    handled.add(key);
-                    dropped++;
-                    continue;
+                int presence = componentPresence(pm, cn);
+                if (presence < 0) { failed++; continue; } // Query failure preserves recovery evidence.
+                if (presence == 0) {
+                    handled.add(key); dropped++; continue;
                 }
                 if (applySetting(pm, cn, original.intValue())) {
                     handled.add(key);
@@ -1057,7 +1076,9 @@ public final class AutoStartManager {
                 for (int i = 0; i < handled.size(); i++) {
                     snapshot.remove(handled.get(i));
                 }
-                writeSnapshot(appContext, kind, snapshot);
+                if (!writeSnapshot(appContext, kind, snapshot)) {
+                    return OpResult.fail("原状态已尝试恢复，但快照更新未落盘，请保留记录并重试");
+                }
             }
         }
 
@@ -1088,18 +1109,19 @@ public final class AutoStartManager {
 
     /** 组件是否还存在（先按 activity 找，再按 receiver 找；带 MATCH_DISABLED_COMPONENTS 才查得到已禁用的）。 */
     private static boolean componentExists(PackageManager pm, ComponentName cn) {
-        try {
-            pm.getActivityInfo(cn, MATCH_DISABLED_COMPONENTS);
-            return true;
-        } catch (Throwable ignored) {
-            // 继续按 receiver 找
-        }
-        try {
-            pm.getReceiverInfo(cn, MATCH_DISABLED_COMPONENTS);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return componentPresence(pm, cn) != 0;
+    }
+
+    /** 1 exists, 0 confirmed missing, -1 unknown. Only confirmed missing may drop a snapshot. */
+    private static int componentPresence(PackageManager pm, ComponentName cn) {
+        boolean unknown = false;
+        try { pm.getActivityInfo(cn, MATCH_DISABLED_COMPONENTS); return 1; }
+        catch (PackageManager.NameNotFoundException missing) { }
+        catch (Throwable failure) { unknown = true; }
+        try { pm.getReceiverInfo(cn, MATCH_DISABLED_COMPONENTS); return 1; }
+        catch (PackageManager.NameNotFoundException missing) { }
+        catch (Throwable failure) { unknown = true; }
+        return unknown ? -1 : 0;
     }
 
     // ------------------------------------------------------------------
@@ -1200,7 +1222,7 @@ public final class AutoStartManager {
      * 写回快照。用 commit()（同步落盘）而不是 apply()：快照是「能不能还原」的唯一依据，
      * 后台线程里同步写几百字节的代价可以忽略，换来的是进程被杀也不会丢。
      */
-    private static void writeSnapshot(Context appContext, int kind, Map<String, Integer> snapshot) {
+    private static boolean writeSnapshot(Context appContext, int kind, Map<String, Integer> snapshot) {
         final JSONObject json = new JSONObject();
         try {
             for (Map.Entry<String, Integer> item : snapshot.entrySet()) {
@@ -1210,7 +1232,8 @@ public final class AutoStartManager {
             }
         } catch (Throwable t) {
             Log.w(TAG, "快照序列化失败", t);
+            return false;
         }
-        prefs(appContext).edit().putString(snapshotKey(kind), json.toString()).commit();
+        return prefs(appContext).edit().putString(snapshotKey(kind), json.toString()).commit();
     }
 }

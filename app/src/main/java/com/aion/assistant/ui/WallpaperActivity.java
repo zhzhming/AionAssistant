@@ -1,7 +1,8 @@
 package com.aion.assistant.ui;
 
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
+import android.os.Handler;
+import android.os.Looper;
 import android.graphics.Matrix;
 import android.os.Bundle;
 import android.os.Environment;
@@ -18,6 +19,7 @@ import androidx.appcompat.widget.SwitchCompat;
 import com.aion.assistant.R;
 import com.aion.assistant.wallpaper.WallpaperController;
 import com.aion.assistant.wallpaper.WallpaperPrefs;
+import com.aion.assistant.wallpaper.LatestImageLoader;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -51,6 +53,23 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
 
     private boolean updatingUi = false;
     private Bitmap previewBitmap;
+    private boolean previewDay = true, destroyed, cropDirty, trackingCrop;
+    private float draftFx, draftFy, draftZoom;
+    private String previewPath;
+    private boolean previewVideo;
+    private final Handler cropHandler = new Handler(Looper.getMainLooper());
+    private final LatestImageLoader imageLoader = new LatestImageLoader();
+    private final Runnable saveCrop = this::flushCrop;
+    // Keep the callback alive only with its owner; the worker retains a weak reference.
+    private final LatestImageLoader.Callback imageCallback = bitmap -> {
+        previewBitmap = bitmap;
+        ivPreview.setImageBitmap(bitmap);
+        tvEmptyHint.setText(bitmap == null ? "图片不可读或解码失败" : "");
+        tvEmptyHint.setVisibility(bitmap == null ? View.VISIBLE : View.GONE);
+        applyPreviewMatrix();
+    };
+    private final View.OnLayoutChangeListener previewLayout =
+            (v,l,t,r,b,ol,ot,or,ob) -> applyPreviewMatrix();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -68,6 +87,12 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
         sbFocusY = findViewById(R.id.sb_focus_y);
         sbZoom = findViewById(R.id.sb_zoom);
 
+        previewDay = savedInstanceState != null ? savedInstanceState.getBoolean("preview_day", true)
+                : !WallpaperPrefs.getDayPath(this).isEmpty() || WallpaperPrefs.getNightPath(this).isEmpty();
+        draftFx = WallpaperPrefs.getFocusX(this);
+        draftFy = WallpaperPrefs.getFocusY(this);
+        draftZoom = WallpaperPrefs.getZoom(this);
+        ivPreview.addOnLayoutChangeListener(previewLayout);
         bindListeners();
     }
 
@@ -78,11 +103,27 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
     }
 
     @Override
+    protected void onPause() {
+        trackingCrop = false;
+        flushCrop();
+        super.onPause();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean("preview_day", previewDay);
+        super.onSaveInstanceState(state);
+    }
+
+    @Override
     protected void onDestroy() {
-        if (previewBitmap != null && !previewBitmap.isRecycled()) {
-            previewBitmap.recycle();
-            previewBitmap = null;
-        }
+        destroyed = true;
+        imageLoader.close();
+        cropHandler.removeCallbacks(saveCrop);
+        ivPreview.removeOnLayoutChangeListener(previewLayout);
+        // Displayed bitmaps may still be retained by RenderThread; detach and let GC own them.
+        ivPreview.setImageBitmap(null);
+        previewBitmap = null;
         super.onDestroy();
     }
 
@@ -119,19 +160,20 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
         findViewById(R.id.tv_refresh).setOnClickListener(v -> {
             WallpaperController.applyCurrent(this);
             toast("已应用 / 刷新壁纸");
+            previewPath = null; // Explicit refresh also reloads same-path content.
             refreshAll();
         });
 
         sbFocusX.setOnSeekBarChangeListener(simpleListener(() -> {
-            WallpaperPrefs.setFocusX(this, sbFocusX.getProgress() / 100f);
+            draftFx = WallpaperPrefs.clampFocus(sbFocusX.getProgress() / 100f);
             updateCropUi();
         }));
         sbFocusY.setOnSeekBarChangeListener(simpleListener(() -> {
-            WallpaperPrefs.setFocusY(this, sbFocusY.getProgress() / 100f);
+            draftFy = WallpaperPrefs.clampFocus(sbFocusY.getProgress() / 100f);
             updateCropUi();
         }));
         sbZoom.setOnSeekBarChangeListener(simpleListener(() -> {
-            WallpaperPrefs.setZoom(this, sbZoom.getProgress() / 100f);
+            draftZoom = WallpaperPrefs.clampZoom(sbZoom.getProgress() / 100f);
             updateCropUi();
         }));
     }
@@ -139,22 +181,27 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
     /** SeekBar helper：拖动实时更新数值与预览，松手写进 prefs（apply 即触发引擎重绘）。 */
     private SeekBar.OnSeekBarChangeListener simpleListener(final Runnable onProgress) {
         return new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (fromUser) {
-                    onProgress.run();
-                }
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser || updatingUi) return;
+                onProgress.run(); cropDirty = true;
+                cropHandler.removeCallbacks(saveCrop);
+                // Keyboard/accessibility changes do not necessarily have a touch-stop event.
+                if (!trackingCrop) cropHandler.postDelayed(saveCrop, 150);
             }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {
+            @Override public void onStartTrackingTouch(SeekBar bar) {
+                trackingCrop = true; cropHandler.removeCallbacks(saveCrop);
             }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
-                onProgress.run();
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                trackingCrop = false; flushCrop();
             }
         };
+    }
+
+    private void flushCrop() {
+        cropHandler.removeCallbacks(saveCrop);
+        if (destroyed || !cropDirty) return;
+        cropDirty = false;
+        WallpaperPrefs.setCrop(this, draftFx, draftFy, draftZoom);
     }
 
     private void doEnable() {
@@ -177,15 +224,11 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
 
     private void showPicker(final boolean day) {
         WallpaperPickerDialog.show(this, day, path -> {
+            if (destroyed) return;
+            previewDay = day;
             boolean video = path.toLowerCase(Locale.US).endsWith(".mp4");
-            if (day) {
-                WallpaperPrefs.setDayPath(this, path);
-                WallpaperPrefs.setDayVideo(this, video);
-            } else {
-                WallpaperPrefs.setNightPath(this, path);
-                WallpaperPrefs.setNightVideo(this, video);
-            }
-            loadPreview(path);
+            WallpaperPrefs.setSource(this, day, path, video);
+            previewPath = null;
             WallpaperController.applyCurrent(this);
             refreshAll();
             toast("已选择" + (day ? "日间" : "夜间") + "壁纸：" + new File(path).getName());
@@ -210,12 +253,13 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
 
         tvDayPath.setText(describePath(WallpaperPrefs.getDayPath(this), WallpaperPrefs.isDayVideo(this)));
         tvNightPath.setText(describePath(WallpaperPrefs.getNightPath(this), WallpaperPrefs.isNightVideo(this)));
-        String previewPath = currentPreviewPath();
-        // 空状态引导：没有图源时预览区叠提示，不再是一片黑
-        boolean empty = previewPath == null || previewPath.length() == 0;
-        tvEmptyHint.setVisibility(empty ? View.VISIBLE : View.GONE);
+        updatingUi = true;
+        sbFocusX.setProgress(Math.round(draftFx * 100));
+        sbFocusY.setProgress(Math.round(draftFy * 100));
+        sbZoom.setProgress(Math.round(draftZoom * 100));
+        updatingUi = false;
         updateCropUi();
-        loadPreview(previewPath);
+        loadPreview(currentPreviewPath());
     }
 
     private String describePath(String path, boolean video) {
@@ -226,48 +270,36 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
     }
 
     private String currentPreviewPath() {
-        String path = WallpaperPrefs.getDayPath(this);
-        if (path == null || path.length() == 0) {
-            path = WallpaperPrefs.getNightPath(this);
-        }
-        return path;
+        return previewDay ? WallpaperPrefs.getDayPath(this) : WallpaperPrefs.getNightPath(this);
     }
 
     /** 焦点 + zoom 数值文本，并按 cover×zoom + 焦点把 Bitmap 画进 ImageView（与引擎同一套公式）。 */
     private void updateCropUi() {
-        float fx = WallpaperPrefs.getFocusX(this);
-        float fy = WallpaperPrefs.getFocusY(this);
-        float zoom = WallpaperPrefs.getZoom(this);
+        float fx = draftFx;
+        float fy = draftFy;
+        float zoom = draftZoom;
         tvCropValues.setText(String.format(Locale.US, "fx=%.2f fy=%.2f zoom=%.2f×", fx, fy, zoom));
         applyPreviewMatrix();
     }
 
     private void loadPreview(String path) {
-        if (previewBitmap != null && !previewBitmap.isRecycled()) {
-            previewBitmap.recycle();
-        }
-        previewBitmap = null;
-        ivPreview.setImageBitmap(null);
-        if (path == null || path.length() == 0 || !new File(path).exists()) {
+        boolean video = previewDay ? WallpaperPrefs.isDayVideo(this) : WallpaperPrefs.isNightVideo(this);
+        if (path == null) path = "";
+        if (path.equals(previewPath) && video == previewVideo) return;
+        previewPath = path; previewVideo = video;
+        imageLoader.invalidate();
+        ivPreview.setImageBitmap(null); previewBitmap = null;
+        tvEmptyHint.setVisibility(View.VISIBLE);
+        if (path.isEmpty() || video) {
+            tvEmptyHint.setText(video ? "视频壁纸（裁剪仅对图片生效）" : "未选择图源（点击日间或夜间选取）");
             return;
         }
-        try {
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(path, bounds);
-            int sample = Math.max(1, Math.max(bounds.outWidth, bounds.outHeight) / 1024);
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = sample;
-            previewBitmap = BitmapFactory.decodeFile(path, opts);
-            ivPreview.setImageBitmap(previewBitmap);
-            applyPreviewMatrix();
-        } catch (Throwable t) {
-            Log.w(TAG, "loadPreview failed: " + t);
-        }
+        tvEmptyHint.setText("正在加载" + (previewDay ? "日间" : "夜间") + "预览…");
+        imageLoader.load(path, 1024, imageCallback);
     }
 
     private void applyPreviewMatrix() {
-        if (previewBitmap == null || ivPreview.getWidth() <= 0) {
+        if (destroyed || previewBitmap == null || ivPreview.getWidth() <= 0 || ivPreview.getHeight() <= 0) {
             return;
         }
         int vw = ivPreview.getWidth();
@@ -275,9 +307,9 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
         int iw = previewBitmap.getWidth();
         int ih = previewBitmap.getHeight();
         float cover = Math.max((float) vw / iw, (float) vh / ih);
-        float scale = cover * WallpaperPrefs.getZoom(this);
-        float fx = WallpaperPrefs.getFocusX(this);
-        float fy = WallpaperPrefs.getFocusY(this);
+        float scale = cover * draftZoom;
+        float fx = draftFx;
+        float fy = draftFy;
         Matrix m = new Matrix();
         m.setScale(scale, scale);
         m.postTranslate(vw / 2f - iw * fx * scale, vh / 2f - ih * fy * scale);

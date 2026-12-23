@@ -204,14 +204,14 @@ public class AppsActivity extends ImmersiveBaseActivity {
                     confirmDialog(app.isSystemApp() ? "⚠ 清除系统应用数据" : "清除数据",
                             withSystemWarning(app,
                                     "将清除「" + app.getLabel() + "」的全部数据（等同恢复出厂设置），不可撤销。"),
-                            () -> runOperation(() -> AppManager.clearData(app.getPackageName())));
+                            () -> runOperation(() -> AppManager.clearData(getApplicationContext(), app.getPackageName())));
                 });
 
         // 3) 停用 / 启用：当前已停用就显示「启用」，否则显示「停用」；
         //    系统应用（不在关键名单里）要过 ⚠ 二次确认，用户应用维持原来的一步直操作
         final boolean enable = app.isDisabled();
         addActionButton(buttonRow, enable ? "启用" : "停用",
-                ContextCompat.getColor(this, R.color.ios_purple), critical, v -> {
+                ContextCompat.getColor(this, R.color.ios_purple), critical && !enable, v -> {
                     dialog.dismiss();
                     final Runnable action = () -> runOperation(() -> AppManager.setEnabled(
                             getApplicationContext(), app.getPackageName(), enable));

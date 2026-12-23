@@ -913,7 +913,7 @@ public final class PermController {
             aom = null;
         }
         if (aom == null) {
-            return AppOpsManager.MODE_DEFAULT;
+            return -1; // UNKNOWN, cannot prove a permission was disabled
         }
         // 1) 反射 unsafeCheckOpNoThrow（最忠实的读法：不抛异常、不把 ERRORED 变异常）
         try {
@@ -932,7 +932,7 @@ public final class PermController {
         } catch (Throwable t) {
             // 权限不足 / 厂商 ROM 改了实现：读不到就当「未设置」，不要崩
             Log.w(TAG, "读 AppOps 失败: " + op + " / " + packageName, t);
-            return AppOpsManager.MODE_DEFAULT;
+            return -1; // UNKNOWN, cannot prove a permission was disabled
         }
     }
 
@@ -955,7 +955,8 @@ public final class PermController {
                                               String permission, boolean grant) {
         final Context app = safeAppContext(context);
         // 安全护栏：关键系统应用一律拒绝（UI 已置灰，这里再拦一次防绕过）
-        if (AppManager.isCriticalSystemPackage(packageName)) {
+        if (AppManager.isCriticalSystemPackage(packageName)
+                || com.aion.assistant.core.SafetyPolicy.blocksDestructiveOperation(app, packageName)) {
             Log.w(TAG, "拒绝修改关键系统应用权限: " + packageName);
             return Result.fail(BLOCKED_MESSAGE, isRuntimeGranted(app, packageName, permission));
         }
@@ -979,8 +980,13 @@ public final class PermController {
         }
 
         // 读回校验：不管 API 有没有抛异常，都问系统现在的真实状态
-        final boolean after = isRuntimeGranted(pm, packageName, permission);
-        if (after == grant) {
+        final boolean after;
+        try {
+            after = pm.checkPermission(permission, packageName) == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return Result.fail("权限状态读取失败，未确认修改结果：" + describe(t), false);
+        }
+        if (err == null && after == grant) {
             return Result.ok((grant ? "已允许：" : "已禁止：") + title + "（" + packageName + "）", after);
         }
         final String reason = err != null ? err : "读回校验未生效";
@@ -1003,7 +1009,8 @@ public final class PermController {
     public static Result setOpMode(Context context, String packageName, String op,
                                    String title, boolean allow) {
         final Context app = safeAppContext(context);
-        if (AppManager.isCriticalSystemPackage(packageName)) {
+        if (AppManager.isCriticalSystemPackage(packageName)
+                || com.aion.assistant.core.SafetyPolicy.blocksDestructiveOperation(app, packageName)) {
             Log.w(TAG, "拒绝修改关键系统应用 AppOps: " + packageName);
             return Result.fail(BLOCKED_MESSAGE, false);
         }
@@ -1037,7 +1044,7 @@ public final class PermController {
         // 读回校验
         final int mode = readOpMode(app, uid, packageName, op);
         final boolean now = mode == AppOpsManager.MODE_ALLOWED;
-        if (now == allow) {
+        if (err == null && mode == (allow ? AppOpsManager.MODE_ALLOWED : AppOpsManager.MODE_IGNORED)) {
             return Result.ok((allow ? "已允许：" : "已禁止：") + name + "（" + packageName + "）", now);
         }
         final String reason = err != null ? err : ("读回 mode=" + modeText(mode));

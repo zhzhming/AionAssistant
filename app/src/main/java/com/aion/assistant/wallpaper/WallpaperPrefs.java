@@ -119,6 +119,20 @@ public final class WallpaperPrefs {
         prefs(context).edit().putFloat(KEY_CROP_ZOOM, clampZoom(zoom)).apply();
     }
 
+    /** Source path and media type become visible as one preference transaction. */
+    public static void setSource(Context context, boolean day, String path, boolean video) {
+        prefs(context).edit()
+                .putString(day ? KEY_DAY_PATH : KEY_NIGHT_PATH, path == null ? DEFAULT_PATH : path)
+                .putBoolean(day ? KEY_DAY_IS_VIDEO : KEY_NIGHT_IS_VIDEO, video).apply();
+    }
+
+    /** One crop transaction per completed interaction; never per drag step. */
+    public static void setCrop(Context context, float fx, float fy, float zoom) {
+        prefs(context).edit().putFloat(KEY_CROP_FX, clampFocus(fx))
+                .putFloat(KEY_CROP_FY, clampFocus(fy))
+                .putFloat(KEY_CROP_ZOOM, clampZoom(zoom)).apply();
+    }
+
     public static String getOriginalComponent(Context context) {
         return prefs(context).getString(KEY_ORIG_COMPONENT, "");
     }

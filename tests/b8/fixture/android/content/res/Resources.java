@@ -1,0 +1,1 @@
+package android.content.res; public class Resources { public android.util.DisplayMetrics getDisplayMetrics(){return new android.util.DisplayMetrics();} public static Resources getSystem(){return new Resources();} public int getIdentifier(String a,String b,String c){return 0;} public int getInteger(int i){return 255;} }

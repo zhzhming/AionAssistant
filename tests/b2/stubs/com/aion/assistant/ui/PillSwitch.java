@@ -1,0 +1,1 @@
+package com.aion.assistant.ui;public class PillSwitch extends androidx.appcompat.widget.SwitchCompat{public PillSwitch(android.content.Context c){super(c);}}

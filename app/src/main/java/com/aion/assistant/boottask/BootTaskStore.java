@@ -215,10 +215,13 @@ public class BootTaskStore {
 
     /** 保存一次执行的日志，同时记录执行时间。 */
     public void saveLastRunLog(String log) {
-        prefs().edit()
-                .putString(KEY_LAST_RUN_LOG, log == null ? "" : log)
+        String bounded = log == null ? "" : log;
+        if (bounded.length() > 65536) bounded = bounded.substring(bounded.length() - 65536);
+        boolean saved = prefs().edit()
+                .putString(KEY_LAST_RUN_LOG, bounded)
                 .putLong(KEY_LAST_RUN_TIME, System.currentTimeMillis())
-                .apply();
+                .commit();
+        if (!saved) throw new IllegalStateException("执行日志未能持久化");
     }
 
     /** 读取上一次执行日志，没有则返回空串。 */
@@ -230,6 +233,60 @@ public class BootTaskStore {
     /** 上一次执行的时间戳（毫秒），没执行过返回 0。 */
     public long getLastRunTime() {
         return prefs().getLong(KEY_LAST_RUN_TIME, 0L);
+    }
+
+    /** Atomically claim one kernel boot; wall-clock corrections cannot create a new claim. */
+    public String claimBootRun(String bootIdentity, long elapsed) {
+        synchronized (mLock) {
+            if (bootIdentity == null || bootIdentity.isEmpty() || elapsed < 0) return null;
+            SharedPreferences p = prefs();
+            if (!provesNewBoot(p.getString("boot_identity_v2", ""), bootIdentity)) return null;
+            String runId = java.util.UUID.randomUUID().toString();
+            boolean saved = p.edit().putString("boot_identity_v2", bootIdentity)
+                    .putString("boot_run_id_v2", runId).putString("boot_run_state_v2", "TRIGGERED")
+                    .putLong("boot_trigger_elapsed_v2", elapsed)
+                    .putString(KEY_LAST_RUN_LOG, "开机任务已触发，runId=" + runId)
+                    .putLong(KEY_LAST_RUN_TIME, System.currentTimeMillis()).commit();
+            return saved ? runId : null;
+        }
+    }
+
+    /** Same evidence, or disjoint/contradictory evidence, must NEVER cause replay. */
+    private static boolean provesNewBoot(String oldIdentity, String current) {
+        if (oldIdentity.isEmpty()) return true;
+        boolean comparableChange = false;
+        for (String before : oldIdentity.split("\\|")) {
+            int colon = before.indexOf(':');
+            if (colon < 0) return false;
+            String source = before.substring(0, colon + 1);
+            for (String now : current.split("\\|")) {
+                if (!now.startsWith(source)) continue;
+                if (before.equals(now)) return false; // Any shared same-boot proof vetoes replay.
+                comparableChange = true;
+            }
+        }
+        return comparableChange; // No shared source -> UNKNOWN, not a new boot.
+    }
+
+    public boolean markBootRunStarted(String runId) {
+        synchronized (mLock) {
+            SharedPreferences p = prefs();
+            return runId != null && runId.equals(p.getString("boot_run_id_v2", ""))
+                    && "TRIGGERED".equals(p.getString("boot_run_state_v2", ""))
+                    && p.edit().putString("boot_run_state_v2", "RUNNING").commit();
+        }
+    }
+
+    public boolean finishBootRun(String runId, String log, boolean completed) {
+        synchronized (mLock) {
+            SharedPreferences p = prefs();
+            if (runId == null || !runId.equals(p.getString("boot_run_id_v2", ""))) return false;
+            String text = "runId=" + runId + "\n" + (log == null ? "结果 UNKNOWN" : log);
+            if (text.length() > 65536) text = text.substring(text.length() - 65536);
+            return p.edit().putString("boot_run_state_v2", completed ? "FINISHED" : "UNKNOWN")
+                    .putString(KEY_LAST_RUN_LOG, text)
+                    .putLong(KEY_LAST_RUN_TIME, System.currentTimeMillis()).commit();
+        }
     }
 
     /* ============================ 开机广播去重用的状态 ============================ */
