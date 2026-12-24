@@ -386,7 +386,19 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
 
         @Override public void read(final Callback callback) {
-            readAsync(callback);
+            // 没连上车机服务时先 bind（DrlController 自己做 4 秒超时），连上后再读状态，
+            // 这样概览页的日行灯胶囊不用先进二级页就能显示真实状态
+            if (com.aion.assistant.drl.DrlController.isConnected()) {
+                readAsync(callback);
+                return;
+            }
+            com.aion.assistant.drl.DrlController.bind(getApplicationContext(), (ok, state, message) -> {
+                if (!ok) {
+                    callback.onResult(ToggleState.UNKNOWN, message);
+                    return;
+                }
+                readAsync(callback);
+            });
         }
 
         @Override public void set(final boolean on, final Callback callback) {
@@ -548,8 +560,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         info.add(new String[]{"设备型号", Build.MANUFACTURER + " " + Build.MODEL, String.valueOf(MOD_OVERVIEW)});
         info.add(new String[]{"Android 版本", "Android " + Build.VERSION.RELEASE + " · API " + Build.VERSION.SDK_INT,
                 String.valueOf(MOD_OVERVIEW)});
-        info.add(new String[]{"助手版本", "v" + com.aion.assistant.BuildConfig.VERSION_NAME
-                + " · " + themeDisplayName(), String.valueOf(MOD_SETTINGS)});
+        info.add(new String[]{"助手版本", "v" + com.aion.assistant.BuildConfig.VERSION_NAME,
+                String.valueOf(MOD_SETTINGS)});
         return info;
     }
 
@@ -801,7 +813,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         List<Feature> shown = new ArrayList<>();
         // 每个模块页的内容：开关类（胶囊 / 并排选项）在前，点击进入类在后
         if (sidebarFilter == 1) { addMatching(shown, sys, "ADB 开关", "悬浮返回键", "自动亮度", "沉浸模式", "日行灯",
-                "屏幕旋转方向", "熄屏时间", "系统工具", "系统信息", "显示调优"); }
+                "屏幕旋转方向", "熄屏时间", "系统工具"); }
         if (sidebarFilter == 2) { addMatching(shown, apps, "应用管理", "本地商店", "后台管理"); }
         if (sidebarFilter == 3) { addMatching(shown, sys, "车机壁纸", "媒体监听"); }
         if (sidebarFilter == 4) { addMatching(shown, sys, "文件管理"); }
@@ -1021,8 +1033,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         int accent = ThemeManager.moduleAccent(this, f.module);
         LinearLayout row = rowShell(f.iconRes, accent, f.title, f.desc);
 
-        if (f.toggle != null) {
-            row.addView(buildPill(f, accent));
+        final View pill = f.toggle != null ? buildPill(f, accent) : null;
+        if (pill != null) {
+            row.addView(pill);
         } else if (f.options != null) {
             row.addView(buildSegmented(f, accent));
         } else {
@@ -1037,8 +1050,13 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
 
         addRipple(row);
-        // 点标题/图标区域进入原页面；胶囊和选项自己消费点击事件，只切换不进入
-        row.setOnClickListener(v -> f.action.run());
+        // 开关行：点整行等同于点胶囊，直接切换（不再弹说明/设置对话框）；
+        // 其余行：点标题/图标区域进入原页面；选项控件自己消费点击事件，只切换不进入
+        if (pill != null) {
+            row.setOnClickListener(v -> pill.performClick());
+        } else {
+            row.setOnClickListener(v -> f.action.run());
+        }
         return row;
     }
 
@@ -1465,7 +1483,36 @@ public class MainActivity extends ImmersiveBaseActivity {
                 addRowDivider(list);
                 list.addView(buildGlobalImmersiveRow(accent));
             }
+        } else if ("文件管理".equals(f.title)) {
+            // 文件管理开关打开后，正下方直接给入口行，不用再进二级页
+            boolean on;
+            try {
+                on = com.aion.assistant.fileshare.FileSharePrefs.isEnabled(appCtx());
+            } catch (Throwable t) {
+                on = false;
+            }
+            if (on) {
+                addRowDivider(list);
+                list.addView(buildOpenRow(R.drawable.ic_files, accent, "打开文件管理",
+                        "网页浏览 / 上传下载（局域网，PIN 保护）", this::openFileManager));
+            }
         }
+    }
+
+    /** 展开行：点整行进入某个页面的入口行（右侧带箭头） */
+    private View buildOpenRow(int iconRes, int accent, String title, String desc, final Runnable action) {
+        LinearLayout row = rowShell(iconRes, accent, title, desc);
+        TextView arrow = new TextView(this);
+        arrow.setText("›");
+        arrow.setTextSize(30f);
+        arrow.setTextColor(palette.sub);
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setContentDescription("进入" + title);
+        row.addView(arrow, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        addRipple(row);
+        row.setContentDescription(title);
+        row.setOnClickListener(v -> action.run());
+        return row;
     }
 
     /** 展开行：亮度调节滑条（拖动中只更新百分比文字，松手后写入并读回） */
