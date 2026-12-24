@@ -666,13 +666,13 @@ public class MainActivity extends ImmersiveBaseActivity {
      * 只有左栏模块列表和右侧卡片列表各自内部可滚动，首页本身不滚动，
      * 所以状态行永远固定在右侧栏底部，任何字号下都不会被挤出屏幕。
      */
-    private static final int NAV_WIDTH_DP = 292;      // 左栏宽度（车机 160dpi 下 = 292px）
+    private static final int NAV_WIDTH_DP = 340;      // 左栏宽度（车机 160dpi 下 = 292px）
     private static final int NAV_ITEM_DP = 72; // >=44pt HIG, enlarged for driving       // 左栏模块项高度
     private static final int NAV_BOTTOM_DP = 56;     // 左栏底部按钮高度（不小于 56）
     private static final int FOOTER_DP = 40;         // 底部状态行高度（不小于 36）
-    private static final int PILL_ON_COLOR = 0xFF34C759; // 胶囊开启颜色：绿色
-    private static final int PILL_W_DP = 84;         // 胶囊开关宽度（不小于 72）
-    private static final int PILL_H_DP = 40;         // 胶囊开关高度（不小于 36）
+    private static final int PILL_ON_COLOR = 0xFF30D158; // 胶囊开启颜色：绿色
+    private static final int PILL_W_DP = 76;         // 胶囊开关宽度（不小于 72）
+    private static final int PILL_H_DP = 44;         // 胶囊开关高度（不小于 36）
     // 行式布局的尺寸见 ROW_MIN_DP / ROW_MAX_DP / ROW_ICON_DP / ROW_ICON_RADIUS_DP
 
     private void buildSidebar(LinearLayout container) {
@@ -688,13 +688,13 @@ public class MainActivity extends ImmersiveBaseActivity {
         nlp.rightMargin = dp(16);
         container.addView(nav, nlp);
 
-        TextView brand = glassText("Aion Assistant", 28, true);
+        TextView brand = glassText("Aion Assistant", 27, true); brand.setSingleLine(true);
         brand.setPadding(dp(10), 0, 0, dp(4));
         nav.addView(brand);
         TextView caption = glassText("车机控制中心", 15, false);
         caption.setPadding(dp(10), 0, 0, dp(18));
         nav.addView(caption);
-        TextView moduleLabel = glassText("模块", 14, false);
+        TextView moduleLabel = glassText("模块", 13, true); moduleLabel.setLetterSpacing(0.12f);
         moduleLabel.setPadding(dp(12), 0, 0, dp(8));
         nav.addView(moduleLabel);
 
@@ -718,14 +718,17 @@ public class MainActivity extends ImmersiveBaseActivity {
             item.setPadding(dp(10), 0, dp(8), 0);
             int accent = ThemeManager.moduleAccent(this, idx);
             item.addView(buildNavIcon(accent, selected, idx));
-            TextView label = glassText(navTitles[i].substring(navTitles[i].indexOf(' ') + 1).trim(), 19, selected);
+            TextView label = glassText(navTitles[i].substring(navTitles[i].indexOf(' ') + 1).trim(), 20, selected);
             label.setGravity(Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, -2, 1f);
             llp.leftMargin = dp(14);
             label.setLayoutParams(llp);
             item.addView(label);
             if (selected) {
-                item.setBackground(glassSurface(true));
+                GradientDrawable sel = new GradientDrawable();
+                sel.setCornerRadius(dp(16));
+                sel.setColor((accent & 0x00FFFFFF) | (night ? 0x3D000000 : 0x24000000));
+                item.setBackground(sel);
             }
             item.setSelected(selected);
             item.setContentDescription(navTitles[i].substring(navTitles[i].indexOf(' ') + 1).trim());
@@ -748,7 +751,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         TextView theme = glassButton("主题", this::showThemeDialog);
         theme.setId(R.id.btn_theme);
         for (TextView b : new TextView[]{back, home, theme}) {
-            b.setTextSize(17f);
+            b.setTextSize(15f); b.setSingleLine(true);
             b.setMinimumHeight(dp(NAV_BOTTOM_DP));
             b.setMinimumWidth(dp(NAV_BOTTOM_DP));
         }
@@ -760,16 +763,15 @@ public class MainActivity extends ImmersiveBaseActivity {
         // ---------------- 右侧栏 ----------------
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(glassSurface(false));
-        panel.setPadding(dp(32), dp(28), dp(32), dp(12));
+        panel.setPadding(dp(36), dp(32), dp(8), dp(12));
         container.addView(panel, new LinearLayout.LayoutParams(0, -1, 1));
 
         String moduleName = navTitles[sidebarFilter].substring(navTitles[sidebarFilter].indexOf(' ') + 1).trim();
-        TextView crumb = glassText("控制中心  /  " + moduleName, 15, false);
+        TextView crumb = glassText("AION ASSISTANT", 13, true); crumb.setLetterSpacing(0.14f); crumb.setTextColor(palette.accent);
         panel.addView(crumb);
 
         // 标题行：只保留大标题（主题按钮已移到左栏）
-        TextView heading = glassText(moduleName, 40, true); // Large Title
+        TextView heading = glassText(moduleName, 46, true); // Large Title
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
         hlp.topMargin = dp(4);
         panel.addView(heading, hlp);
@@ -786,8 +788,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         // 只有容器内部滚动，底部状态行在它外面，不会被内容挤走。
         LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
-        rows.setBackground(rowsContainerBg());
-        rows.setClipToOutline(true);
+        rows.setClipToPadding(false);
         LinearLayout.LayoutParams rowsLp = new LinearLayout.LayoutParams(-1, 0, 1f);
         rowsLp.topMargin = dp(16);
         android.widget.ScrollView rowsScroll = new android.widget.ScrollView(this);
@@ -801,7 +802,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         List<Feature> shown = new ArrayList<>();
         // 每个模块页的内容：开关类（胶囊 / 并排选项）在前，点击进入类在后
         if (sidebarFilter == 1) { addMatching(shown, sys, "ADB 开关", "悬浮返回键", "自动亮度", "沉浸模式", "日行灯",
-                "屏幕旋转方向", "熄屏时间", "系统工具", "系统信息", "显示调优"); }
+                "屏幕旋转方向", "熄屏时间", "系统工具"); }
         if (sidebarFilter == 2) { addMatching(shown, apps, "应用管理", "本地商店", "后台管理"); }
         if (sidebarFilter == 3) { addMatching(shown, sys, "车机壁纸", "媒体监听"); }
         if (sidebarFilter == 4) { addMatching(shown, sys, "文件管理"); }
@@ -811,23 +812,38 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (sidebarFilter == MOD_OVERVIEW) {
             // 概览：设备信息（只读行）+ 快捷开关（带胶囊，可直接切换）+ 更多设置
             List<String[]> info = overviewInfo();
+            rows.addView(groupHeader("设备"));
+            LinearLayout infoCard = groupCard();
+            rows.addView(infoCard);
             for (int i = 0; i < info.size(); i++) {
                 String[] item = info.get(i);
                 int m = MOD_OVERVIEW;
                 try { m = Integer.parseInt(item[2]); } catch (RuntimeException ignored) { }
-                rows.addView(buildInfoRow(item[0], item[1], ThemeManager.moduleAccent(this, m)));
-                if (i < info.size() - 1) addRowDivider(rows);
+                infoCard.addView(buildInfoRow(item[0], item[1], ThemeManager.moduleAccent(this, m)));
+                if (i < info.size() - 1) addRowDivider(infoCard);
                 featureCount++;
             }
             List<Feature> quick = new ArrayList<>();
             addMatching(quick, sys, "ADB 开关", "悬浮返回键", "日行灯", "自动亮度", "沉浸模式", "车机壁纸");
             if (!quick.isEmpty()) {
-                rows.addView(groupHeader("快捷开关"));
-                addRowGroup(rows, quick);
+                rows.addView(groupHeader("状态"));
+                LinearLayout statusCard = groupCard();
+                for (int i = 0; i < quick.size(); i++) {
+                    Feature qf = quick.get(i);
+                    LinearLayout sr = rowShell(qf.iconRes, ThemeManager.moduleAccent(this, qf.module), qf.title, qf.desc);
+                    TextView dot = new TextView(this);
+                    dot.setText("●");
+                    dot.setTextSize(16f);
+                    dot.setTextColor(0xFF30D158);
+                    sr.addView(dot);
+                    sr.setOnClickListener(v -> { sidebarFilter = 1; buildSections(); refreshAdbStatus(); });
+                    statusCard.addView(sr);
+                    if (i < quick.size() - 1) addRowDivider(statusCard);
+                }
+                rows.addView(statusCard);
                 featureCount += quick.size();
             }
             List<Feature> more = new ArrayList<>();
-            addMatching(more, sys, "系统信息");
             if (!more.isEmpty()) {
                 rows.addView(groupHeader("更多设置"));
                 addRowGroup(rows, more);
@@ -928,10 +944,10 @@ public class MainActivity extends ImmersiveBaseActivity {
     }
 
     // 行式布局尺寸（车机 160dpi，1dp = 1px）
-    private static final int ROW_MIN_DP = 104;          // 行最小高度（96~120 区间）
+    private static final int ROW_MIN_DP = 96;          // 行最小高度（96~120 区间）
     private static final int ROW_MAX_DP = 120;          // 行最大高度（行少时拉伸上限）
-    private static final int ROW_ICON_DP = 48;          // 图标块边长（40~48）
-    private static final int ROW_ICON_RADIUS_DP = 12;   // 图标块圆角
+    private static final int ROW_ICON_DP = 52;          // 图标块边长（40~48）
+    private static final int ROW_ICON_RADIUS_DP = 14;   // 图标块圆角
     private static final int ROW_TEXT_LEFT_DP = 18;     // 图标与文字间距
 
     /**
@@ -954,22 +970,34 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     /** 分组小标题：做成容器内的一条浅色分隔带 */
     private TextView groupHeader(String text) {
-        TextView tv = glassText(text, 15, true);
+        TextView tv = glassText(text, 13, true);
         tv.setTextColor(palette.sub);
-        tv.setLetterSpacing(0.08f);
-        tv.setPadding(dp(20), dp(11), dp(20), dp(11));
-        tv.setBackgroundColor(palette.night ? 0x0FFFFFFF : 0x0A000000);
+        tv.setLetterSpacing(0.12f);
+        tv.setPadding(dp(22), dp(26), dp(20), dp(10));
         tv.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         return tv;
+    }
+    private LinearLayout groupCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rowsContainerBg());
+        card.setClipToOutline(true);
+        card.setElevation(dp(1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(6);
+        card.setLayoutParams(lp);
+        return card;
     }
 
     /** 一组行：行与行之间用细分隔线，最后一行后面不加；行后可能有“展开行” */
     private void addRowGroup(LinearLayout list, List<Feature> features) {
+        LinearLayout card = groupCard();
         for (int i = 0; i < features.size(); i++) {
-            list.addView(buildFeatureRow(features.get(i)));
-            addExpandedRows(list, features.get(i));
-            if (i < features.size() - 1) addRowDivider(list);
+            card.addView(buildFeatureRow(features.get(i)));
+            addExpandedRows(card, features.get(i));
+            if (i < features.size() - 1) addRowDivider(card);
         }
+        list.addView(card);
     }
 
     /** 细分隔线：从标题左侧对齐，浅色细线 */
@@ -986,7 +1014,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(20), dp(12), dp(20), dp(12));
+        row.setPadding(dp(22), dp(14), dp(22), dp(14));
         row.setMinimumHeight(dp(ROW_MIN_DP));
         row.setTag("row");
 
@@ -999,7 +1027,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         texts.setLayoutParams(tlp);
         TextView tvTitle = new TextView(this);
         tvTitle.setText(title);
-        tvTitle.setTextSize(22f);
+        tvTitle.setTextSize(23f);
         tvTitle.setTypeface(null, Typeface.BOLD);
         tvTitle.setTextColor(palette.text);
         tvTitle.setSingleLine(true);
@@ -1007,7 +1035,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         texts.addView(tvTitle);
         TextView tvDesc = new TextView(this);
         tvDesc.setText(desc);
-        tvDesc.setTextSize(15f);
+        tvDesc.setTextSize(16f);
         tvDesc.setTextColor(palette.sub);
         tvDesc.setSingleLine(true);
         tvDesc.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1021,8 +1049,10 @@ public class MainActivity extends ImmersiveBaseActivity {
         int accent = ThemeManager.moduleAccent(this, f.module);
         LinearLayout row = rowShell(f.iconRes, accent, f.title, f.desc);
 
+        View pillView = null;
         if (f.toggle != null) {
-            row.addView(buildPill(f, accent));
+            pillView = buildPill(f, accent);
+            row.addView(pillView);
         } else if (f.options != null) {
             row.addView(buildSegmented(f, accent));
         } else {
@@ -1037,8 +1067,15 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
 
         addRipple(row);
-        // 点标题/图标区域进入原页面；胶囊和选项自己消费点击事件，只切换不进入
-        row.setOnClickListener(v -> f.action.run());
+        // 一层完成：开关行点整行即切换，不弹对话框/不进二级页；链接行才进入列表页
+        if (pillView != null) {
+            final View pv = pillView;
+            row.setOnClickListener(v -> pv.performClick());
+        } else if (f.options != null) {
+            row.setOnClickListener(v -> { });
+        } else {
+            row.setOnClickListener(v -> f.action.run());
+        }
         return row;
     }
 
@@ -1208,6 +1245,11 @@ public class MainActivity extends ImmersiveBaseActivity {
         final LinearLayout seg = new LinearLayout(this);
         seg.setOrientation(LinearLayout.HORIZONTAL);
         seg.setGravity(Gravity.CENTER_VERTICAL);
+        seg.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable segTrack = new GradientDrawable();
+        segTrack.setCornerRadius(dp(12));
+        segTrack.setColor(palette.night ? 0xFF2C2C2E : 0xFFE3E3E8);
+        seg.setBackground(segTrack);
         final String[] labels = f.options.labels();
         final TextView[] views = new TextView[labels.length];
         final boolean[] busy = {false};
@@ -1221,8 +1263,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                 GradientDrawable gd = new GradientDrawable();
                 gd.setCornerRadius(dp(10));
                 if (selected) {
-                    gd.setColor((accent & 0x00FFFFFF) | 0x2E000000);
-                    gd.setStroke(Math.max(1, dp(2)), accent);
+                    gd.setColor(palette.night ? 0xFF636366 : 0xFFFFFFFF);
+                    gd.setStroke(0, 0);
                     tv.setTextColor(palette.text);
                     tv.setTypeface(null, Typeface.BOLD);
                 } else {
@@ -1433,6 +1475,26 @@ public class MainActivity extends ImmersiveBaseActivity {
      *  - 沉浸模式胶囊开启 → 正下方展开子选项（恢复系统栏 / 全局沉浸开关）
      */
     private void addExpandedRows(LinearLayout list, Feature f) {
+        if ("文件管理".equals(f.title) || "车机壁纸".equals(f.title)) {
+            addRowDivider(list);
+            LinearLayout ex = rowShell(f.iconRes, ThemeManager.moduleAccent(this, f.module),
+                    f.title + "设置", "内联展开：点右侧进入完整设置");
+            TextView go = new TextView(this);
+            go.setText("打开");
+            go.setTextSize(17f);
+            go.setTypeface(null, Typeface.BOLD);
+            go.setTextColor(0xFFFFFFFF);
+            go.setGravity(Gravity.CENTER);
+            go.setPadding(dp(26), dp(11), dp(26), dp(11));
+            GradientDrawable gd = new GradientDrawable();
+            gd.setCornerRadius(dp(999));
+            gd.setColor(palette.accent);
+            go.setBackground(gd);
+            ex.addView(go);
+            ex.setOnClickListener(v -> f.action.run());
+            list.addView(ex);
+            return;
+        }
         if (f.toggle == null) return;
         int accent = ThemeManager.moduleAccent(this, f.module);
         if ("自动亮度".equals(f.title)) {
@@ -1635,7 +1697,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         // insetGrouped: secondarySystemGroupedBackground, 10pt continuous radius, hairline
         GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 night ? new int[]{0xFF1C1C1E, 0xFF1C1C1E} : new int[]{0xFFFFFFFF, 0xFFFFFFFF});
-        gd.setCornerRadius(dp(12));
+        gd.setCornerRadius(dp(26));
         gd.setStroke(Math.max(1, dp(1)), night ? 0xFF38383A : 0xFFC6C6C8);
         return gd;
     }
@@ -2008,7 +2070,13 @@ public class MainActivity extends ImmersiveBaseActivity {
         v.setClickable(true);
     }
 
+    private float uiScale() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        float scale = Math.min(dm.widthPixels / (1920f * dm.density),
+                dm.heightPixels / (1080f * dm.density));
+        return Math.max(0.6f, Math.min(1.3f, scale));
+    }
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return Math.round(value * getResources().getDisplayMetrics().density * uiScale());
     }
 }

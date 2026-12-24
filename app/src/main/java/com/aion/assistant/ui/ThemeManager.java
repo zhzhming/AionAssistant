@@ -141,8 +141,7 @@ public final class ThemeManager {
     public static int getStyle(Context c) {
         // Only implicit defaults migrate. Explicitly saved legacy styles 0/1 remain selectable.
         // No repeated override and no night-mode change from homepage migration.
-        int s = prefs(c).getInt(KEY_STYLE, STYLE_SIDEBAR);
-        return (s >= 0 && s <= 2) ? s : STYLE_SIDEBAR;
+        return STYLE_SIDEBAR; // Apple SwiftUI redesign: NavigationSplitView is the only layout
     }
 
     public static int getNightMode(Context c) {

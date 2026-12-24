@@ -65,7 +65,7 @@ final class HomeGlassDrawable extends Drawable {
                 ? (subtle ? new int[]{0x3D3A3A3C, 0x2E2C2C2E} : new int[]{0xE61C1C1E, 0xD91C1C1E})
                 : (subtle ? new int[]{0x99FFFFFF, 0x73FFFFFF} : new int[]{0xF2FFFFFF, 0xE6FFFFFF});
         GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
-        d.setCornerRadius(density * (subtle ? 12 : 20)); // continuous-corner approx
+        d.setCornerRadius(density * (subtle ? 16 : 26)); // continuous-corner approx
         d.setStroke(Math.max(1, Math.round(density * .5f)), night ? 0xFF38383A : 0xFFC6C6C8);
         return d;
     }
