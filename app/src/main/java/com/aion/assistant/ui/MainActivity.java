@@ -521,15 +521,11 @@ public class MainActivity extends ImmersiveBaseActivity {
                 MOD_SYSTEM, adbToggle));
         sys.add(new Feature("⚒", "系统工具", "内存与动画速度", R.color.ios_teal, R.drawable.ic_tools, this::openTools,
                 MOD_SYSTEM, null));
-        sys.add(new Feature("ⓘ", "系统信息", "设备与系统版本概览", R.color.ios_purple, R.drawable.ic_info, this::showSystemInfoDialog,
-                MOD_SYSTEM, null));
         sys.add(new Feature("♪", "媒体监听", "正在播放的歌名与进度", R.color.ios_orange, R.drawable.ic_media, this::openMedia,
                 MOD_MEDIA, null));
         sys.add(new Feature("←", "悬浮返回键", "屏幕边缘悬浮返回按钮", R.color.ios_red, R.drawable.ic_back, this::showBackKeyDialog,
                 MOD_SYSTEM, backKeyToggle));
-        sys.add(new Feature("☀", "显示调优", "亮度调节、更多显示设置", R.color.ios_teal, R.drawable.ic_display, this::openDisplay,
-                MOD_SYSTEM, null));
-        // 以下是从“显示调优”里拆出来的开关 / 选项行：点控件直接切换，点标题仍进显示调优页
+        // 显示相关开关 / 选项行：点控件直接切换
         sys.add(new Feature("☀", "自动亮度", "跟随环境光自动调节屏幕亮度", R.color.ios_teal, R.drawable.ic_display, this::openDisplay,
                 MOD_SYSTEM, autoBrightnessToggle));
         sys.add(new Feature("▧", "沉浸模式", "全屏显示，隐藏系统状态栏和导航栏", R.color.ios_teal, R.drawable.ic_display, this::openDisplay,
@@ -798,6 +794,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         SW_FEATURE_COLORS.put("权限管理", SW_YELLOW);
         SW_FEATURE_COLORS.put("自启管理", SW_GREEN);
         SW_FEATURE_COLORS.put("外观", SW_PURPLE);
+        SW_FEATURE_COLORS.put("昼夜模式", SW_PURPLE);
         SW_FEATURE_COLORS.put("Aion Assistant", SW_BLUE);
         SW_FEATURE_COLORS.put("开源与致谢", SW_GRAY);
         SW_FEATURE_COLORS.put("恢复系统栏", SW_TEAL);
@@ -2983,17 +2980,17 @@ public class MainActivity extends ImmersiveBaseActivity {
                         + " (" + com.aion.assistant.BuildConfig.VERSION_CODE + ")", "已是最新", null),
                 new LinearLayout.LayoutParams(-1, 0, 1f));
         about.addView(swDivider(20 + 44 + 14));
-        about.addView(buildEntryRow(R.drawable.ic_info, SW_GRAY, "开源与致谢", "开发分支 dev/source-glass-immersive-20261223",
-                null, this::showSystemInfoDialog), new LinearLayout.LayoutParams(-1, 0, 1f));
+        about.addView(buildEntryRow(R.drawable.ic_info, SW_GRAY, "开源与致谢", "开源组件 / 项目仓库 / 版本信息",
+                null, this::showThanksDialog), new LinearLayout.LayoutParams(-1, 0, 1f));
         swCell(r2, about, 1f, 0);
         page.addView(r2);
     }
 
-    /** 外观卡（半宽）：主题与昼夜模式分段控件（写 ThemeManager 后 recreate 生效） */
+    /** 昼夜模式卡（半宽）：跟随系统 / 锁定浅色 / 锁定深色 分段（写 ThemeManager 后 recreate 生效）；样式选择在侧栏「主题」按钮 */
     private LinearLayout buildAppearanceCard() {
         final int accent = SW_PURPLE;
         LinearLayout card = swCard(22, 20);
-        card.addView(swCardTop(R.drawable.ic_display, accent, "外观", "界面主题与昼夜模式"));
+        card.addView(swCardTop(R.drawable.ic_display, accent, "昼夜模式", "跟随系统 / 锁定浅色 / 锁定深色"));
         Feature synthetic = new Feature("", "外观", "", R.color.ios_purple, R.drawable.ic_display, null,
                 MOD_SETTINGS, null, nightModeOptions);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
@@ -3006,7 +3003,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         return card;
     }
 
-    /** 昼夜模式选项（外观卡的分段控件）：读 ThemeManager，写完 recreate 生效 */
+    /** 昼夜模式选项（昼夜模式卡的分段控件）：读 ThemeManager，写完 recreate 生效 */
     private final Options nightModeOptions = new Options() {
         private final String[] labels = {"跟随系统", "锁定浅色", "锁定深色"};
 
@@ -3937,6 +3934,20 @@ public class MainActivity extends ImmersiveBaseActivity {
             refreshAdbStatus();
         }));
         adbDialog.show();
+    }
+
+    /** 开源与致谢（设置页入口）：开源组件与项目仓库信息（不再误开系统信息弹窗）。 */
+    private void showThanksDialog() {
+        appCompatImmersiveBuilder()
+                .setTitle("开源与致谢")
+                .setMessage("Aion Assistant 车机控制中心 · 版本 v" + com.aion.assistant.BuildConfig.VERSION_NAME
+                        + "（" + com.aion.assistant.BuildConfig.VERSION_CODE + "）\n\n"
+                        + "开源组件：\n"
+                        + "· AndroidX AppCompat / Material Components（Apache-2.0）\n"
+                        + "· Android 开源项目 AOSP（Apache-2.0）\n\n"
+                        + "项目仓库：github.com/zhzhming/AionAssistant")
+                .setPositiveButton("好", null)
+                .show();
     }
 
     /** 系统信息：只读，使用 Build 类。 */

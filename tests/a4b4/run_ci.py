@@ -35,7 +35,8 @@ def static_checks(src):
  ck('B4-06 SystemTools delegates force=false',re.search(r'TaskManager\.cleanPackagesReport\(\s*context,new java.util.ArrayList<>\(targets\),false\)',bridge))
  s=src['core/SafetyPolicy.java']
  ck('B4-07 runtime UID/shared-peer fail-closed guard',all(x in s for x in ['getApplicationInfo(pkg','getPackagesForUid(ai.uid)','ai.uid == Process.myUid()','appId < 10000','peers == null || peers.length == 0','catch (Exception e)']))
- for f in ['ui/ToolsActivity.java','ui/TaskMgrActivity.java']:
+ # 12-25: 清理后台已从 ToolsActivity 移除（并入应用管理→后台管理去重），B4 清理车道只校 TaskMgrActivity
+ for f in ['ui/TaskMgrActivity.java']:
   s=src[f]
   ck(f+' singleton cleanup lane',all(x in s for x in ['mRuns=TaskRunManager.get(this)','mRuns.submit("cleanup"','mRuns.snapshot("cleanup")']))
   paired=any('cleanupHandler.post(cleanupPoll)' in method(s,start) and 'cleanupHandler.removeCallbacks(cleanupPoll)' in method(s,stop) for start,stop in [('onStart','onStop'),('onResume','onPause')])

@@ -10,33 +10,20 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.aion.assistant.R;
-import com.aion.assistant.boottask.TaskRunManager;
 import com.aion.assistant.tools.SystemTools;
 
 /**
  * 「系统工具」页面 —— 车机调优用的工具集合。
  *
- * 四张核心卡片（外加一张只读的设备信息卡片）：
- * 1. 内存：实时显示已用 / 总量 / 使用率 + 「清理后台」按钮（统计清理了几个进程）
- * 2. 动画速度：显示系统三档动画倍率，一键设为 0x / 0.5x / 1x / 1.5x
- * 3. 自动旋转：显示当前开关状态，按钮切换
- * 4. 屏幕信息：分辨率 / 密度 / 逻辑尺寸
- * 5. 设备信息：Build 字段（只读）
+ * 卡片（12-24 UI 去重后）：内存、动画速度、屏幕信息。
+ * 「清理后台」并入 应用管理→后台管理；自动旋转并入 系统控制→屏幕旋转方向；
+ * 设备信息并入 概览设备卡。
  *
  * 所有业务逻辑都在 {@link SystemTools} 里，本类只负责「读 → 显示 → 响应点击」。
  */
 public class ToolsActivity extends ImmersiveBaseActivity {
-    private TaskRunManager mRuns;
-    private String mShownCleanup="";
-    private final android.os.Handler cleanupHandler=new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable cleanupPoll=new Runnable() {
-        public void run() { renderCleanup(); cleanupHandler.postDelayed(this,500); }
-    };
-
     /** 内存 / 进程数的自动刷新周期（毫秒） */
     private static final long REFRESH_INTERVAL_MS = 2000L;
-    /** 清理后台后延迟再刷一次（killBackgroundProcesses 是异步的，立刻读可能还没回收完） */
-    private static final long CLEAN_REFRESH_DELAY_MS = 800L;
 
     // ---- 内存卡片 ----
     private TextView tvMemoryPercent;
@@ -49,13 +36,8 @@ public class ToolsActivity extends ImmersiveBaseActivity {
     private TextView tvScaleTransition;
     private TextView tvScaleAnimator;
 
-    // ---- 旋转卡片 ----
-    private TextView tvRotateState;
-    private TextView btnRotateToggle;
-
-    // ---- 屏幕 / 设备信息卡片 ----
+    // ---- 屏幕信息卡片 ----
     private TextView tvScreenInfo;
-    private TextView tvDeviceInfo;
 
     /** 主线程 Handler：用于周期性刷新内存 */
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -69,36 +51,23 @@ public class ToolsActivity extends ImmersiveBaseActivity {
         }
     };
 
-    /** 清理后台后的一次性延迟刷新 */
-    private final Runnable delayedMemoryRefresh = new Runnable() {
-        @Override
-        public void run() {
-            refreshMemory();
-        }
-    };
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_tools);
-        mRuns=TaskRunManager.get(this);
-        if (savedInstanceState!=null) mShownCleanup=savedInstanceState.getString("shown_cleanup", "");
 
         bindViews();
         bindListeners();
 
-        // 首帧先把静态信息（屏幕 / 设备 / 动画 / 旋转）填上，内存交给 onResume 的刷新
+        // 首帧先把静态信息（屏幕 / 动画）填上，内存交给 onResume 的刷新
         refreshAnimationScales();
-        refreshRotation();
         refreshScreenInfo();
-        refreshDeviceInfo();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        cleanupHandler.post(cleanupPoll);
-        // 回到页面时全量刷新一次（用户在别处改了动画/旋转也能立刻反映出来）
+        // 回到页面时全量刷新一次（用户在别处改了动画也能立刻反映出来）
         refreshAll();
         // 启动周期刷新
         handler.removeCallbacks(periodicRefresh);
@@ -107,7 +76,6 @@ public class ToolsActivity extends ImmersiveBaseActivity {
 
     @Override
     protected void onPause() {
-        cleanupHandler.removeCallbacks(cleanupPoll);
         super.onPause();
         // 页面不可见时停掉所有回调，避免后台空转和内存泄漏
         handler.removeCallbacksAndMessages(null);
@@ -133,28 +101,18 @@ public class ToolsActivity extends ImmersiveBaseActivity {
         tvScaleTransition = findViewById(R.id.tv_scale_transition);
         tvScaleAnimator = findViewById(R.id.tv_scale_animator);
 
-        tvRotateState = findViewById(R.id.tv_rotate_state);
-        btnRotateToggle = findViewById(R.id.btn_rotate_toggle);
-
         tvScreenInfo = findViewById(R.id.tv_screen_info);
-        tvDeviceInfo = findViewById(R.id.tv_device_info);
     }
 
     private void bindListeners() {
         // 返回
         findViewById(R.id.tv_back).setOnClickListener(v -> finish());
 
-        // 清后台已并入「应用管理 → 后台管理」，移除重复入口（12-24 UI 去重）
-        findViewById(R.id.btn_clean).setVisibility(android.view.View.GONE);
-
         // 动画倍率：0x / 0.5x / 1x / 1.5x（三档一起改）
         findViewById(R.id.btn_anim_off).setOnClickListener(v -> applyAnimationScale(0f));
         findViewById(R.id.btn_anim_05).setOnClickListener(v -> applyAnimationScale(0.5f));
         findViewById(R.id.btn_anim_1).setOnClickListener(v -> applyAnimationScale(1.0f));
         findViewById(R.id.btn_anim_15).setOnClickListener(v -> applyAnimationScale(1.5f));
-
-        // 自动旋转开关切换
-        btnRotateToggle.setOnClickListener(v -> onRotateToggleClicked());
     }
 
     // =====================================================================
@@ -165,9 +123,7 @@ public class ToolsActivity extends ImmersiveBaseActivity {
     private void refreshAll() {
         refreshMemory();
         refreshAnimationScales();
-        refreshRotation();
         refreshScreenInfo();
-        refreshDeviceInfo();
     }
 
     /** 内存 + 运行进程数：每次都实时向系统查询。 */
@@ -192,13 +148,6 @@ public class ToolsActivity extends ImmersiveBaseActivity {
         tvScaleAnimator.setText(SystemTools.formatScale(SystemTools.readAnimatorDurationScale(this)));
     }
 
-    /** 自动旋转开关状态 + 按钮文案。 */
-    private void refreshRotation() {
-        boolean enabled = SystemTools.isAutoRotateEnabled(this);
-        tvRotateState.setText(enabled ? "自动旋转：已开启" : "自动旋转：已关闭（锁定当前方向）");
-        btnRotateToggle.setText(enabled ? "关闭自动旋转" : "开启自动旋转");
-    }
-
     /** 屏幕分辨率 / 密度 / 逻辑尺寸。 */
     private void refreshScreenInfo() {
         SystemTools.ScreenInfo screen = SystemTools.readScreenInfo(this);
@@ -208,39 +157,9 @@ public class ToolsActivity extends ImmersiveBaseActivity {
                 + "\n字体缩放：" + SystemTools.formatNumber(screen.scaledDensity) + "x");
     }
 
-    /** 设备信息（Build 字段，只读）。 */
-    private void refreshDeviceInfo() {
-        SystemTools.DeviceInfo device = SystemTools.readDeviceInfo();
-        tvDeviceInfo.setText("厂商 / 型号：" + device.manufacturer + " " + device.model
-                + "\n品牌：" + device.brand + "　设备代号：" + device.device
-                + "\nAndroid 版本：" + device.androidVersion + "（SDK " + device.sdkInt + "）"
-                + "\nCPU 架构：" + device.abi);
-    }
-
     // =====================================================================
     // 点击处理
     // =====================================================================
-
-    /** 「清理后台」：遍历非系统进程逐个 killBackgroundProcesses，并 Toast 清理数量。 */
-    private void onCleanClicked() {
-        final android.content.Context app=getApplicationContext();
-        if (!mRuns.submit("cleanup",()->SystemTools.cleanBackgroundProcessesReport(app),null))
-            Toast.makeText(this,"应用级作业忙或状态 UNKNOWN，未提交清理",Toast.LENGTH_SHORT).show();
-        renderCleanup();
-    }
-
-    @Override protected void onSaveInstanceState(Bundle out) {
-        super.onSaveInstanceState(out); out.putString("shown_cleanup",mShownCleanup);
-    }
-    private void renderCleanup() {
-        findViewById(R.id.btn_clean).setEnabled(!mRuns.isBusy());
-        TaskRunManager.Snapshot job=mRuns.snapshot("cleanup");
-        if (job!=null && !job.active && !job.runId.equals(mShownCleanup)) {
-            mShownCleanup=job.runId;
-            appCompatImmersiveBuilder().setTitle("清理作业 "+job.state)
-                    .setMessage("runId="+job.runId+"\n"+job.output).setPositiveButton("关闭",null).show();
-        }
-    }
 
     /**
      * 把三档动画倍率统一设为 scale，然后读回刷新显示。
@@ -265,21 +184,4 @@ public class ToolsActivity extends ImmersiveBaseActivity {
         });
     }
 
-    /**
-     * 切换自动旋转开关。
-     * 目标状态在点击瞬间算好；结果由回调告知（可能同步，也可能在 shell 兜底结束后
-     * 由主线程回调），最后统一读回刷新界面 —— 失败时按钮文案会回到真实状态。
-     */
-    private void onRotateToggleClicked() {
-        final boolean target = !SystemTools.isAutoRotateEnabled(this);
-        SystemTools.setAutoRotateEnabled(this, target, success -> {
-            if (success) {
-                Toast.makeText(this, target ? "已开启自动旋转" : "已关闭自动旋转",
-                        Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, "设置失败（权限不足？）", Toast.LENGTH_SHORT).show();
-            }
-            refreshRotation();
-        });
-    }
 }
