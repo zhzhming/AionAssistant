@@ -667,7 +667,7 @@ public class MainActivity extends ImmersiveBaseActivity {
      * 所以状态行永远固定在右侧栏底部，任何字号下都不会被挤出屏幕。
      */
     private static final int NAV_WIDTH_DP = 292;      // 左栏宽度（车机 160dpi 下 = 292px）
-    private static final int NAV_ITEM_DP = 68;       // 左栏模块项高度
+    private static final int NAV_ITEM_DP = 72; // >=44pt HIG, enlarged for driving       // 左栏模块项高度
     private static final int NAV_BOTTOM_DP = 56;     // 左栏底部按钮高度（不小于 56）
     private static final int FOOTER_DP = 40;         // 底部状态行高度（不小于 36）
     private static final int PILL_ON_COLOR = 0xFF34C759; // 胶囊开启颜色：绿色
@@ -683,12 +683,12 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.VERTICAL);
         nav.setBackground(glassSurface(false));
-        nav.setPadding(dp(14), dp(20), dp(14), dp(12));
+        nav.setPadding(dp(16), dp(24), dp(16), dp(12));
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(NAV_WIDTH_DP), -1);
         nlp.rightMargin = dp(16);
         container.addView(nav, nlp);
 
-        TextView brand = glassText("Aion Assistant", 24, true);
+        TextView brand = glassText("Aion Assistant", 28, true);
         brand.setPadding(dp(10), 0, 0, dp(4));
         nav.addView(brand);
         TextView caption = glassText("车机控制中心", 15, false);
@@ -761,7 +761,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(glassSurface(false));
-        panel.setPadding(dp(28), dp(22), dp(28), dp(10));
+        panel.setPadding(dp(32), dp(28), dp(32), dp(12));
         container.addView(panel, new LinearLayout.LayoutParams(0, -1, 1));
 
         String moduleName = navTitles[sidebarFilter].substring(navTitles[sidebarFilter].indexOf(' ') + 1).trim();
@@ -769,7 +769,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         panel.addView(crumb);
 
         // 标题行：只保留大标题（主题按钮已移到左栏）
-        TextView heading = glassText(moduleName, 34, true);
+        TextView heading = glassText(moduleName, 40, true); // Large Title
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
         hlp.topMargin = dp(4);
         panel.addView(heading, hlp);
@@ -1632,10 +1632,11 @@ public class MainActivity extends ImmersiveBaseActivity {
     /** 右侧内容容器：圆角 + 细描边 + 略亮于面板的半透明底（参考图里的圆角列表容器） */
     private GradientDrawable rowsContainerBg() {
         boolean night = palette.night;
+        // insetGrouped: secondarySystemGroupedBackground, 10pt continuous radius, hairline
         GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                night ? new int[]{0x26FFFFFF, 0x12FFFFFF} : new int[]{0x99FFFFFF, 0x55FFFFFF});
-        gd.setCornerRadius(dp(22));
-        gd.setStroke(Math.max(1, dp(1)), night ? 0x22FFFFFF : 0x66FFFFFF);
+                night ? new int[]{0xFF1C1C1E, 0xFF1C1C1E} : new int[]{0xFFFFFFFF, 0xFFFFFFFF});
+        gd.setCornerRadius(dp(12));
+        gd.setStroke(Math.max(1, dp(1)), night ? 0xFF38383A : 0xFFC6C6C8);
         return gd;
     }
 

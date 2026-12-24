@@ -83,17 +83,18 @@ public final class ThemeManager {
     // 顺序与首页 7 个模块一致：概览 / 系统控制 / 应用管理 / 媒体与壁纸 / 快捷操作 / 任务与终端 / 设置。
     // 全部在深色卡片底（#171A1F ~ #22262E）上对比度 ≥ 5.6:1，满足 WCAG AA。
     // 已保存的主题偏好 0/1/2 不受影响：只有样式为 STYLE_SIDEBAR 时才读取这张表。
+    // Apple HIG system colors (light values; saturated enough for dark material too)
     public static final int[] MODULE_ACCENTS = {
-            0xFF22D3EE, // 概览：青
-            0xFFFB923C, // 系统控制：橙
-            0xFF4ADE80, // 应用管理：绿
-            0xFFC084FC, // 媒体与壁纸：紫
-            0xFFFB7185, // 快捷操作：粉
-            0xFF2DD4BF, // 任务与终端：蓝绿
-            0xFFFACC15, // 设置：金黄
+            0xFF007AFF, // 概览 systemBlue
+            0xFFFF9500, // 系统控制 systemOrange
+            0xFF34C759, // 应用管理 systemGreen
+            0xFFAF52DE, // 媒体与壁纸 systemPurple
+            0xFFFF2D55, // 快捷操作 systemPink
+            0xFF30B0C7, // 任务与终端 systemTeal
+            0xFF8E8E93, // 设置 systemGray
     };
     /** 选中态图标在实心强调色上的颜色（深色，保证清晰） */
-    public static final int ACCENT_ON_COLOR = 0xFF10141A;
+    public static final int ACCENT_ON_COLOR = 0xFFFFFFFF;
 
     /** 首页模块强调色；非侧栏样式时返回 0 表示“沿用旧配色，不引入新色”。 */
     public static int moduleAccent(Context c, int moduleIndex) {
@@ -106,24 +107,9 @@ public final class ThemeManager {
         return VARIANT_MIST;
     }
 
-    /** 图标底色：浅色昼间用降饱和版，夜间保持原色（深底上需要亮度）。 */
+    /** SF Symbols style tile: pure Apple system color, no desaturation. */
     public static int iconColor(Context c, int colorRes) {
-        if (isNight(c)) {
-            // 夜间也降饱和（与灰蓝混合），避免深底上图标刺眼
-            return androidx.core.graphics.ColorUtils.blendARGB(
-                    ContextCompat.getColor(c, colorRes), 0xFF5A6B80, 0.42f);
-        }
-        int idx;
-        if (colorRes == R.color.ios_blue) idx = 0;
-        else if (colorRes == R.color.ios_teal) idx = 1;
-        else if (colorRes == R.color.ios_purple) idx = 2;
-        else if (colorRes == R.color.ios_orange) idx = 3;
-        else if (colorRes == R.color.ios_red) idx = 4;
-        else if (colorRes == R.color.ios_green) idx = 5;
-        else if (colorRes == R.color.ios_indigo) idx = 6;
-        else if (colorRes == R.color.ios_gray) idx = 7;
-        else return ContextCompat.getColor(c, colorRes);
-        return SOFT_ICONS[getVariant(c)][idx];
+        return ContextCompat.getColor(c, colorRes);
     }
 
     /** 悬浮球渐变色 {top, bottom}；夜间用更亮一档保证醒目。 */
@@ -184,10 +170,15 @@ public final class ThemeManager {
         return DayNightController.isSystemNight(c);
     }
 
+    // Apple SwiftUI/HIG: systemGroupedBackground + secondarySystemGroupedBackground,
+    // label / secondaryLabel / separator / systemBlue, light + dark.
+    private static final Palette APPLE_LIGHT = new Palette(
+            0xFFF2F2F7, 0xFFF2F2F7, 0xFFFFFFFF, 0xFF000000, 0xFF8E8E93, 0xFFC6C6C8, 0xFF007AFF, false);
+    private static final Palette APPLE_DARK = new Palette(
+            0xFF000000, 0xFF000000, 0xFF1C1C1E, 0xFFFFFFFF, 0xFF98989F, 0xFF38383A, 0xFF0A84FF, true);
+
     public static Palette palette(Context c) {
-        int style = getStyle(c);
-        if (!isNight(c) && style != STYLE_NIGHT) return SOFT_DAY[getVariant(c)];
-        return PALETTES[style][isNight(c) ? 1 : 0];
+        return isNight(c) ? APPLE_DARK : APPLE_LIGHT;
     }
 
     /**

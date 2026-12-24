@@ -26,15 +26,15 @@ final class HomeGlassDrawable extends Drawable {
         if (b.isEmpty()) return;
         // 夜间底色：深蓝 → 藏青（比旧版更蓝，贴近参考图）；日间配色保持原样
         base = new LinearGradient(b.left, b.top, b.right, b.bottom,
-                night ? new int[]{0xFF0A1A33, 0xFF0D2247, 0xFF131B3D}
-                        : new int[]{0xFFDCE8EE, 0xFFE6E8F2, 0xFFF0E8E5},
+                night ? new int[]{0xFF000000, 0xFF0A0A0C, 0xFF101014}
+                        : new int[]{0xFFF2F2F7, 0xFFF2F2F7, 0xFFECECF1},
                 null, Shader.TileMode.CLAMP);
         float[][] positions = {{.12f, .24f, .60f, .80f}, {.88f, .30f, .62f, .88f},
                 {.20f, .97f, .58f, .66f}, {.91f, .95f, .55f, .68f}};
         // 夜间：四组鲜明的青 / 靛紫 / 橙 / 蓝光斑，中心不透明度 0xCC / 0xB2 / 0x8C / 0x99，
         // 边缘渐隐到透明，所以有色彩变化但不影响文字阅读。日间配色保持原样。
-        int[] colors = night ? new int[]{0xCC19D3E6, 0xB26366F1, 0x8CFF8A3D, 0x993B82F6}
-                : new int[]{0x7075B3BF, 0x707B8BC8, 0x70C6977D, 0x607EB6A4};
+        int[] colors = night ? new int[]{0x330A84FF, 0x2E5E5CE6, 0x24FF9F0A, 0x2630D158}
+                : new int[]{0x1F007AFF, 0x1A5856D6, 0x14FF9500, 0x1434C759};
         for (int i = 0; i < pools.length; i++) {
             int rgb = colors[i] & 0x00FFFFFF;
             int middle = ((colors[i] >>> 24) / 3 << 24) | rgb;
@@ -60,12 +60,13 @@ final class HomeGlassDrawable extends Drawable {
 
     /** Alpha is deliberately retained: the multicolor backdrop remains visible through panels. */
     static GradientDrawable surface(float density, boolean night, boolean subtle) {
+        // Apple material: regularMaterial approx — translucent grouped surface + hairline separator.
         int[] colors = night
-                ? (subtle ? new int[]{0x2845526A, 0x18303950} : new int[]{0xAD202A3B, 0x99141927})
-                : (subtle ? new int[]{0x60FFFFFF, 0x30EFF4FA} : new int[]{0xB8F5F8FC, 0xA3EAF0F7});
+                ? (subtle ? new int[]{0x3D3A3A3C, 0x2E2C2C2E} : new int[]{0xE61C1C1E, 0xD91C1C1E})
+                : (subtle ? new int[]{0x99FFFFFF, 0x73FFFFFF} : new int[]{0xF2FFFFFF, 0xE6FFFFFF});
         GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
-        d.setCornerRadius(density * (subtle ? 17 : 28));
-        d.setStroke(Math.max(1, Math.round(density * .75f)), night ? 0x25FFFFFF : 0x70FFFFFF);
+        d.setCornerRadius(density * (subtle ? 12 : 20)); // continuous-corner approx
+        d.setStroke(Math.max(1, Math.round(density * .5f)), night ? 0xFF38383A : 0xFFC6C6C8);
         return d;
     }
 
