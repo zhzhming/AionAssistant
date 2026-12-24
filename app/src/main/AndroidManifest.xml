@@ -91,7 +91,8 @@
             </intent-filter>
         </receiver>
 
-        <!-- 昼夜自动跟随：开机/解锁/时间变化后按开关状态启动昼夜监听前台服务并补发 -->
+        <!-- 昼夜自动跟随：开机/解锁/时间变化/跨天(DATE_CHANGED)/本 App 被更新后，
+             按开关状态启动昼夜监听前台服务并补发 -->
         <receiver
             android:name=".daynight.LampBootReceiver"
             android:exported="false">
@@ -101,6 +102,8 @@
                 <action android:name="android.intent.action.USER_PRESENT" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

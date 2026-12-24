@@ -1,5 +1,6 @@
 package com.aion.assistant.daynight;
 
+import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -9,6 +10,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Calendar;
+import java.util.List;
 
 /**
  * 昼夜自动跟随控制器。
@@ -28,7 +35,7 @@ import android.util.Log;
  *      这里直接用标准常量 Intent.FLAG_INCLUDE_STOPPED_PACKAGES（值仍为 32），
  *      用标准常量表达，不引入错误语义的魔法数。
  * 2) 车灯信号源：Settings.System 的 "key_lamp_status"，实测 0/1 变化：
- *    0 = 关灯 = 日间(1)；1 = 开灯 = 夜间(2)。
+ *    0 = 关灯 = 日间(1)；1 = 开灯 = 夜间(2)。（v0.3.5 起已不作为主信号）
  * 3) 飞音协议备选：action "FLY.ANDROID.NAVI.MSG.SENDER"，
  *    putExtra("FLY_KEY_VALUE", "MODE_DAY" / "MODE_NIGHT")。
  *    当前拿不到飞音包名，为避免隐式全网广播，暂不发送（详见 sendDayNightMode 注释）。
@@ -87,8 +94,44 @@ public final class DayNightController {
     /** 昼夜模式：夜间 */
     public static final int MODE_NIGHT = 2;
 
+    /** 夜间判定来源：Settings.Secure ui_night_mode 的明确值（1/2） */
+    public static final String SOURCE_SETTING = "setting";
+    /** 夜间判定来源：Configuration.uiMode 的实际生效值（ui_night_mode 为 0/缺失时） */
+    public static final String SOURCE_UI_MODE = "uiMode";
+    /** 夜间判定来源：上面两个系统来源都拿不到时的本机时间兜底 */
+    public static final String SOURCE_TIME = "time";
+
+    /**
+     * 时间兜底窗口：19:00 ~ 次日 06:00 视为夜间。
+     * 只在前两个系统来源都不可用（ui_night_mode 缺失/非法 且 uiMode 为 UNDEFINED）时才用，
+     * 不参与正常路径；车机实测 ui_night_mode 一直可读（2=夜间），该分支基本不会触发。
+     */
+    private static final int TIME_FALLBACK_NIGHT_START_HOUR = 19;
+    private static final int TIME_FALLBACK_NIGHT_END_HOUR = 6;
+
     private DayNightController() {
         // 工具类，禁止实例化
+    }
+
+    /**
+     * 一次昼夜判定的完整结果：结论 + 来源 + 两个原始值，便于日志定位「到底谁说了算」。
+     */
+    public static final class NightState {
+        /** 是否夜间 */
+        public final boolean night;
+        /** 判定来源：{@link #SOURCE_SETTING} / {@link #SOURCE_UI_MODE} / {@link #SOURCE_TIME} */
+        public final String source;
+        /** Settings.Secure ui_night_mode 原始值，读不到为 -1 */
+        public final int setting;
+        /** Configuration.UI_MODE_NIGHT_MASK 原始值 */
+        public final int uiModeNight;
+
+        NightState(boolean night, String source, int setting, int uiModeNight) {
+            this.night = night;
+            this.source = source;
+            this.setting = setting;
+            this.uiModeNight = uiModeNight;
+        }
     }
 
     /**
@@ -161,9 +204,11 @@ public final class DayNightController {
     }
 
     // ------------------------------------------------------------------
-    // v0.3.5：跟车机昼夜设置走（不看车灯）；v0.5.3 调整读取优先级
+    // v0.3.5：跟车机昼夜设置走（不看车灯）；v0.5.3 调整读取优先级；
+    // 2026-12-24（v0.5.21）：加「时间兜底」+ 来源日志 + 高德安装/进程探测
     //   - 主：Settings.Secure "ui_night_mode" 明确值（2=夜间, 1=日间）
-    //   - 自动（0）时：Configuration.uiMode 的 UI_MODE_NIGHT_YES / NO（实际生效状态）
+    //   - 自动（0）或读不到：Configuration.uiMode 的 UI_MODE_NIGHT_YES / NO（实际生效状态）
+    //   - 两者都拿不到：本机时间兜底（19:00~06:00 夜间），并在日志里标明 source=time
     //   - 夜间 → MODE_NIGHT(2)；日间 → MODE_DAY(1)
     // ------------------------------------------------------------------
 
@@ -171,40 +216,88 @@ public final class DayNightController {
      * 读取车机当前是否处于夜间模式（跟车机设置走，不看车灯）。
      * Settings.Secure ui_night_mode 为明确值（1=日间 / 2=夜间）时以它为准——
      * 那是车机/用户的明确选择；为 0（自动）或读不到时看 Configuration.uiMode
-     * 的实际生效状态。两者不一致时（部分 ROM 只写 setting 不刷 config）以 setting 为准。
+     * 的实际生效状态；两个都拿不到时用本机时间兜底（见 {@link #resolveNight(Context)}）。
      */
     public static boolean isSystemNight(Context context) {
+        return resolveNight(context).night;
+    }
+
+    /**
+     * 解析当前昼夜状态（带来源）。
+     * 两个原始值都打进同一行日志：实车出现「延迟切换 / 停在夜间」时靠它定根因
+     * （setting 先变还是 config 先变、唤醒时读到的是不是旧值）。
+     */
+    public static NightState resolveNight(Context context) {
         if (context == null) {
-            return false;
+            return new NightState(false, SOURCE_UI_MODE, -1, Configuration.UI_MODE_NIGHT_UNDEFINED);
         }
-        // 两个原始值都读出来打进同一行日志：实车出现「延迟切换」时靠它定根因
-        // （setting 先变还是 config 先变、唤醒时读到的是不是旧值）
         int setting = -1;
         try {
             setting = Settings.Secure.getInt(context.getContentResolver(), KEY_UI_NIGHT_MODE, -1);
         } catch (Throwable t) {
-            Log.w(TAG, "isSystemNight ui_night_mode read failed: " + t);
+            Log.w(TAG, "resolveNight ui_night_mode read failed: " + t);
         }
         int uiModeNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
         try {
             uiModeNight = context.getResources().getConfiguration().uiMode
                     & Configuration.UI_MODE_NIGHT_MASK;
         } catch (Throwable t) {
-            Log.w(TAG, "isSystemNight uiMode read failed: " + t);
+            Log.w(TAG, "resolveNight uiMode read failed: " + t);
         }
         boolean night;
+        String source;
         if (setting == 2) {
             night = true;
+            source = SOURCE_SETTING;
         } else if (setting == 1) {
             night = false;
+            source = SOURCE_SETTING;
+        } else if (uiModeNight == Configuration.UI_MODE_NIGHT_YES) {
+            night = true;
+            source = SOURCE_UI_MODE;
+        } else if (uiModeNight == Configuration.UI_MODE_NIGHT_NO) {
+            night = false;
+            source = SOURCE_UI_MODE;
         } else {
-            night = uiModeNight == Configuration.UI_MODE_NIGHT_YES;
+            // ui_night_mode 缺失/非法（0 也走 uiMode，不会到这里）且 uiMode 未定义：时间兜底
+            night = isNightByClock();
+            source = SOURCE_TIME;
+        }
+        // 诊断：setting 与 uiMode 打架时打 W —— 2026-12-24 早「高德停在夜间」就靠这两个值定因
+        if ((setting == 2 || setting == 1)
+                && (uiModeNight == Configuration.UI_MODE_NIGHT_YES
+                        || uiModeNight == Configuration.UI_MODE_NIGHT_NO)
+                && (setting == 2) != (uiModeNight == Configuration.UI_MODE_NIGHT_YES)) {
+            Log.w(TAG, "resolveNight divergence: ui_night_mode=" + setting
+                    + " uiModeNight=" + uiModeNightLabel(uiModeNight)
+                    + " -> setting wins");
         }
         Log.d(TAG, "isSystemNight: ui_night_mode=" + setting
-                + " uiModeNight=" + (uiModeNight == Configuration.UI_MODE_NIGHT_YES ? "YES"
-                        : uiModeNight == Configuration.UI_MODE_NIGHT_NO ? "NO" : "UNDEFINED")
-                + " -> night=" + night);
-        return night;
+                + " uiModeNight=" + uiModeNightLabel(uiModeNight)
+                + " -> night=" + night + " source=" + source);
+        return new NightState(night, source, setting, uiModeNight);
+    }
+
+    private static String uiModeNightLabel(int uiModeNight) {
+        if (uiModeNight == Configuration.UI_MODE_NIGHT_YES) {
+            return "YES";
+        }
+        if (uiModeNight == Configuration.UI_MODE_NIGHT_NO) {
+            return "NO";
+        }
+        return "UNDEFINED";
+    }
+
+    /** 本机时间兜底：19:00 ~ 次日 06:00 视为夜间（只在前两个系统来源都不可用时使用）。 */
+    private static boolean isNightByClock() {
+        try {
+            int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+            return hour >= TIME_FALLBACK_NIGHT_START_HOUR
+                    || hour < TIME_FALLBACK_NIGHT_END_HOUR;
+        } catch (Throwable t) {
+            Log.w(TAG, "isNightByClock failed: " + t);
+            return false;
+        }
     }
 
     /** 车机昼夜 → 高德模式：夜间 → MODE_NIGHT(2)，日间 → MODE_DAY(1)。 */
@@ -268,25 +361,129 @@ public final class DayNightController {
         sendDayNightMode(context, mode);
     }
 
+    /** 包名是否属于高德车机版（主包或备用包）。 */
+    public static boolean isAmapPackage(String pkg) {
+        return AMAP_PACKAGE.equals(pkg) || AMAP_PACKAGE_BACKUP.equals(pkg);
+    }
+
+    /** 进程名是否属于高德车机版（含 ":xxx" 子进程）。 */
+    private static boolean isAmapProcessName(String processName) {
+        return processName != null
+                && (processName.startsWith(AMAP_PACKAGE) || processName.startsWith(AMAP_PACKAGE_BACKUP));
+    }
+
+    /** 高德车机版是否已安装（主包或备用包任一）。读不到时按「没装」处理，只影响日志/提示。 */
+    public static boolean isAmapInstalled(Context context) {
+        if (context == null) {
+            return false;
+        }
+        try {
+            PackageManager pm = context.getPackageManager();
+            if (pm == null) {
+                return false;
+            }
+            return isPackageInstalled(pm, AMAP_PACKAGE) || isPackageInstalled(pm, AMAP_PACKAGE_BACKUP);
+        } catch (Throwable t) {
+            Log.w(TAG, "isAmapInstalled failed: " + t);
+            return false;
+        }
+    }
+
+    private static boolean isPackageInstalled(PackageManager pm, String pkg) {
+        try {
+            pm.getApplicationInfo(pkg, 0);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 高德进程当前是否在跑（尽力而为：读不到就返回 false，不影响主流程）。
+     * 1) ActivityManager.getRunningAppProcesses()：本 App 是 platform 签名的 system uid(1000)，
+     *    实车 dumpsys 里进程为 com.aion.assistant/1000，系统会给全量进程列表；
+     * 2) 上面拿不到列表时退化为扫 /proc/&lt;pid&gt;/cmdline（逐个 try/catch，单条读不到不影响其他）。
+     *
+     * 用途：高德「从没进程 → 有进程」（刚启动 / 被强杀后重启 / 更新后重启）时，
+     * LampObserverService 立刻补发一次，不等周期重申。
+     */
+    public static boolean isAmapProcessRunning(Context context) {
+        if (context == null) {
+            return false;
+        }
+        try {
+            ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                List<ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
+                if (procs != null && !procs.isEmpty()) {
+                    for (ActivityManager.RunningAppProcessInfo p : procs) {
+                        if (p != null && isAmapProcessName(p.processName)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "isAmapProcessRunning via ActivityManager failed: " + t);
+        }
+        return isAmapProcessRunningByProc();
+    }
+
+    private static boolean isAmapProcessRunningByProc() {
+        try {
+            File[] entries = new File("/proc").listFiles();
+            if (entries == null) {
+                return false;
+            }
+            byte[] buf = new byte[256];
+            for (File entry : entries) {
+                String name = entry.getName();
+                if (name.isEmpty() || !Character.isDigit(name.charAt(0))) {
+                    continue;
+                }
+                FileInputStream in = null;
+                try {
+                    in = new FileInputStream(new File(entry, "cmdline"));
+                    int n = in.read(buf);
+                    if (n <= 0) {
+                        continue;
+                    }
+                    String cmdline = new String(buf, 0, n, StandardCharsets.UTF_8);
+                    if (isAmapProcessName(cmdline)) {
+                        return true;
+                    }
+                } catch (Throwable ignored) {
+                    // 单个进程读不到（权限 / 已退出）不影响其他进程
+                } finally {
+                    if (in != null) {
+                        try {
+                            in.close();
+                        } catch (Throwable ignored) {
+                            // close 失败无需处理
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "isAmapProcessRunning via /proc failed: " + t);
+        }
+        return false;
+    }
+
     /**
      * 解析高德包名：主包 com.autonavi.amapauto 不存在时改用备用包 com.autonavi.amapautp。
-     * 两个都没装时仍按主包发（广播无害，等高德起来后由开机重试再补发）。
+     * 两个都没装时仍按主包发（广播无害，等高德装上后由 PACKAGE_ADDED 触发补发）。
      */
     private static String resolveAmapPackage(Context context) {
         try {
             PackageManager pm = context.getPackageManager();
             if (pm != null) {
-                try {
-                    pm.getApplicationInfo(AMAP_PACKAGE, 0);
+                if (isPackageInstalled(pm, AMAP_PACKAGE)) {
                     return AMAP_PACKAGE;
-                } catch (Throwable ignored) {
-                    // 主包不存在，试备用包
                 }
-                try {
-                    pm.getApplicationInfo(AMAP_PACKAGE_BACKUP, 0);
+                if (isPackageInstalled(pm, AMAP_PACKAGE_BACKUP)) {
                     return AMAP_PACKAGE_BACKUP;
-                } catch (Throwable ignored) {
-                    // 备用包也不存在
                 }
             }
         } catch (Throwable t) {

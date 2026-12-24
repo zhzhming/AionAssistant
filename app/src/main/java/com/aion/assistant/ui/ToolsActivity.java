@@ -144,8 +144,8 @@ public class ToolsActivity extends ImmersiveBaseActivity {
         // 返回
         findViewById(R.id.tv_back).setOnClickListener(v -> finish());
 
-        // 清理后台
-        findViewById(R.id.btn_clean).setOnClickListener(v -> onCleanClicked());
+        // 清后台已并入「应用管理 → 后台管理」，移除重复入口（12-24 UI 去重）
+        findViewById(R.id.btn_clean).setVisibility(android.view.View.GONE);
 
         // 动画倍率：0x / 0.5x / 1x / 1.5x（三档一起改）
         findViewById(R.id.btn_anim_off).setOnClickListener(v -> applyAnimationScale(0f));

@@ -519,7 +519,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         List<Feature> sys = new ArrayList<>();
         sys.add(new Feature("⚙", "ADB 开关", "开启或关闭 ADB 调试连接", R.color.ios_blue, R.drawable.ic_adb, this::showAdbDialog,
                 MOD_SYSTEM, adbToggle));
-        sys.add(new Feature("⚒", "系统工具", "内存、清后台、动画速度", R.color.ios_teal, R.drawable.ic_tools, this::openTools,
+        sys.add(new Feature("⚒", "系统工具", "内存与动画速度", R.color.ios_teal, R.drawable.ic_tools, this::openTools,
                 MOD_SYSTEM, null));
         sys.add(new Feature("ⓘ", "系统信息", "设备与系统版本概览", R.color.ios_purple, R.drawable.ic_info, this::showSystemInfoDialog,
                 MOD_SYSTEM, null));
@@ -1675,7 +1675,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     /** 开关值文字回调（底部左侧说明） */
     private interface SwValueText { String text(ToggleState state, boolean busy); }
 
-    /** 开关小卡：顶部图标+标题+说明，底部当前状态 + 62×36 开关 */
+    /** 开关小卡：顶部图标+标题+说明，底部当前状态 + 62×36 开关；整卡可点 = 切换 */
     private LinearLayout buildSwitchCard(final Feature f, String title, String desc, final SwValueText valueText) {
         final int accent = swColor(title, f != null ? f.module : 0);
         LinearLayout card = swCard(20, 18);
@@ -1690,11 +1690,27 @@ public class MainActivity extends ImmersiveBaseActivity {
         val.setSingleLine(true);
         val.setEllipsize(android.text.TextUtils.TruncateAt.END);
         bottom.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
+        View pill = null;
         if (f != null && f.toggle != null) {
-            bottom.addView(buildPill(f, accent, (state, busy) -> val.setText(valueText.text(state, busy))));
+            pill = buildPill(f, accent, (state, busy) -> val.setText(valueText.text(state, busy)));
+            bottom.addView(pill);
         }
         card.addView(bottom);
+        bindWholeCardToggle(card, pill, title);   // 整卡点击 = 切换（转发到胶囊自己的 performClick）
         return card;
+    }
+
+    /**
+     * 开关卡整卡点击 = 切换：把卡片点击转发到胶囊（SwSwitch）自己的 performClick()。
+     * 胶囊是 clickable 的子 View，直接点它时由它消费事件、不会重复触发；busy 期间胶囊
+     * label 非空，转发进去也是空操作，天然防连点。入口卡（buildEntryCard / buildEntryRow）
+     * 不走这里，点了仍然进页面。
+     */
+    private void bindWholeCardToggle(final View card, final View pill, final String title) {
+        if (card == null || pill == null) return;
+        addRipple(card);
+        card.setContentDescription(title + "，点卡片或开关切换");
+        card.setOnClickListener(v -> pill.performClick());
     }
 
     /** 入口行：44dp 图标块 + 标题/说明 + 可选 chip + 右箭头 */
@@ -1825,18 +1841,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         swCell(row3, buildSettingsEntryCard(), 1f, 0);
         page.addView(row3);
 
-        page.addView(swSectionHead("更多"));
-
-        LinearLayout row4 = swRow(1.45f, 0);
-        LinearLayout moreCard = swCard(0, 0);
-        moreCard.setPadding(0, 0, 0, 0);
-        moreCard.addView(buildEntryRow(R.drawable.ic_info, SW_TEAL, "系统信息", "设备型号、系统版本、内存与存储", null,
-                this::showSystemInfoDialog), new LinearLayout.LayoutParams(-1, 0, 1f));
-        moreCard.addView(swDivider(20 + 44 + 14));
-        moreCard.addView(buildEntryRow(R.drawable.ic_display, SW_ORANGE, "显示调优", "亮度调节、更多显示设置", null,
-                this::openDisplay), new LinearLayout.LayoutParams(-1, 0, 1f));
-        swCell(row4, moreCard, 1f, 0);
-        page.addView(row4);
+        // 原来的「更多」区块（系统信息 / 显示调优）已整块移除：
+        //   系统信息 —— 概览设备卡里已有设备与系统信息；
+        //   显示调优 —— 屏幕旋转 180°/270°、policy_control 当前值、全部关闭并恢复 已内联到系统控制页。
     }
 
     /** 设备卡（8/12）：渐变车图标 + 型号 + 3 个 chip + 6 格信息网格 */
@@ -2213,7 +2220,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout r4 = swRow(0.72f, 0);
         LinearLayout toolsCard = swCard(0, 0);
         toolsCard.setPadding(0, 0, 0, 0);
-        toolsCard.addView(buildEntryRow(R.drawable.ic_tools, SW_ORANGE, "系统工具", "内存、清后台、动画速度", null, this::openTools),
+        toolsCard.addView(buildEntryRow(R.drawable.ic_tools, SW_ORANGE, "系统工具", "内存与动画速度", null, this::openTools),
                 new LinearLayout.LayoutParams(-1, -1));
         swCell(r4, toolsCard, 1f, 0);
         page.addView(r4);
@@ -2233,8 +2240,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         final TextView val = swText("读取中…", 16, swSub(), false);
         val.setSingleLine(true);
         bottom.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
+        View pill = null;
         if (f != null && f.toggle != null) {
-            bottom.addView(buildPill(f, accent, (state, busy) -> {
+            pill = buildPill(f, accent, (state, busy) -> {
                 if (busy) {
                     val.setText("处理中…");
                 } else if (state == ToggleState.ON) {
@@ -2244,7 +2252,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                 } else {
                     val.setText("无法读取");
                 }
-            }));
+            });
+            bottom.addView(pill);
         }
         card.addView(bottom);
         boolean auto;
@@ -2256,13 +2265,16 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (!auto) {
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
             slp.topMargin = dp(16);
-            card.addView(buildBrightnessSubcard(accent), slp);
+            LinearLayout subBox = buildBrightnessSubcard(accent);
+            subBox.setClickable(true);   // 滑条子面板自己消费点击：点它不会误触发整卡切换
+            card.addView(subBox, slp);
         } else {
             card.addView(swSpacer());
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
             hlp.topMargin = dp(16);
             card.addView(swHintBox("自动亮度已开启", "亮度由环境光传感器自动控制（当前 " + swBrightnessValue() + "）。关闭自动亮度后，这里会展开手动亮度滑条。"), hlp);
         }
+        bindWholeCardToggle(card, pill, "自动亮度");
         return card;
     }
 
@@ -2333,7 +2345,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         return box;
     }
 
-    /** 沉浸模式卡（半宽）：开关 + 沉浸子选项（恢复系统栏 / 全局沉浸） */
+    /** 沉浸模式卡（半宽）：开关（整卡可点）+ 沉浸子选项（恢复系统栏 / 全局沉浸 / policy_control / 全部关闭并恢复） */
     private LinearLayout buildImmersiveCard(final Feature f) {
         final int accent = SW_BLUE;
         LinearLayout card = swCard(20, 18);
@@ -2347,8 +2359,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         final TextView val = swText("读取中…", 16, swSub(), false);
         val.setSingleLine(true);
         bottom.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
+        View pill = null;
         if (f != null && f.toggle != null) {
-            bottom.addView(buildPill(f, accent, (state, busy) -> {
+            pill = buildPill(f, accent, (state, busy) -> {
                 if (busy) {
                     val.setText("处理中…");
                 } else if (state == ToggleState.ON) {
@@ -2358,7 +2371,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                 } else {
                     val.setText("无法读取");
                 }
-            }));
+            });
+            bottom.addView(pill);
         }
         card.addView(bottom);
 
@@ -2374,6 +2388,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             sub.setOrientation(LinearLayout.VERTICAL);
             sub.setBackground(swInsetBg());
             sub.setPadding(dp(18), dp(16), dp(18), dp(16));
+            sub.setClickable(true);   // 子面板自己消费点击：点它不会误触发整卡切换
             TextView title = swText("沉浸选项", 14, swSubDim(), true);
             title.setLetterSpacing(0.07f);
             sub.addView(title);
@@ -2427,6 +2442,26 @@ public class MainActivity extends ImmersiveBaseActivity {
             globalRow.setContentDescription("全局沉浸");
             sub.addView(globalRow);
 
+            // policy_control 当前值（只读展示，与 DisplayActivity 同一读取口径）+ 全部关闭并恢复（紧急出口）
+            String policyNow = "";
+            try {
+                policyNow = DisplayController.readPolicyControl(appCtx());
+            } catch (Throwable t) { }
+            final String policyShown = DisplayController.describePolicyControl(policyNow);
+            LinearLayout policyRow = new LinearLayout(this);
+            policyRow.setOrientation(LinearLayout.HORIZONTAL);
+            policyRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams polLp = new LinearLayout.LayoutParams(-1, -2);
+            polLp.topMargin = dp(12);
+            policyRow.setLayoutParams(polLp);
+            TextView policyText = swText("policy_control：" + policyShown, 14, swSub(), false);
+            policyText.setSingleLine(true);
+            policyText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            policyRow.addView(policyText, new LinearLayout.LayoutParams(0, -2, 1f));
+            policyRow.addView(swMiniButton("全部关闭并恢复", accent, this::confirmRestoreAllImmersive, true));
+            policyRow.setContentDescription("policy_control：" + policyShown);
+            sub.addView(policyRow);
+
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
             slp.topMargin = dp(16);
             card.addView(sub, slp);
@@ -2434,9 +2469,30 @@ public class MainActivity extends ImmersiveBaseActivity {
             card.addView(swSpacer());
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
             hlp.topMargin = dp(16);
-            card.addView(swHintBox("沉浸已关闭", "打开后这里会展开：恢复系统栏（临时退出沉浸、显示状态栏与导航栏）和全局沉浸开关（对其他 App 也隐藏系统栏，需二次确认）。"), hlp);
+            card.addView(swHintBox("沉浸已关闭", "打开后这里会展开：恢复系统栏（临时退出沉浸、显示状态栏与导航栏）、全局沉浸开关（对其他 App 也隐藏系统栏，需二次确认）、policy_control 当前值，以及「全部关闭并恢复」。"), hlp);
         }
+        bindWholeCardToggle(card, pill, "沉浸模式");
         return card;
+    }
+
+    /**
+     * 「全部关闭并恢复」二次确认：和 DisplayActivity 的「全部关闭并恢复」同一个出口
+     * （exitAllImmersive：关本 App 沉浸 + 清全局沉浸规则 + policy_control 恢复原值），
+     * 确认后执行并提示。
+     */
+    private void confirmRestoreAllImmersive() {
+        String policy = "";
+        try {
+            policy = DisplayController.readPolicyControl(appCtx());
+        } catch (Throwable t) { }
+        immersiveBuilder()
+                .setTitle("全部关闭并恢复？")
+                .setMessage("将关闭本 App 的沉浸模式与全局沉浸，并把系统 policy_control 恢复为原值。\n\n当前 policy_control："
+                        + DisplayController.describePolicyControl(policy)
+                        + "\n恢复后状态栏与导航栏会重新显示。")
+                .setPositiveButton("全部关闭并恢复", (dialog, which) -> swRestoreSystemBars())
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** 恢复系统栏：全部关闭沉浸并恢复系统栏（含全局沉浸），与 DisplayActivity 的确认与提示一致 */
@@ -3451,9 +3507,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         });
     }
 
-    /** 屏幕旋转方向：自动 / 0° / 90°（与显示调优页同一组系统设置） */
+    /** 屏幕旋转方向：自动 / 0° / 90° / 180° / 270°（与显示调优页同一组系统设置） */
     private final Options rotateOptions = new Options() {
-        private final String[] labels = {"自动", "0°", "90°"};
+        private final String[] labels = {"自动", "0°", "90°", "180°", "270°"};
 
         @Override public String[] labels() { return labels; }
 
@@ -3465,8 +3521,9 @@ public class MainActivity extends ImmersiveBaseActivity {
                     if (com.aion.assistant.display.DisplayController.isAutoRotateEnabled(ctx)) {
                         idx = 0;
                     } else {
+                        // user_rotation 0/1/2/3 → 选项 1..4（0° / 90° / 180° / 270°）
                         int rot = com.aion.assistant.display.DisplayController.readUserRotation(ctx);
-                        idx = rot == 0 ? 1 : rot == 1 ? 2 : -1; // 180°/270° 没有对应选项，不高亮
+                        idx = rot + 1;
                     }
                 } catch (Throwable t) {
                     idx = -1;
@@ -3484,8 +3541,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                 // 自动：开启自动旋转
                 com.aion.assistant.display.DisplayController.setAutoRotateEnabled(ctx, true, done);
             } else {
-                // 0° / 90°：关闭自动旋转并锁定方向（setUserRotationLocked 内部同时写两个值）
-                com.aion.assistant.display.DisplayController.setUserRotationLocked(ctx, index == 1 ? 0 : 1, done);
+                // 0° / 90° / 180° / 270°：关闭自动旋转并锁定方向（setUserRotationLocked 内部同时写两个值）
+                com.aion.assistant.display.DisplayController.setUserRotationLocked(ctx, index - 1, done);
             }
         }
     };
