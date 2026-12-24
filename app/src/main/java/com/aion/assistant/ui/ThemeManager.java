@@ -79,6 +79,29 @@ public final class ThemeManager {
             {0xFF6AA894, 0xFF477A68},
     };
 
+    // ---- 首页模块强调色（集中定义，只用于默认的「玻璃侧栏」样式）----
+    // 顺序与首页 7 个模块一致：概览 / 系统控制 / 应用管理 / 媒体与壁纸 / 快捷操作 / 任务与终端 / 设置。
+    // 全部在深色卡片底（#171A1F ~ #22262E）上对比度 ≥ 5.6:1，满足 WCAG AA。
+    // 已保存的主题偏好 0/1/2 不受影响：只有样式为 STYLE_SIDEBAR 时才读取这张表。
+    public static final int[] MODULE_ACCENTS = {
+            0xFF22D3EE, // 概览：青
+            0xFFFB923C, // 系统控制：橙
+            0xFF4ADE80, // 应用管理：绿
+            0xFFC084FC, // 媒体与壁纸：紫
+            0xFFFB7185, // 快捷操作：粉
+            0xFF2DD4BF, // 任务与终端：蓝绿
+            0xFFFACC15, // 设置：金黄
+    };
+    /** 选中态图标在实心强调色上的颜色（深色，保证清晰） */
+    public static final int ACCENT_ON_COLOR = 0xFF10141A;
+
+    /** 首页模块强调色；非侧栏样式时返回 0 表示“沿用旧配色，不引入新色”。 */
+    public static int moduleAccent(Context c, int moduleIndex) {
+        if (moduleIndex < 0 || moduleIndex >= MODULE_ACCENTS.length) return 0;
+        if (getStyle(c) != STYLE_SIDEBAR) return 0;
+        return MODULE_ACCENTS[moduleIndex];
+    }
+
     public static int getVariant(Context c) {
         return VARIANT_MIST;
     }

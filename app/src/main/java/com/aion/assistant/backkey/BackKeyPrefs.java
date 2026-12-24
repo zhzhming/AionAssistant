@@ -32,7 +32,7 @@ public final class BackKeyPrefs {
 
     // ---- v0.5.0 悬浮球增强：长按菜单的四个档位开关（保留原有 key，不删） ----
 
-    /** 悬浮球大小档位：0=小 / 1=中（默认，对应原有 64dp）/ 2=大 */
+    /** 悬浮球大小档位：0=小 / 1=中（默认，96dp）/ 2=大。档位值含义不变，像素见 BackKeyService */
     private static final String KEY_FLOAT_BALL_SIZE = "float_ball_size";
     /** 悬浮球点击行为：0=返回键（默认）/ 1=回主页(HOME) / 2=关闭悬浮球 */
     private static final String KEY_FLOAT_BALL_ACTION = "float_ball_action";
@@ -120,7 +120,7 @@ public final class BackKeyPrefs {
 
     // ---- v0.5.0 悬浮球增强：档位读写（越界值自动归位到默认档） ----
 
-    /** 悬浮球大小档位，默认「中」（SIZE_MEDIUM = 64dp，与旧版保持一致） */
+    /** 悬浮球大小档位，默认「中」（SIZE_MEDIUM，对应 96dp）；已保存的档位 0/1/2 原样保留 */
     public static int getBallSize(Context context) {
         if (context == null) {
             return SIZE_MEDIUM;

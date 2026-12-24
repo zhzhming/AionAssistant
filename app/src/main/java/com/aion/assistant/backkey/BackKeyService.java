@@ -78,10 +78,14 @@ public class BackKeyService extends Service {
     private static final CharSequence CHANNEL_NAME = "悬浮返回键";
     private static final int NOTIFICATION_ID = 20261222;
 
-    /** 悬浮球直径：默认「中」= 72dp（小=56dp / 中=72dp / 大=92dp，车载触控区不低于 56dp） */
-    private static final int BUTTON_SIZE_DP = 72;
-    private static final int SIZE_SMALL_DP = 56;
-    private static final int SIZE_LARGE_DP = 92;
+    /**
+     * 悬浮球直径：默认「中」= 96dp（小=80dp / 中=96dp / 大=120dp）。
+     * 车机 1920×1080、密度 160dpi，1dp = 1px；旧默认 72px 在实车上偏小，所以整体放大。
+     * 档位值 0/1/2 仍表示小/中/大，已保存的档位不变。
+     */
+    private static final int BUTTON_SIZE_DP = 96;
+    private static final int SIZE_SMALL_DP = 80;
+    private static final int SIZE_LARGE_DP = 120;
     /** 长按判定时间（ms）：按住超过它弹功能菜单，短按仍执行点击行为 */
     private static final long LONG_PRESS_MS = 500L;
     /** 沉浸 flags（与 ImmersiveBaseActivity 六件套一致，弹窗独立窗口需自己套） */
@@ -91,8 +95,12 @@ public class BackKeyService extends Service {
             | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
             | View.SYSTEM_UI_FLAG_FULLSCREEN
             | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
-    /** 默认纵向位置（px）：配置值 y=600 */
-    private static final int DEFAULT_Y = 600;
+    /**
+     * 首次显示时的默认纵向位置：屏幕高度的约 62% 处，即 (screen.y - size) * 62 / 100。
+     * 不再写死 y = 600（旧值在 1080 高的屏上偏上，且换分辨率就不对了）。
+     * 仅在偏好里没有保存过位置时使用；已保存位置的老用户继续用原来的位置。
+     */
+    private static final int DEFAULT_Y_PERCENT = 62;
     /** 贴右侧时离屏幕边缘的留白：8dp */
     private static final int EDGE_MARGIN_DP = 8;
     /** 球体实心语义蓝渐变（深浅桌面都醒目，不再用半透明白玻璃——浅色底上会融化看不见） */
@@ -483,7 +491,8 @@ public class BackKeyService extends Service {
         lp.gravity = Gravity.TOP | Gravity.START;
 
         Point screen = screenSize();
-        // 初始位置：优先用上次拖动后保存的位置；首次启动默认贴在「贴边方向」指定的一侧、y = 600
+        // 初始位置：优先用上次拖动后保存的位置；首次启动默认贴在「贴边方向」指定的一侧，
+        // 纵向放在屏幕高度约 62% 处（见 DEFAULT_Y_PERCENT）。
         int sizeDp = currentBallSizeDp();
         int savedX = BackKeyPrefs.getPosX(this, NO_POSITION);
         int savedY = BackKeyPrefs.getPosY(this, NO_POSITION);
@@ -491,7 +500,7 @@ public class BackKeyService extends Service {
             lp.x = BackKeyPrefs.getBallSide(this) == BackKeyPrefs.SIDE_LEFT
                     ? dp(EDGE_MARGIN_DP)
                     : Math.max(0, screen.x - size - dp(EDGE_MARGIN_DP));
-            lp.y = DEFAULT_Y;
+            lp.y = defaultY(screen.y, size);
         } else {
             lp.x = savedX;
             lp.y = savedY;
@@ -1237,6 +1246,16 @@ public class BackKeyService extends Service {
             point.set(dm.widthPixels, dm.heightPixels);
         }
         return point;
+    }
+
+    /**
+     * 首次显示时的默认纵向位置（px）：(屏幕高 - 球直径) * DEFAULT_Y_PERCENT / 100。
+     * 1080 高、96px 球时 = (1080-96)*62/100 = 610，比旧的写死值 600 略低，
+     * 落在拇指自然够到的高度；换分辨率也能按比例对齐。
+     */
+    private int defaultY(int screenHeight, int ballSizePx) {
+        int usable = Math.max(0, screenHeight - ballSizePx);
+        return Math.max(0, usable * DEFAULT_Y_PERCENT / 100);
     }
 
     /** dp → px */
