@@ -241,6 +241,11 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
 
     private void refreshAll() {
         boolean enabled = WallpaperPrefs.isEnabled(this);
+        if (enabled && !WallpaperController.isOurWallpaper(this)) {
+            // 开关已开但系统还没绑定我们的壁纸服务（概览胶囊刚开 / 系统重启掉绑）：
+            // 进页面时自动重新接管一次，不用再关一次再开一次
+            WallpaperController.applyCurrent(this);
+        }
         updatingUi = true;
         swEnabled.setChecked(enabled);
         updatingUi = false;

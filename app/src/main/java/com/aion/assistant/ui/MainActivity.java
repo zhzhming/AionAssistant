@@ -1028,6 +1028,11 @@ public class MainActivity extends ImmersiveBaseActivity {
         return row;
     }
 
+    /** 只有开关、没有独立二级页的功能：点整行等同于点胶囊，直接切换 */
+    private static boolean isToggleOnlyRow(Feature f) {
+        return f.toggle != null && ("ADB 开关".equals(f.title) || "悬浮返回键".equals(f.title));
+    }
+
     /** 单行功能：左图标块、中标题+副标题、右侧胶囊 / 并排选项 / 箭头 */
     private View buildFeatureRow(final Feature f) {
         int accent = ThemeManager.moduleAccent(this, f.module);
@@ -1050,9 +1055,10 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
 
         addRipple(row);
-        // 开关行：点整行等同于点胶囊，直接切换（不再弹说明/设置对话框）；
-        // 其余行：点标题/图标区域进入原页面；选项控件自己消费点击事件，只切换不进入
-        if (pill != null) {
+        // 开关行：只有开关、没有独立二级页的功能（ADB 开关 / 悬浮返回键）点整行 = 点胶囊，直接切换；
+        // 有二级页的开关（自动亮度 / 沉浸模式 / 车机壁纸 / 日行灯 / 文件管理）点整行仍进二级页，
+        // 只由右侧胶囊直接切换；其余行点整行进入原页面
+        if (isToggleOnlyRow(f)) {
             row.setOnClickListener(v -> pill.performClick());
         } else {
             row.setOnClickListener(v -> f.action.run());
