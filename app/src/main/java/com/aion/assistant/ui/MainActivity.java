@@ -1,20 +1,34 @@
 package com.aion.assistant.ui;
 
+import android.animation.ValueAnimator;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.View.MeasureSpec;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -25,10 +39,16 @@ import com.aion.assistant.R;
 import com.aion.assistant.backkey.BackKeyPrefs;
 import com.aion.assistant.backkey.BackKeyService;
 import com.aion.assistant.fileshare.FileShareService;
+import com.aion.assistant.fileshare.FileSharePrefs;
+import com.aion.assistant.fileshare.FileShareServer;
+import com.aion.assistant.wallpaper.WallpaperController;
+import com.aion.assistant.wallpaper.WallpaperPrefs;
 import com.aion.assistant.core.AdbController;
 import com.aion.assistant.daynight.DayNightController;
 import com.aion.assistant.daynight.LampObserverService;
+import com.aion.assistant.display.DisplayController;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -150,6 +170,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         appContext = getApplicationContext();
+        initUiScale();
         setContentView(ThemeManager.getStyle(this) == ThemeManager.STYLE_SIDEBAR
                 ? R.layout.activity_main_glass : R.layout.activity_main);
         if (savedInstanceState != null) sidebarFilter = Math.max(0, Math.min(6,
@@ -654,7 +675,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         container.removeAllViews();
         int style = ThemeManager.getStyle(this);
         if (style == ThemeManager.STYLE_SIDEBAR) {
-            buildSidebar(container);
+            buildSwiftUI(container);
         } else if (style == ThemeManager.STYLE_CARD) {
             container.setOrientation(LinearLayout.HORIZONTAL);
             addSection(container, "系统控制", sysFeatures(), 4, 4.6f);
@@ -673,257 +694,33 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
     }
 
-    /**
-     * 首页（玻璃侧栏样式）：固定左栏 + 右侧内容区 + 固定在底部的状态行。
-     * 只有左栏模块列表和右侧卡片列表各自内部可滚动，首页本身不滚动，
-     * 所以状态行永远固定在右侧栏底部，任何字号下都不会被挤出屏幕。
-     */
-    private static final int NAV_WIDTH_DP = 292;      // 左栏宽度（车机 160dpi 下 = 292px）
-    private static final int NAV_ITEM_DP = 68;       // 左栏模块项高度
-    private static final int NAV_BOTTOM_DP = 56;     // 左栏底部按钮高度（不小于 56）
-    private static final int FOOTER_DP = 40;         // 底部状态行高度（不小于 36）
-    private static final int PILL_ON_COLOR = 0xFF34C759; // 胶囊开启颜色：绿色
-    private static final int PILL_W_DP = 84;         // 胶囊开关宽度（不小于 72）
-    private static final int PILL_H_DP = 40;         // 胶囊开关高度（不小于 36）
-    // 行式布局的尺寸见 ROW_MIN_DP / ROW_MAX_DP / ROW_ICON_DP / ROW_ICON_RADIUS_DP
 
-    private void buildSidebar(LinearLayout container) {
-        container.setOrientation(LinearLayout.HORIZONTAL);
-        final boolean night = palette.night;
+    // =====================================================================================
+    //  SwiftUI 风格首页（玻璃侧栏样式）—— 视觉基准 aion-ui-redesign/swiftui-20261224/index.html
+    //  设计稿 1920×1080 @160dpi（1dp = 1px）；所有尺寸走 dp()/ts()，随 uiScale 等比缩放。
+    //  页面用权重行铺满内容区（ScrollView fillViewport 兜底，小屏可滚动不裁切）。
+    // =====================================================================================
 
-        // ---------------- 左栏 ----------------
-        LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.VERTICAL);
-        nav.setBackground(glassSurface(false));
-        nav.setPadding(dp(14), dp(20), dp(14), dp(12));
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(NAV_WIDTH_DP), -1);
-        nlp.rightMargin = dp(16);
-        container.addView(nav, nlp);
+    /** 屏幕自适应比例：min(长边/1920, 短边/1080)（按 dp 计），限制在 0.6~1.3。 */
+    private float uiScale = 1f;
+    private View adbPillDot;
 
-        TextView brand = glassText("Aion Assistant", 24, true);
-        brand.setPadding(dp(10), 0, 0, dp(4));
-        nav.addView(brand);
-        TextView caption = glassText("车机控制中心", 15, false);
-        caption.setPadding(dp(10), 0, 0, dp(18));
-        nav.addView(caption);
-        TextView moduleLabel = glassText("模块", 14, false);
-        moduleLabel.setPadding(dp(12), 0, 0, dp(8));
-        nav.addView(moduleLabel);
-
-        String[] navTitles = {"⌂  概览", "⚙  系统控制", "▤  应用管理", "♫  媒体与壁纸", "✦  快捷操作", ">_  任务与终端", "☷  设置"};
-        String[] descriptions = {"设备与系统信息，一眼掌握。", "连接、显示与系统级控制。", "管理应用安装与后台运行。",
-                "媒体状态与车机外观个性化。", "便捷访问本地文件与共享服务。", "开机自动化与高级诊断工具。", "权限、自启与助手外观偏好。"};
-        // 左栏模块列表在小窗口下可以单独滚动，但首页整体不滚动。
-        android.widget.ScrollView navScroll = new android.widget.ScrollView(this);
-        navScroll.setVerticalScrollBarEnabled(false);
-        LinearLayout navItems = new LinearLayout(this);
-        navItems.setOrientation(LinearLayout.VERTICAL);
-        navScroll.addView(navItems, new android.widget.ScrollView.LayoutParams(-1, -2));
-        nav.addView(navScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        for (int i = 0; i < navTitles.length; i++) {
-            final int idx = i;
-            boolean selected = idx == sidebarFilter;
-            // 每个模块一个水平行：彩色圆角图标块 + 模块名
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.HORIZONTAL);
-            item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setPadding(dp(10), 0, dp(8), 0);
-            int accent = ThemeManager.moduleAccent(this, idx);
-            item.addView(buildNavIcon(accent, selected, idx));
-            TextView label = glassText(navTitles[i].substring(navTitles[i].indexOf(' ') + 1).trim(), 19, selected);
-            label.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, -2, 1f);
-            llp.leftMargin = dp(14);
-            label.setLayoutParams(llp);
-            item.addView(label);
-            if (selected) {
-                item.setBackground(glassSurface(true));
-            }
-            item.setSelected(selected);
-            item.setContentDescription(navTitles[i].substring(navTitles[i].indexOf(' ') + 1).trim());
-            addRipple(item);
-            item.setOnClickListener(v -> { sidebarFilter = idx; buildSections(); refreshAdbStatus(); });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(NAV_ITEM_DP));
-            lp.bottomMargin = dp(6);
-            navItems.addView(item, lp);
-        }
-        View navLine = new View(this);
-        navLine.setBackgroundColor(night ? 0x1FFFFFFF : 0x220F253C);
-        nav.addView(navLine, new LinearLayout.LayoutParams(-1, dp(1)));
-
-        // 左栏底部：返回 / 车机主页 / 主题（主题入口从底部状态行移到这里）
-        LinearLayout navigation = new LinearLayout(this);
-        navigation.setOrientation(LinearLayout.HORIZONTAL);
-        navigation.setPadding(0, dp(10), 0, 0);
-        TextView back = glassButton("返回", this::onBackPressed);
-        TextView home = glassButton("车机主页", this::goHome);
-        TextView theme = glassButton("主题", this::showThemeDialog);
-        theme.setId(R.id.btn_theme);
-        for (TextView b : new TextView[]{back, home, theme}) {
-            b.setTextSize(17f);
-            b.setMinimumHeight(dp(NAV_BOTTOM_DP));
-            b.setMinimumWidth(dp(NAV_BOTTOM_DP));
-        }
-        navigation.addView(back, new LinearLayout.LayoutParams(0, dp(NAV_BOTTOM_DP), 1f));
-        navigation.addView(home, new LinearLayout.LayoutParams(0, dp(NAV_BOTTOM_DP), 1.15f));
-        navigation.addView(theme, new LinearLayout.LayoutParams(0, dp(NAV_BOTTOM_DP), 0.85f));
-        nav.addView(navigation);
-
-        // ---------------- 右侧栏 ----------------
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(glassSurface(false));
-        panel.setPadding(dp(28), dp(22), dp(28), dp(10));
-        container.addView(panel, new LinearLayout.LayoutParams(0, -1, 1));
-
-        String moduleName = navTitles[sidebarFilter].substring(navTitles[sidebarFilter].indexOf(' ') + 1).trim();
-        TextView crumb = glassText("控制中心  /  " + moduleName, 15, false);
-        panel.addView(crumb);
-
-        // 标题行：只保留大标题（主题按钮已移到左栏）
-        TextView heading = glassText(moduleName, 34, true);
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
-        hlp.topMargin = dp(4);
-        panel.addView(heading, hlp);
-
-        TextView lead = glassText(descriptions[sidebarFilter], 18, false);
-        lead.setPadding(0, dp(6), 0, dp(18));
-        panel.addView(lead);
-
-        View divider = new View(this);
-        divider.setBackgroundColor(night ? 0x1FFFFFFF : 0x220F253C);
-        panel.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
-
-        // 内容区：一个圆角容器装该模块的所有行（行间细分隔线，行本身不上底色）；
-        // 只有容器内部滚动，底部状态行在它外面，不会被内容挤走。
-        LinearLayout rows = new LinearLayout(this);
-        rows.setOrientation(LinearLayout.VERTICAL);
-        rows.setBackground(rowsContainerBg());
-        rows.setClipToOutline(true);
-        LinearLayout.LayoutParams rowsLp = new LinearLayout.LayoutParams(-1, 0, 1f);
-        rowsLp.topMargin = dp(16);
-        android.widget.ScrollView rowsScroll = new android.widget.ScrollView(this);
-        rowsScroll.setFillViewport(true);
-        rowsScroll.setClipToPadding(false);
-        rowsScroll.setVerticalScrollBarEnabled(false);
-        rowsScroll.addView(rows, new android.widget.ScrollView.LayoutParams(-1, -2));
-        rowsScrollView = rowsScroll;
-        panel.addView(rowsScroll, rowsLp);
-        List<Feature> sys = sysFeatures(), apps = appFeatures(), tasks = taskFeatures();
-        List<Feature> shown = new ArrayList<>();
-        // 每个模块页的内容：开关类（胶囊 / 并排选项）在前，点击进入类在后
-        if (sidebarFilter == 1) { addMatching(shown, sys, "ADB 开关", "悬浮返回键", "自动亮度", "沉浸模式", "日行灯",
-                "屏幕旋转方向", "熄屏时间", "系统工具"); }
-        if (sidebarFilter == 2) { addMatching(shown, apps, "应用管理", "本地商店", "后台管理"); }
-        if (sidebarFilter == 3) { addMatching(shown, sys, "车机壁纸", "媒体监听"); }
-        if (sidebarFilter == 4) { addMatching(shown, sys, "文件管理"); }
-        if (sidebarFilter == 5) shown.addAll(tasks);
-        if (sidebarFilter == 6) { addMatching(shown, apps, "权限管理", "自启管理"); }
-        int featureCount = shown.size();
-        if (sidebarFilter == MOD_OVERVIEW) {
-            // 概览：设备信息（只读行）+ 快捷开关（带胶囊，可直接切换）+ 更多设置
-            List<String[]> info = overviewInfo();
-            for (int i = 0; i < info.size(); i++) {
-                String[] item = info.get(i);
-                int m = MOD_OVERVIEW;
-                try { m = Integer.parseInt(item[2]); } catch (RuntimeException ignored) { }
-                rows.addView(buildInfoRow(item[0], item[1], ThemeManager.moduleAccent(this, m)));
-                if (i < info.size() - 1) addRowDivider(rows);
-                featureCount++;
-            }
-            List<Feature> quick = new ArrayList<>();
-            addMatching(quick, sys, "ADB 开关", "悬浮返回键", "日行灯", "自动亮度", "沉浸模式", "车机壁纸");
-            if (!quick.isEmpty()) {
-                rows.addView(groupHeader("快捷开关"));
-                addRowGroup(rows, quick);
-                featureCount += quick.size();
-            }
-            List<Feature> more = new ArrayList<>();
-            addMatching(more, sys, "系统信息");
-            if (!more.isEmpty()) {
-                rows.addView(groupHeader("更多设置"));
-                addRowGroup(rows, more);
-                featureCount += more.size();
-            }
-        } else {
-            addListRows(rows, shown, sidebarFilter);
-        }
-        // 页面重建后异步读取所有胶囊 / 选项的真实状态（不阻塞主线程）
-        refreshAllPills(rows);
-        stretchRows(rows);
-
-        // ---------------- 底部状态行 ----------------
-        // 固定高度，只有左右两段纯文字，没有任何按钮，所以不会被挤到宽度 0。
-        View footerLine = new View(this);
-        footerLine.setBackgroundColor(night ? 0x1FFFFFFF : 0x220F253C);
-        panel.addView(footerLine, new LinearLayout.LayoutParams(-1, dp(1)));
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setGravity(Gravity.CENTER_VERTICAL);
-        footer.setMinimumHeight(dp(FOOTER_DP));
-        TextView summary = glassText(featureCount + " 项功能 · " + com.aion.assistant.BuildConfig.VERSION_NAME, 17, false);
-        // 文字超长时省略而不是把右边的文字挤没
-        summary.setSingleLine(true);
-        summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        footer.addView(summary, new LinearLayout.LayoutParams(0, -2, 1f));
-        // 右侧 ADB 状态：纯文字（不是按钮），固定最小宽度，保证可见
-        tvHeaderStatus = glassText("ADB · 读取中", 17, false);
-        tvHeaderStatus.setSingleLine(true);
-        tvHeaderStatus.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        tvHeaderStatus.setPadding(dp(16), 0, 0, 0);
-        tvHeaderStatus.setMinimumWidth(dp(140));
-        tvHeaderStatus.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        footer.addView(tvHeaderStatus, new LinearLayout.LayoutParams(-2, dp(FOOTER_DP)));
-        panel.addView(footer);
+    private void initUiScale() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        float density = dm.density <= 0 ? 1f : dm.density;
+        int shortSide = Math.min(dm.widthPixels, dm.heightPixels);
+        int longSide = Math.max(dm.widthPixels, dm.heightPixels);
+        float s = Math.min(longSide / (1920f * density), shortSide / (1080f * density));
+        uiScale = Math.max(0.6f, Math.min(1.3f, s));
     }
 
-    /** 左栏模块图标：选中时实心强调色底 + 深色图标；未选中时同色半透明底 + 强调色图标。 */
-    private View buildNavIcon(int accent, boolean selected, int moduleIndex) {
-        FrameLayout tile = new FrameLayout(this);
-        int size = dp(38);
-        tile.setLayoutParams(new LinearLayout.LayoutParams(size, size));
-        if (accent == 0) accent = palette.accent; // 非侧栏样式兜底（理论上到不了这里）
-        GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(dp(11));
-        if (selected) {
-            gd.setColor(accent);
-        } else {
-            gd.setColor((accent & 0x00FFFFFF) | 0x3D000000); // 约 24% 不透明度
-            gd.setStroke(Math.max(1, dp(1)), (accent & 0x00FFFFFF) | 0x80000000);
-        }
-        tile.setBackground(gd);
-        ImageView iv = new ImageView(this);
-        int glyph = Math.round(size * 0.56f);
-        FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(glyph, glyph);
-        glp.gravity = Gravity.CENTER;
-        iv.setLayoutParams(glp);
-        iv.setImageResource(navModuleGlyph(moduleIndex));
-        iv.setColorFilter(selected ? ThemeManager.ACCENT_ON_COLOR : accent);
-        tile.addView(iv);
-        return tile;
+    /** 字号缩放：sp → px，同时乘 uiScale（setTextSize(sp) 不经过 dp）。 */
+    private void ts(TextView tv, float sp) {
+        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
+                sp * getResources().getDisplayMetrics().scaledDensity * uiScale);
     }
 
-    /** 模块图标下标 → 图标资源：复用项目现有的线条矢量图，不新增资源文件。 */
-    private static int navModuleGlyph(int moduleIndex) {
-        switch (moduleIndex) {
-            case MOD_OVERVIEW: return R.drawable.ic_info;
-            case MOD_SYSTEM: return R.drawable.ic_tools;
-            case MOD_APPS: return R.drawable.ic_apps;
-            case MOD_MEDIA: return R.drawable.ic_media;
-            case MOD_QUICK: return R.drawable.ic_files;
-            case MOD_TASKS: return R.drawable.ic_shell;
-            case MOD_SETTINGS:
-            default: return R.drawable.ic_perms;
-        }
-    }
-
-    private void addMatching(List<Feature> target, List<Feature> source, String... titles) {
-        for (String title : titles) {
-            for (Feature f : source) if (f.title.equals(title)) { target.add(f); break; }
-        }
-    }
-
-    /** 有固定选项的功能（并排选项控件）：例如屏幕旋转方向、熄屏时间。 */
+    /** 有固定选项的功能（并排选项控件）：例如屏幕旋转方向、熄屏时间、外观昼夜模式。 */
     private interface Options {
         /** 选项文字，下标即选项序号 */
         String[] labels();
@@ -939,170 +736,696 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
     }
 
-    // 行式布局尺寸（车机 160dpi，1dp = 1px）
-    private static final int ROW_MIN_DP = 104;          // 行最小高度（96~120 区间）
-    private static final int ROW_MAX_DP = 120;          // 行最大高度（行少时拉伸上限）
-    private static final int ROW_ICON_DP = 48;          // 图标块边长（40~48）
-    private static final int ROW_ICON_RADIUS_DP = 12;   // 图标块圆角
-    private static final int ROW_TEXT_LEFT_DP = 18;     // 图标与文字间距
-
-    /**
-     * 模块页的行列表：开关类（胶囊 / 并排选项）排在前面，点击进入类排在后面。
-     * 两组都用小标题分隔；只有一组时不显示标题。
-     */
-    private void addListRows(LinearLayout list, List<Feature> features, int module) {
-        List<Feature> switches = new ArrayList<>(), links = new ArrayList<>();
-        for (Feature f : features) ((f.toggle != null || f.options != null) ? switches : links).add(f);
-        boolean twoGroups = !switches.isEmpty() && !links.isEmpty();
-        if (!switches.isEmpty()) {
-            if (twoGroups) list.addView(groupHeader("直接开关"));
-            addRowGroup(list, switches);
-        }
-        if (!links.isEmpty()) {
-            if (twoGroups) list.addView(groupHeader("更多设置"));
-            addRowGroup(list, links);
+    /** 模块图标下标 → 图标资源：复用项目现有的线条矢量图，不新增资源文件。 */
+    private static int navModuleGlyph(int moduleIndex) {
+        switch (moduleIndex) {
+            case MOD_OVERVIEW: return R.drawable.ic_info;
+            case MOD_SYSTEM: return R.drawable.ic_tools;
+            case MOD_APPS: return R.drawable.ic_apps;
+            case MOD_MEDIA: return R.drawable.ic_wallpaper;
+            case MOD_QUICK: return R.drawable.ic_files;
+            case MOD_TASKS: return R.drawable.ic_shell;
+            case MOD_SETTINGS:
+            default: return R.drawable.ic_perms;
         }
     }
 
-    /** 分组小标题：做成容器内的一条浅色分隔带 */
-    private TextView groupHeader(String text) {
-        TextView tv = glassText(text, 15, true);
-        tv.setTextColor(palette.sub);
-        tv.setLetterSpacing(0.08f);
-        tv.setPadding(dp(20), dp(11), dp(20), dp(11));
-        tv.setBackgroundColor(palette.night ? 0x0FFFFFFF : 0x0A000000);
-        tv.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+    // ---- 原型色板 ----
+    private static final int SW_BLUE = 0xFF0A84FF;
+    private static final int SW_GREEN = 0xFF30D158;
+    private static final int SW_ORANGE = 0xFFFF9F0A;
+    private static final int SW_YELLOW = 0xFFFFD60A;
+    private static final int SW_PURPLE = 0xFFBF5AF2;
+    private static final int SW_PINK = 0xFFFF375F;
+    private static final int SW_TEAL = 0xFF40C8E0;
+    private static final int SW_INDIGO = 0xFF5E5CE6;
+    private static final int SW_GRAY = 0xFF8E8E93;
+
+    private static final int[] SW_MODULE_COLORS = {SW_BLUE, SW_ORANGE, SW_GREEN, SW_PURPLE, SW_PINK, SW_TEAL, SW_YELLOW};
+    private static final String[] SW_MODULE_NAMES = {"概览", "系统控制", "应用管理", "媒体与壁纸", "快捷操作", "任务与终端", "设置"};
+    private static final String[] SW_MODULE_DESCS = {
+            "设备与系统信息，一眼掌握。",
+            "开关类功能直接在这里切换，子选项就地展开。",
+            "安装、卸载与管理车机应用。",
+            "更换桌面壁纸与主题背景。",
+            "局域网内网页浏览 / 传文件（PIN 保护）。",
+            "开机任务与系统 Shell 终端。",
+            "权限、自启与外观。"};
+
+    /** 各功能图标块的颜色（原型逐个指定），找不到时回退到模块色 */
+    private static final java.util.Map<String, Integer> SW_FEATURE_COLORS = new java.util.HashMap<>();
+    static {
+        SW_FEATURE_COLORS.put("日行灯", SW_ORANGE);
+        SW_FEATURE_COLORS.put("自动亮度", SW_YELLOW);
+        SW_FEATURE_COLORS.put("沉浸模式", SW_BLUE);
+        SW_FEATURE_COLORS.put("车机壁纸", SW_PURPLE);
+        SW_FEATURE_COLORS.put("文件管理", SW_PINK);
+        SW_FEATURE_COLORS.put("ADB 开关", SW_BLUE);
+        SW_FEATURE_COLORS.put("悬浮返回键", SW_ORANGE);
+        SW_FEATURE_COLORS.put("权限与自启", SW_GRAY);
+        SW_FEATURE_COLORS.put("系统信息", SW_TEAL);
+        SW_FEATURE_COLORS.put("显示调优", SW_ORANGE);
+        SW_FEATURE_COLORS.put("系统工具", SW_ORANGE);
+        SW_FEATURE_COLORS.put("屏幕旋转方向", SW_TEAL);
+        SW_FEATURE_COLORS.put("熄屏时间", SW_INDIGO);
+        SW_FEATURE_COLORS.put("媒体监听", SW_TEAL);
+        SW_FEATURE_COLORS.put("昼夜跟随", SW_GRAY);
+        SW_FEATURE_COLORS.put("应用管理", SW_GREEN);
+        SW_FEATURE_COLORS.put("本地商店", SW_ORANGE);
+        SW_FEATURE_COLORS.put("后台管理", SW_PINK);
+        SW_FEATURE_COLORS.put("开机任务", SW_ORANGE);
+        SW_FEATURE_COLORS.put("Shell 终端", SW_TEAL);
+        SW_FEATURE_COLORS.put("权限管理", SW_YELLOW);
+        SW_FEATURE_COLORS.put("自启管理", SW_GREEN);
+        SW_FEATURE_COLORS.put("外观", SW_PURPLE);
+        SW_FEATURE_COLORS.put("Aion Assistant", SW_BLUE);
+        SW_FEATURE_COLORS.put("开源与致谢", SW_GRAY);
+        SW_FEATURE_COLORS.put("恢复系统栏", SW_TEAL);
+        SW_FEATURE_COLORS.put("全局沉浸", SW_BLUE);
+    }
+
+    private int swColor(String title, int module) {
+        Integer c = SW_FEATURE_COLORS.get(title);
+        if (c != null) return c;
+        return SW_MODULE_COLORS[Math.max(0, Math.min(6, module))];
+    }
+
+    // ---- 语义色（夜间沿用原型，白天用等价浅色）----
+    private boolean swNight() { return palette != null && palette.night; }
+    private int swText() { return swNight() ? 0xFFFFFFFF : palette.text; }
+    private int swSub() { return swNight() ? 0x99EBEBF5 : palette.sub; }
+    private int swSubDim() { return swNight() ? 0x73EBEBF5 : ((palette.sub & 0x00FFFFFF) | 0x99000000); }
+    private int swLine() { return swNight() ? 0x12FFFFFF : 0x14000000; }
+    private int swStroke() { return swNight() ? 0x16FFFFFF : 0x66FFFFFF; }
+
+    /** 卡片材质：圆角 26dp、1px 白 8.5% 描边、顶部内高光（夜间 rgba(28,28,30,.62)）。 */
+    private GradientDrawable swCardBg() {
+        int top, bottom;
+        if (swNight()) {
+            bottom = 0x9E1C1C1E;   // rgba(28,28,30,.62)
+            top = 0xA82A2A2E;      // 顶部内高光
+        } else {
+            bottom = 0xD9FFFFFF;
+            top = 0xF4FFFFFF;
+        }
+        GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{top, bottom});
+        gd.setCornerRadius(dp(26));
+        gd.setStroke(Math.max(1, dp(1)), swStroke());
+        return gd;
+    }
+
+    /** 内嵌小面板：圆角 18dp，夜间 rgba(118,118,128,.16)。 */
+    private GradientDrawable swInsetBg() {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setCornerRadius(dp(18));
+        gd.setColor(swNight() ? 0x29767680 : 0x1A767680);
+        gd.setStroke(Math.max(1, dp(1)), swNight() ? 0x0DFFFFFF : 0x14000000);
+        return gd;
+    }
+
+    private GradientDrawable swRound(int color, float radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(color);
+        gd.setCornerRadius(dp(radiusDp));
+        return gd;
+    }
+
+    private TextView swText(String text, float sp, int color, boolean bold) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        ts(tv, sp);
+        tv.setTextColor(color);
+        if (bold) tv.setTypeface(null, Typeface.BOLD);
         return tv;
     }
 
-    /** 一组行：行与行之间用细分隔线，最后一行后面不加；行后可能有“展开行” */
-    private void addRowGroup(LinearLayout list, List<Feature> features) {
-        for (int i = 0; i < features.size(); i++) {
-            list.addView(buildFeatureRow(features.get(i)));
-            addExpandedRows(list, features.get(i));
-            if (i < features.size() - 1) addRowDivider(list);
-        }
+    /** 卡片容器：材质背景 + 统一内边距（原型 .card）。 */
+    private LinearLayout swCard(int padH, int padV) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(swCardBg());
+        card.setPadding(dp(padH), dp(padV), dp(padH), dp(padV));
+        card.setClipToOutline(true);
+        return card;
     }
 
-    /** 细分隔线：从标题左侧对齐，浅色细线 */
-    private void addRowDivider(LinearLayout list) {
-        View d = new View(this);
-        d.setBackgroundColor(palette.night ? 0x14FFFFFF : 0x12000000);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
-        lp.leftMargin = dp(20 + ROW_ICON_DP + ROW_TEXT_LEFT_DP);
-        list.addView(d, lp);
+    /** 图标块：圆角 14/12/20dp，20% 色底 + 原色图标；solid=true 时实心 + 白色图标。 */
+    private FrameLayout swTile(int iconRes, int color, int sizeDp, float radiusDp, boolean solid) {
+        FrameLayout tile = new FrameLayout(this);
+        int size = dp(sizeDp);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setCornerRadius(dp(radiusDp));
+        gd.setColor(solid ? color : ((color & 0x00FFFFFF) | 0x33000000));
+        tile.setBackground(gd);
+        ImageView iv = new ImageView(this);
+        int glyph = Math.round(size * 0.52f);
+        iv.setLayoutParams(new FrameLayout.LayoutParams(glyph, glyph, Gravity.CENTER));
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(solid ? 0xFFFFFFFF : color);
+        tile.addView(iv);
+        return tile;
     }
 
-    /** 行的公共外壳：彩色圆角图标块 + 标题/副标题 + 右侧控件 */
-    private LinearLayout rowShell(int iconRes, int accent, String title, String desc) {
+    /** 渐变图标块（品牌块 / 设备卡大图标）：蓝 → 靛渐变 + 白色线条车图标。 */
+    private FrameLayout swCarTile(int sizeDp, float radiusDp, float glyphDp) {
+        FrameLayout tile = new FrameLayout(this);
+        GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF4DA3FF, 0xFF0A84FF, 0xFF5E5CE6});
+        gd.setCornerRadius(dp(radiusDp));
+        tile.setBackground(gd);
+        SwGlyph glyph = new SwGlyph(this, SwGlyph.CAR, 0xFFFFFFFF, dp(1));
+        tile.addView(glyph, new FrameLayout.LayoutParams(dp(glyphDp), dp(glyphDp), Gravity.CENTER));
+        return tile;
+    }
+
+    private LinearLayout swRow(float weight, int gapBottomDp) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(20), dp(12), dp(20), dp(12));
-        row.setMinimumHeight(dp(ROW_MIN_DP));
-        row.setTag("row");
-
-        row.addView(buildRowIcon(iconRes, accent));
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(ROW_TEXT_LEFT_DP);
-        texts.setLayoutParams(tlp);
-        TextView tvTitle = new TextView(this);
-        tvTitle.setText(title);
-        tvTitle.setTextSize(22f);
-        tvTitle.setTypeface(null, Typeface.BOLD);
-        tvTitle.setTextColor(palette.text);
-        tvTitle.setSingleLine(true);
-        tvTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        texts.addView(tvTitle);
-        TextView tvDesc = new TextView(this);
-        tvDesc.setText(desc);
-        tvDesc.setTextSize(15f);
-        tvDesc.setTextColor(palette.sub);
-        tvDesc.setSingleLine(true);
-        tvDesc.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        texts.addView(tvDesc);
-        row.addView(texts);
+        row.setBaselineAligned(false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, weight);
+        lp.bottomMargin = dp(gapBottomDp);
+        row.setLayoutParams(lp);
         return row;
     }
 
-    /** 只有开关、没有独立二级页的功能：点整行等同于点胶囊，直接切换 */
-    private static boolean isToggleOnlyRow(Feature f) {
-        return f.toggle != null && ("ADB 开关".equals(f.title) || "悬浮返回键".equals(f.title));
+    private void swCell(LinearLayout row, View child, float weight, int gapRightDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, weight);
+        lp.rightMargin = dp(gapRightDp);
+        row.addView(child, lp);
     }
 
-    /** 单行功能：左图标块、中标题+副标题、右侧胶囊 / 并排选项 / 箭头 */
-    private View buildFeatureRow(final Feature f) {
-        int accent = ThemeManager.moduleAccent(this, f.module);
-        LinearLayout row = rowShell(f.iconRes, accent, f.title, f.desc);
+    /** 区块小标题（车机状态 / 更多 / 最近使用 / 常用命令） */
+    private TextView swSectionHead(String text) {
+        TextView tv = swText(text, 14, swSubDim(), true);
+        tv.setLetterSpacing(0.09f);
+        tv.setPadding(dp(8), dp(4), dp(8), dp(10));
+        return tv;
+    }
 
-        final View pill = f.toggle != null ? buildPill(f, accent) : null;
-        if (pill != null) {
-            row.addView(pill);
-        } else if (f.options != null) {
-            row.addView(buildSegmented(f, accent));
-        } else {
-            // 需要进入页面的：右侧箭头，固定宽度，不会被挤掉
-            TextView arrow = new TextView(this);
-            arrow.setText("›");
-            arrow.setTextSize(30f);
-            arrow.setTextColor(palette.sub);
-            arrow.setGravity(Gravity.CENTER);
-            arrow.setContentDescription("进入" + f.title);
-            row.addView(arrow, new LinearLayout.LayoutParams(dp(44), dp(44)));
+    private View swDivider(int leftMarginDp) {
+        View d = new View(this);
+        d.setBackgroundColor(swLine());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
+        lp.leftMargin = dp(leftMarginDp);
+        d.setLayoutParams(lp);
+        return d;
+    }
+
+    private TextView swChip(String text, boolean blue) {
+        TextView chip = swText(text, 15, blue ? (swNight() ? 0xFF6CB6FF : SW_BLUE) : swSub(), false);
+        chip.setGravity(Gravity.CENTER);
+        chip.setSingleLine(true);
+        chip.setPadding(dp(14), 0, dp(14), 0);
+        chip.setBackground(swRound(blue ? (swNight() ? 0x3D0A84FF : 0x260A84FF) : (swNight() ? 0x3D767680 : 0x1F767680), 17));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(34));
+        lp.leftMargin = dp(8);
+        chip.setLayoutParams(lp);
+        return chip;
+    }
+
+    private TextView swMiniButton(String text, int accent, final Runnable onClick, boolean gray) {
+        TextView btn = swText(text, 15, gray ? swText() : (swNight() ? 0xFF6CB6FF : SW_BLUE), true);
+        btn.setGravity(Gravity.CENTER);
+        btn.setSingleLine(true);
+        btn.setPadding(dp(13), 0, dp(13), 0);
+        btn.setBackground(swRound(gray ? (swNight() ? 0x47767680 : 0x1F767680)
+                : (swNight() ? 0x380A84FF : 0x260A84FF), 10));
+        btn.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(34)));
+        addRipple(btn);
+        btn.setOnClickListener(v -> onClick.run());
+        return btn;
+    }
+
+    // ---- 自绘线条图标：车 / 主页 / 调色板（项目没有对应矢量资源，避免新增资源文件）----
+    private static class SwGlyph extends View {
+        static final int CAR = 0, HOME = 1, PALETTE = 2;
+        private final int kind;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float unit;
+
+        SwGlyph(Context c, int kind, int color, float unit) {
+            super(c);
+            this.kind = kind;
+            this.unit = unit;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
         }
 
-        addRipple(row);
-        // 开关行：只有开关、没有独立二级页的功能（ADB 开关 / 悬浮返回键）点整行 = 点胶囊，直接切换；
-        // 有二级页的开关（自动亮度 / 沉浸模式 / 车机壁纸 / 日行灯 / 文件管理）点整行仍进二级页，
-        // 只由右侧胶囊直接切换；其余行点整行进入原页面
-        if (isToggleOnlyRow(f)) {
-            row.setOnClickListener(v -> pill.performClick());
-        } else {
-            row.setOnClickListener(v -> f.action.run());
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float s = Math.min(w, h) / 24f;
+            canvas.save();
+            canvas.translate((w - 24f * s) / 2f, (h - 24f * s) / 2f);
+            canvas.scale(s, s);
+            paint.setStrokeWidth(1.8f);
+            Path p = new Path();
+            if (kind == CAR) {
+                p.moveTo(5f, 11f);
+                p.lineTo(6.6f, 6.8f);
+                p.quadTo(7.0f, 5.5f, 8.5f, 5.5f);
+                p.lineTo(15.5f, 5.5f);
+                p.quadTo(17.0f, 5.5f, 17.4f, 6.8f);
+                p.lineTo(19f, 11f);
+                canvas.drawPath(p, paint);
+                canvas.drawRoundRect(new RectF(3f, 11f, 21f, 17f), 2f, 2f, paint);
+                canvas.drawCircle(7f, 17.5f, 1.6f, paint);
+                canvas.drawCircle(17f, 17.5f, 1.6f, paint);
+            } else if (kind == HOME) {
+                p.moveTo(4f, 11f);
+                p.lineTo(12f, 4f);
+                p.lineTo(20f, 11f);
+                canvas.drawPath(p, paint);
+                p.reset();
+                p.moveTo(6.5f, 10f);
+                p.lineTo(6.5f, 19.5f);
+                p.lineTo(17.5f, 19.5f);
+                p.lineTo(17.5f, 10f);
+                canvas.drawPath(p, paint);
+                p.reset();
+                p.moveTo(10f, 19.5f);
+                p.lineTo(10f, 14.5f);
+                p.lineTo(14f, 14.5f);
+                p.lineTo(14f, 19.5f);
+                canvas.drawPath(p, paint);
+            } else {
+                canvas.drawCircle(12f, 12f, 8.6f, paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(8.6f, 10.4f, 1.15f, paint);
+                canvas.drawCircle(12f, 8.4f, 1.15f, paint);
+                canvas.drawCircle(15.4f, 10.4f, 1.15f, paint);
+                canvas.drawCircle(12f, 15.2f, 1.15f, paint);
+                paint.setStyle(Paint.Style.STROKE);
+            }
+            canvas.restore();
+            if (unit <= 0) return;
         }
-        return row;
     }
 
-    /** 只读信息行（概览页的设备信息）：标题是值，副标题是名称，没有右侧控件 */
-    private View buildInfoRow(String label, String value, int accent) {
-        LinearLayout row = rowShell(R.drawable.ic_info, accent, value, label);
-        row.setClickable(false);
-        row.setFocusable(false);
-        row.setContentDescription(label + "：" + value);
-        return row;
+    /** 自绘 iOS 开关：62×36dp，开 #30D158 / 关 半透明灰，白钮 30dp（原型 .sw）。 */
+    private static class SwSwitch extends View {
+        interface OnChange { void onChanged(boolean checked); }
+
+        private boolean checked;
+        private float pos;
+        private String label;      // 非空时显示文字（处理中 / 无法读取），不画白钮
+        private OnChange listener;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float unit;
+        private ValueAnimator animator;
+
+        SwSwitch(Context c, float unit) {
+            super(c);
+            this.unit = unit;
+            setClickable(true);
+            setFocusable(true);
+        }
+
+        void setOnChange(OnChange l) { listener = l; }
+
+        /** 仅改变外观，不触发回调 */
+        void setChecked(boolean c) {
+            checked = c;
+            if (animator != null) { animator.cancel(); animator = null; }
+            float target = c ? 1f : 0f;
+            if (isAttachedToWindow()) {
+                animator = ValueAnimator.ofFloat(pos, target);
+                animator.setDuration(180);
+                animator.addUpdateListener(a -> { pos = (float) a.getAnimatedValue(); invalidate(); });
+                animator.start();
+            } else {
+                pos = target;
+                invalidate();
+            }
+        }
+
+        boolean isChecked() { return checked; }
+
+        void setLabel(String text) { label = text; invalidate(); }
+
+        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            setMeasuredDimension(Math.round(62 * unit), Math.round(36 * unit));
+        }
+
+        @Override public boolean performClick() {
+            boolean handled = super.performClick();
+            if (label == null) {
+                checked = !checked;
+                setChecked(checked);
+                if (listener != null) listener.onChanged(checked);
+            }
+            return handled;
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            float trackW = Math.min(w, 62 * unit), trackH = Math.min(h, 36 * unit);
+            float left = (w - trackW) / 2f, top = (h - trackH) / 2f;
+            RectF track = new RectF(left, top, left + trackW, top + trackH);
+            if (label != null) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0x61787880);
+                canvas.drawRoundRect(track, trackH / 2f, trackH / 2f, paint);
+                paint.setColor(0xFFFFFFFF);
+                paint.setTextSize(trackH * 0.34f);
+                paint.setTextAlign(Paint.Align.CENTER);
+                Paint.FontMetrics fm = paint.getFontMetrics();
+                float baseY = top + trackH / 2f - (fm.ascent + fm.descent) / 2f;
+                canvas.drawText(label, left + trackW / 2f, baseY, paint);
+                paint.setTextAlign(Paint.Align.LEFT);
+                return;
+            }
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(androidx.core.graphics.ColorUtils.blendARGB(0x61787880, 0xFF30D158, pos));
+            canvas.drawRoundRect(track, trackH / 2f, trackH / 2f, paint);
+            float r = 15 * unit;
+            float cx = left + trackH / 2f + pos * (trackW - trackH);
+            float cy = top + trackH / 2f;
+            paint.setColor(0x33000000);
+            canvas.drawCircle(cx, cy + unit, r, paint);
+            paint.setColor(0xFFFFFFFF);
+            canvas.drawCircle(cx, cy, r, paint);
+        }
+    }
+
+    /** 自绘滑条：10dp 轨道 + 28dp 白色圆钮（原型 .slider），拖动回调进度，松手回调结束。 */
+    private static class SwSlider extends View {
+        interface Listener {
+            void onProgress(int progress, boolean fromUser);
+            void onStop(int progress);
+        }
+
+        private int max = 100;
+        private int progress = 0;
+        private Listener listener;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float unit;
+        private final int accent;
+        private final int trackColor;
+
+        SwSlider(Context c, float unit, int accent, int trackColor) {
+            super(c);
+            this.unit = unit;
+            this.accent = accent;
+            this.trackColor = trackColor;
+            setClickable(true);
+            setFocusable(true);
+        }
+
+        void setMax(int m) { max = Math.max(1, m); }
+        void setProgress(int p) { progress = Math.max(0, Math.min(max, p)); invalidate(); }
+        int getProgress() { return progress; }
+        void setListener(Listener l) { listener = l; }
+
+        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int w = MeasureSpec.getSize(widthMeasureSpec);
+            if (w <= 0) w = Math.round(300 * unit);
+            setMeasuredDimension(w, Math.round(28 * unit));
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            float pad = 14 * unit;
+            float trackH = 10 * unit;
+            float cy = h / 2f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(trackColor);
+            canvas.drawRoundRect(new RectF(pad, cy - trackH / 2f, w - pad, cy + trackH / 2f),
+                    trackH / 2f, trackH / 2f, paint);
+            float frac = max <= 0 ? 0f : Math.max(0f, Math.min(1f, progress / (float) max));
+            float x = pad + frac * Math.max(1f, w - 2 * pad);
+            paint.setColor(accent);
+            if (x > pad + trackH / 2f) {
+                canvas.drawRoundRect(new RectF(pad, cy - trackH / 2f, x, cy + trackH / 2f),
+                        trackH / 2f, trackH / 2f, paint);
+            }
+            paint.setColor(0x33000000);
+            canvas.drawCircle(x, cy + unit, pad, paint);
+            paint.setColor(0xFFFFFFFF);
+            canvas.drawCircle(x, cy, pad, paint);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                float pad = 14 * unit;
+                float span = Math.max(1f, getWidth() - 2 * pad);
+                float frac = Math.max(0f, Math.min(1f, (e.getX() - pad) / span));
+                int p = Math.round(frac * max);
+                if (action == MotionEvent.ACTION_DOWN && getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                if (p != progress) {
+                    progress = p;
+                    invalidate();
+                    if (listener != null) listener.onProgress(p, true);
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                if (listener != null) listener.onStop(progress);
+                return true;
+            }
+            return super.onTouchEvent(e);
+        }
+    }
+
+    /** 首页（玻璃侧栏样式）：292dp 左栏 + 右侧标题/ADB 胶囊 + 权重铺满的页面。 */
+    private void buildSwiftUI(LinearLayout container) {
+        container.setOrientation(LinearLayout.HORIZONTAL);
+        container.setBaselineAligned(false);
+        container.setPadding(dp(22), dp(22), dp(22), dp(22));
+
+        // ---------------- 左栏 ----------------
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable navBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                swNight() ? new int[]{0xA61F1F24, 0x9918181C} : new int[]{0xE6FFFFFF, 0xD9F1F4F8});
+        navBg.setCornerRadius(dp(30));
+        navBg.setStroke(Math.max(1, dp(1)), swStroke());
+        nav.setBackground(navBg);
+        nav.setClipToOutline(true);
+        nav.setPadding(dp(16), dp(20), dp(16), dp(16));
+        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(dp(292), -1);
+        navLp.rightMargin = dp(22);
+        container.addView(nav, navLp);
+
+        // 品牌块：渐变圆角车图标 + Aion Assistant / 车机控制中心
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.HORIZONTAL);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        brand.setPadding(dp(6), 0, dp(6), dp(18));
+        brand.addView(swCarTile(52, 14, 30), new LinearLayout.LayoutParams(dp(52), dp(52)));
+        LinearLayout brandTexts = new LinearLayout(this);
+        brandTexts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        btLp.leftMargin = dp(13);
+        brandTexts.setLayoutParams(btLp);
+        brandTexts.addView(swText("Aion Assistant", 21, swText(), true));
+        TextView brandSub = swText("车机控制中心", 14, swSub(), false);
+        brandSub.setPadding(0, dp(2), 0, 0);
+        brandTexts.addView(brandSub);
+        brand.addView(brandTexts);
+        nav.addView(brand);
+
+        TextView moduleLabel = swText("模块", 13, swSubDim(), true);
+        moduleLabel.setLetterSpacing(0.09f);
+        moduleLabel.setPadding(dp(12), dp(4), dp(12), dp(8));
+        nav.addView(moduleLabel);
+
+        // 7 个模块项（小屏时这一段可单独滚动）
+        ScrollView navScroll = new ScrollView(this);
+        navScroll.setVerticalScrollBarEnabled(false);
+        navScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout navItems = new LinearLayout(this);
+        navItems.setOrientation(LinearLayout.VERTICAL);
+        navScroll.addView(navItems, new ScrollView.LayoutParams(-1, -2));
+        for (int i = 0; i < SW_MODULE_NAMES.length; i++) {
+            final int idx = i;
+            final boolean selected = idx == sidebarFilter;
+            int accent = SW_MODULE_COLORS[idx];
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setPadding(dp(12), 0, dp(12), 0);
+            if (selected) {
+                GradientDrawable sel = new GradientDrawable();
+                sel.setCornerRadius(dp(16));
+                sel.setColor(swNight() ? 0x1CFFFFFF : 0x14000000);
+                sel.setStroke(Math.max(1, dp(1)), swNight() ? 0x12FFFFFF : 0x14000000);
+                item.setBackground(sel);
+            }
+            FrameLayout tile = new FrameLayout(this);
+            GradientDrawable tg = new GradientDrawable();
+            tg.setCornerRadius(dp(11));
+            tg.setColor(selected ? accent : ((accent & 0x00FFFFFF) | 0x33000000));
+            tile.setBackground(tg);
+            ImageView iv = new ImageView(this);
+            iv.setLayoutParams(new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+            iv.setImageResource(navModuleGlyph(idx));
+            iv.setColorFilter(selected ? 0xFFFFFFFF : accent);
+            tile.addView(iv);
+            item.addView(tile, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            TextView label = swText(SW_MODULE_NAMES[i], 20,
+                    selected ? swText() : (swNight() ? 0xDCEBEBF5 : palette.text), selected);
+            label.setGravity(Gravity.CENTER_VERTICAL);
+            label.setSingleLine(true);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, -2, 1f);
+            llp.leftMargin = dp(13);
+            label.setLayoutParams(llp);
+            item.addView(label);
+            if (selected) {
+                TextView chev = swText("›", 26, swSub(), false);
+                chev.setGravity(Gravity.CENTER);
+                item.addView(chev);
+            }
+            item.setContentDescription(SW_MODULE_NAMES[i] + (selected ? "，当前页面" : ""));
+            addRipple(item);
+            item.setOnClickListener(v -> { sidebarFilter = idx; buildSections(); refreshAdbStatus(); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(62));
+            lp.bottomMargin = dp(4);
+            navItems.addView(item, lp);
+        }
+        nav.addView(navScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // 底部 3 个按钮：返回 / 车机主页 / 主题
+        LinearLayout navBtns = new LinearLayout(this);
+        navBtns.setOrientation(LinearLayout.HORIZONTAL);
+        navBtns.setPadding(dp(2), dp(10), dp(2), dp(10));
+        navBtns.addView(swNavButton("返回", R.drawable.ic_back, -1, this::onBackPressed, 1f));
+        navBtns.addView(swNavButton("车机主页", 0, SwGlyph.HOME, this::goHome, 1.15f));
+        LinearLayout themeBtn = swNavButton("主题", 0, SwGlyph.PALETTE, this::showThemeDialog, 0.85f);
+        themeBtn.setId(R.id.btn_theme);
+        navBtns.addView(themeBtn);
+        nav.addView(navBtns);
+
+        int featureCount = sysFeatures().size() + appFeatures().size() + taskFeatures().size();
+        TextView ver = swText("v" + com.aion.assistant.BuildConfig.VERSION_NAME + " · " + featureCount + " 项功能",
+                13, swSubDim(), false);
+        ver.setGravity(Gravity.CENTER);
+        ver.setPadding(0, dp(4), 0, 0);
+        nav.addView(ver);
+
+        // ---------------- 右侧 ----------------
+        LinearLayout main = new LinearLayout(this);
+        main.setOrientation(LinearLayout.VERTICAL);
+        container.addView(main, new LinearLayout.LayoutParams(0, -1, 1f));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.BOTTOM);
+        head.setPadding(dp(6), dp(2), 0, 0);
+        LinearLayout headTexts = new LinearLayout(this);
+        headTexts.setOrientation(LinearLayout.VERTICAL);
+        head.addView(headTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        headTexts.addView(swText(SW_MODULE_NAMES[sidebarFilter], 46, swText(), true));
+        TextView pageDesc = swText(SW_MODULE_DESCS[sidebarFilter], 19, swSub(), false);
+        pageDesc.setPadding(0, dp(5), 0, 0);
+        headTexts.addView(pageDesc);
+        head.addView(buildAdbPill());
+        main.addView(head);
+
+        ScrollView pageScroll = new ScrollView(this);
+        pageScroll.setFillViewport(true);
+        pageScroll.setVerticalScrollBarEnabled(false);
+        pageScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        pageScroll.setClipToPadding(false);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        slp.topMargin = dp(16);
+        main.addView(pageScroll, slp);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        pageScroll.addView(page, new ScrollView.LayoutParams(-1, -1));
+        rowsScrollView = pageScroll;
+
+        switch (sidebarFilter) {
+            case 1: buildSystemPage(page); break;
+            case 2: buildAppsPage(page); break;
+            case 3: buildMediaPage(page); break;
+            case 4: buildQuickPage(page); break;
+            case 5: buildTasksPage(page); break;
+            case 6: buildSettingsPage(page); break;
+            default: buildOverviewPage(page); break;
+        }
+        refreshAllPills(page);
+    }
+
+    /** 左栏底部按钮：图标在上、文字在下，圆角 15dp。 */
+    private LinearLayout swNavButton(String label, int iconRes, int glyphKind, final Runnable action, float weight) {
+        LinearLayout btn = new LinearLayout(this);
+        btn.setOrientation(LinearLayout.VERTICAL);
+        btn.setGravity(Gravity.CENTER);
+        btn.setBackground(swRound(swNight() ? 0x38767680 : 0x1F767680, 15));
+        btn.setPadding(0, dp(5), 0, dp(5));
+        if (glyphKind >= 0) {
+            btn.addView(new SwGlyph(this, glyphKind, swSub(), dp(1)), new LinearLayout.LayoutParams(dp(19), dp(19)));
+        } else {
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(iconRes);
+            iv.setColorFilter(swSub());
+            btn.addView(iv, new LinearLayout.LayoutParams(dp(19), dp(19)));
+        }
+        TextView tv = swText(label, 16, swNight() ? 0xE0EBEBF5 : palette.text, true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        tv.setPadding(0, dp(3), 0, 0);
+        btn.addView(tv);
+        addRipple(btn);
+        btn.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(54), weight);
+        lp.rightMargin = dp(8);
+        btn.setLayoutParams(lp);
+        return btn;
+    }
+
+    /** 右上角 ADB 状态胶囊：绿点 + 文字（refreshAdbStatus 更新）。 */
+    private LinearLayout buildAdbPill() {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(18), 0, dp(18), 0);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(22));
+        bg.setColor(swNight() ? 0x9E1C1C1E : 0xD9FFFFFF);
+        bg.setStroke(Math.max(1, dp(1)), swStroke());
+        pill.setBackground(bg);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, dp(44));
+        plp.gravity = Gravity.BOTTOM;
+        pill.setLayoutParams(plp);
+        View dot = new View(this);
+        GradientDrawable dg = new GradientDrawable();
+        dg.setShape(GradientDrawable.OVAL);
+        dg.setColor(SW_GREEN);
+        dot.setBackground(dg);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        dlp.rightMargin = dp(9);
+        pill.addView(dot, dlp);
+        tvHeaderStatus = swText("ADB 读取中", 17, swText(), false);
+        tvHeaderStatus.setSingleLine(true);
+        pill.addView(tvHeaderStatus);
+        adbPillDot = dot;
+        return pill;
+    }
+
+    // ---------------- 胶囊开关（62×36，原型 .sw） ----------------
+
+    /** 开关状态变化回调（卡片左侧的说明文字用） */
+    private interface SwPillWatcher { void onState(ToggleState state, boolean busy); }
+
+    private View buildPill(final Feature f, int accent) {
+        return buildPill(f, accent, null);
     }
 
     /**
-     * 首页胶囊开关：圆角药丸，宽 84dp、高 40dp。
-     * 开 = 强调色实心、白色滑块在右；关 = 半透明描边、滑块在左；
-     * 无法读取 = 灰色、右侧显示“无法读取”，点击时先连接/读取，成功后再切换；
-     * 处理中 = 显示“处理中/连接中”，禁止重复点击。
+     * 首页开关：62×36 圆角轨道，开 = #30D158 + 白钮在右，关 = 半透明灰 + 白钮在左；
+     * 无法读取 = 灰底「?」，处理中 = 灰底文字；写后读回，以读回值为准（逻辑与原胶囊一致）。
      */
-    private View buildPill(final Feature f, int accent) {
-        final FrameLayout pill = new FrameLayout(this);
-        int w = dp(PILL_W_DP), h = dp(PILL_H_DP);
-        pill.setLayoutParams(new LinearLayout.LayoutParams(w, h));
-        final GradientDrawable track = new GradientDrawable();
-        track.setCornerRadius(h / 2f);
-        pill.setBackground(track);
-
-        final int thumbD = h - dp(10);
-        final View thumb = new View(this);
-        final GradientDrawable thumbBg = new GradientDrawable();
-        thumbBg.setShape(GradientDrawable.OVAL);
-        thumb.setBackground(thumbBg);
-
-        final TextView stateText = new TextView(this);
-        stateText.setTextSize(13f);
-        stateText.setSingleLine(true);
-        stateText.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams stlp = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL);
-        stlp.rightMargin = dp(8);
-        stateText.setLayoutParams(stlp);
-
+    private View buildPill(final Feature f, int accent, final SwPillWatcher watcher) {
+        final SwSwitch sw = new SwSwitch(this, dp(1));
         final Runnable[] refresh = new Runnable[1];
         final boolean[] busy = {false};
         final ToggleState[] current = {ToggleState.UNKNOWN};
@@ -1110,62 +1433,38 @@ public class MainActivity extends ImmersiveBaseActivity {
         refresh[0] = () -> {
             ToggleState st = current[0];
             if (busy[0]) {
-                track.setColor(palette.divider);
-                track.setStroke(0, 0);
-                thumbBg.setColor(0xFFFFFFFF);
-                thumb.setLayoutParams(thumbParams(false, thumbD, h));
-                thumb.setVisibility(View.VISIBLE);
-                stateText.setText(f.toggle.busyText());
-                stateText.setTextColor(palette.text);
-                pill.setContentDescription(f.title + "：处理中");
-                pill.setClickable(false);
-                pill.setAlpha(0.7f);
+                sw.setLabel(f.toggle.busyText());
+                sw.setChecked(false);
+                sw.setAlpha(0.75f);
+                sw.setEnabled(false);
+                sw.setContentDescription(f.title + "：处理中");
             } else if (st == ToggleState.ON) {
-                track.setColor(PILL_ON_COLOR); // 开：绿色（参考图的绿色开关，不用模块橙/蓝）
-                track.setStroke(0, 0);
-                thumbBg.setColor(0xFFFFFFFF);
-                thumb.setLayoutParams(thumbParams(true, thumbD, h));
-                thumb.setVisibility(View.VISIBLE);
-                stateText.setText("");
-                pill.setContentDescription(f.title + "：已开启，点击关闭");
-                pill.setClickable(true);
-                pill.setAlpha(1f);
+                sw.setLabel(null);
+                sw.setChecked(true);
+                sw.setAlpha(1f);
+                sw.setEnabled(true);
+                sw.setContentDescription(f.title + "：已开启，点击关闭");
             } else if (st == ToggleState.OFF) {
-                // 关：中性灰轨道 + 白色滑块在左，和开状态一样一眼能认出是开关（原先暗色细描边不明显）
-                track.setColor(palette.night ? 0x4DFFFFFF : 0x33000000);
-                track.setStroke(Math.max(1, dp(1)), palette.night ? 0x80FFFFFF : 0x55000000);
-                thumbBg.setColor(0xFFFFFFFF);
-                thumb.setLayoutParams(thumbParams(false, thumbD, h));
-                thumb.setVisibility(View.VISIBLE);
-                stateText.setText("");
-                pill.setContentDescription(f.title + "：已关闭，点击开启");
-                pill.setClickable(true);
-                pill.setAlpha(1f);
+                sw.setLabel(null);
+                sw.setChecked(false);
+                sw.setAlpha(1f);
+                sw.setEnabled(true);
+                sw.setContentDescription(f.title + "：已关闭，点击开启");
             } else {
-                // 无法读取：灰色，右侧显示“无法读取”
-                track.setColor((palette.divider & 0x00FFFFFF) | 0x66000000);
-                track.setStroke(Math.max(1, dp(1)), (palette.sub & 0x00FFFFFF) | 0x99000000);
-                thumb.setVisibility(View.GONE);
-                stateText.setText("无法读取");
-                stateText.setTextColor(palette.sub);
-                pill.setContentDescription(f.title + "：无法读取状态，点击重试");
-                pill.setClickable(true);
-                pill.setAlpha(1f);
+                sw.setLabel("?");
+                sw.setChecked(false);
+                sw.setAlpha(1f);
+                sw.setEnabled(true);
+                sw.setContentDescription(f.title + "：无法读取状态，点击重试");
             }
+            if (watcher != null) watcher.onState(st, busy[0]);
         };
 
-        pill.addView(thumb);
-        pill.addView(stateText);
-        refresh[0].run();
-
-        pill.setFocusable(true);
-        addRipple(pill);
-        pill.setOnClickListener(v -> {
-            if (busy[0]) return; // 处理中禁止重复点击
+        sw.setOnChange(checked -> {
+            if (busy[0]) return;
             busy[0] = true;
             refresh[0].run();
             if (current[0] == ToggleState.UNKNOWN) {
-                // 无法读取：先尝试读取/连接，读到状态后再切换
                 f.toggle.read((state, message) -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (state == ToggleState.UNKNOWN) {
@@ -1175,7 +1474,6 @@ public class MainActivity extends ImmersiveBaseActivity {
                         if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    // 读到了：以读到的状态为准，切换到相反状态
                     current[0] = state;
                     applyAndToggle(f, state == ToggleState.ON ? ToggleState.OFF : ToggleState.ON,
                             busy, current, refresh[0], null);
@@ -1185,8 +1483,9 @@ public class MainActivity extends ImmersiveBaseActivity {
             applyAndToggle(f, current[0] == ToggleState.ON ? ToggleState.OFF : ToggleState.ON,
                     busy, current, refresh[0], null);
         });
-        // 记住读取方法，供页面刷新时调用
-        pill.setTag(new Runnable() {
+
+        refresh[0].run();
+        sw.setTag(new Runnable() {
             @Override public void run() {
                 if (busy[0]) return;
                 f.toggle.read((state, message) -> {
@@ -1196,17 +1495,17 @@ public class MainActivity extends ImmersiveBaseActivity {
                 });
             }
         });
-        return pill;
+        return sw;
     }
 
-    /** 执行切换：写后读回真实状态再刷新胶囊；读回与期望不同时提示 */
+    /** 执行切换：写后读回真实状态再刷新开关；读回与期望不同时提示。 */
     private void applyAndToggle(final Feature f, final ToggleState target, final boolean[] busy,
                                 final ToggleState[] current, final Runnable refresh, final Runnable after) {
         final boolean wantOn = target == ToggleState.ON;
         f.toggle.set(wantOn, (state, message) -> {
             if (isFinishing() || isDestroyed()) return;
             busy[0] = false;
-            current[0] = state; // 以读回值为准
+            current[0] = state;
             refresh.run();
             if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
             else if (state != target && state != ToggleState.UNKNOWN) {
@@ -1214,24 +1513,29 @@ public class MainActivity extends ImmersiveBaseActivity {
                         Toast.LENGTH_SHORT).show();
             }
             final int keepY = rowsScrollView == null ? 0 : rowsScrollView.getScrollY();
-            buildSections();   // 重建布局：自动亮度/沉浸模式切换后要展开或收起子行
+            buildSections();   // 重建布局：自动亮度 / 沉浸模式 / 壁纸 / 文件管理 切换后要展开或收起子面板
             if (rowsScrollView != null) {
                 final android.widget.ScrollView sv = rowsScrollView;
-                sv.post(() -> sv.scrollTo(0, keepY)); // 保持切换前的滚动位置
+                sv.post(() -> sv.scrollTo(0, keepY));
             }
             refreshAdbStatus();
             if (after != null) after.run();
         });
     }
 
+    // ---------------- 分段控件（原型 .seg：40dp 高、圆角 13dp 容器） ----------------
+
     /**
-     * 并排选项控件：几个文字选项排成一行，当前选中的带圆角描边框，点一下即切换。
-     * 切换后按读回的实际状态显示选中项；读回与期望不同时提示，选中项回到实际值。
+     * 并排选项控件：几个文字选项排成一行，选中的一项带白色 20% 圆角底。
+     * 点一下即切换，按读回的实际状态显示选中项；读回与期望不同时提示。
      */
     private View buildSegmented(final Feature f, int accent) {
         final LinearLayout seg = new LinearLayout(this);
         seg.setOrientation(LinearLayout.HORIZONTAL);
         seg.setGravity(Gravity.CENTER_VERTICAL);
+        seg.setPadding(dp(3), dp(3), dp(3), dp(3));
+        seg.setBackground(swRound(swNight() ? 0x38767680 : 0x1F767680, 13));
+        seg.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         final String[] labels = f.options.labels();
         final TextView[] views = new TextView[labels.length];
         final boolean[] busy = {false};
@@ -1242,20 +1546,15 @@ public class MainActivity extends ImmersiveBaseActivity {
             for (int i = 0; i < views.length; i++) {
                 TextView tv = views[i];
                 boolean selected = i == current[0];
-                GradientDrawable gd = new GradientDrawable();
-                gd.setCornerRadius(dp(10));
                 if (selected) {
-                    gd.setColor((accent & 0x00FFFFFF) | 0x2E000000);
-                    gd.setStroke(Math.max(1, dp(2)), accent);
-                    tv.setTextColor(palette.text);
+                    tv.setBackground(swRound(swNight() ? 0x33FFFFFF : 0x33000000, 10));
+                    tv.setTextColor(swText());
                     tv.setTypeface(null, Typeface.BOLD);
                 } else {
-                    gd.setColor(0x00000000);
-                    gd.setStroke(0, 0);
-                    tv.setTextColor(palette.sub);
+                    tv.setBackground(null);
+                    tv.setTextColor(swNight() ? 0xCCEBEBF5 : palette.sub);
                     tv.setTypeface(null, Typeface.NORMAL);
                 }
-                tv.setBackground(gd);
                 tv.setAlpha(busy[0] ? 0.45f : 1f);
             }
             String sel = current[0] >= 0 && current[0] < labels.length ? labels[current[0]] : "未选中";
@@ -1264,26 +1563,25 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
-            TextView tv = new TextView(this);
-            tv.setText(labels[i]);
-            tv.setTextSize(16f);
+            TextView tv = swText(labels[i], 17, swSub(), false);
             tv.setGravity(Gravity.CENTER);
             tv.setSingleLine(true);
-            tv.setPadding(dp(14), dp(9), dp(14), dp(9));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            if (i > 0) lp.leftMargin = dp(8);
-            tv.setLayoutParams(lp);
+            tv.setPadding(dp(16), 0, dp(16), 0);
             tv.setClickable(true);
             tv.setFocusable(true);
+            tv.setMinWidth(dp(56));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(40));
+            if (i > 0) lp.leftMargin = dp(2);
+            tv.setLayoutParams(lp);
             tv.setOnClickListener(v -> {
-                if (busy[0]) return;           // 处理中禁止重复点击
-                if (current[0] == idx) return; // 已是当前选项
+                if (busy[0]) return;
+                if (current[0] == idx) return;
                 busy[0] = true;
                 refresh[0].run();
                 f.options.select(idx, (actual, message) -> {
                     if (isFinishing() || isDestroyed()) return;
                     busy[0] = false;
-                    current[0] = actual;        // 以读回值为准
+                    current[0] = actual;
                     refresh[0].run();
                     if (message != null) {
                         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
@@ -1299,7 +1597,6 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
         refresh[0].run();
 
-        // 供 refreshAllPills 调用：按真实状态刷新选中项
         seg.setTag(new Runnable() {
             @Override public void run() {
                 if (busy[0]) return;
@@ -1311,6 +1608,1847 @@ public class MainActivity extends ImmersiveBaseActivity {
             }
         });
         return seg;
+    }
+
+    private String pctText(int value, int max) {
+        int p = max <= 0 ? 0 : Math.round(value * 100f / max);
+        return Math.max(0, Math.min(100, p)) + "%";
+    }
+
+    // ---------------- 旧主题（浅色卡片 / 深色夜驾）沿用的玻璃工具 ----------------
+
+    private GradientDrawable glassSurface(boolean subtle) {
+        return HomeGlassDrawable.surface(getResources().getDisplayMetrics().density, palette.night, subtle);
+    }
+
+    private TextView glassText(String text, float size, boolean strong) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(strong ? palette.text : palette.sub);
+        if (strong) view.setTypeface(null, Typeface.BOLD);
+        return view;
+    }
+
+    private TextView glassButton(String text, Runnable action) {
+        TextView view = glassText(text, 14, false);
+        view.setTextColor(palette.accent);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(10), 0, dp(10), 0);
+        addRipple(view);
+        view.setOnClickListener(v -> action.run());
+        return view;
+    }
+
+    // ---------------- 页面公共构件 ----------------
+
+    private Feature swFeature(List<Feature> list, String title) {
+        if (list == null) return null;
+        for (Feature f : list) if (f.title.equals(title)) return f;
+        return null;
+    }
+
+    /** 卡片顶部：52dp 图标块 + 标题（21sp）+ 副标题（15sp） */
+    private LinearLayout swCardTop(int iconRes, int color, String title, String desc) {
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(swTile(iconRes, color, 52, 14, false));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(15);
+        texts.setLayoutParams(tlp);
+        TextView tvTitle = swText(title, 21, swText(), true);
+        tvTitle.setSingleLine(true);
+        tvTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(tvTitle);
+        TextView tvDesc = swText(desc, 15, swSub(), false);
+        tvDesc.setSingleLine(true);
+        tvDesc.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tvDesc.setPadding(0, dp(2), 0, 0);
+        texts.addView(tvDesc);
+        top.addView(texts);
+        return top;
+    }
+
+    /** 开关值文字回调（底部左侧说明） */
+    private interface SwValueText { String text(ToggleState state, boolean busy); }
+
+    /** 开关小卡：顶部图标+标题+说明，底部当前状态 + 62×36 开关 */
+    private LinearLayout buildSwitchCard(final Feature f, String title, String desc, final SwValueText valueText) {
+        final int accent = swColor(title, f != null ? f.module : 0);
+        LinearLayout card = swCard(20, 18);
+        card.addView(swCardTop(f != null ? f.iconRes : R.drawable.ic_info, accent, title, desc));
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.HORIZONTAL);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+        blp.topMargin = dp(14);
+        bottom.setLayoutParams(blp);
+        final TextView val = swText("读取中…", 16, swSub(), false);
+        val.setSingleLine(true);
+        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bottom.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (f != null && f.toggle != null) {
+            bottom.addView(buildPill(f, accent, (state, busy) -> val.setText(valueText.text(state, busy))));
+        }
+        card.addView(bottom);
+        return card;
+    }
+
+    /** 入口行：44dp 图标块 + 标题/说明 + 可选 chip + 右箭头 */
+    private LinearLayout buildEntryRow(int iconRes, int color, String title, String desc, String chipText, final Runnable action) {
+        return buildEntryRowDrawable(null, iconRes, color, title, desc, chipText, action);
+    }
+
+    private LinearLayout buildEntryRowDrawable(android.graphics.drawable.Drawable icon, int iconRes, int color,
+                                               String title, String desc, String chipText, final Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(20), dp(14), dp(20), dp(14));
+        row.setMinimumHeight(dp(82));
+        if (icon != null) {
+            FrameLayout tile = new FrameLayout(this);
+            GradientDrawable gd = new GradientDrawable();
+            gd.setCornerRadius(dp(12));
+            gd.setColor((color & 0x00FFFFFF) | 0x33000000);
+            tile.setBackground(gd);
+            ImageView iv = new ImageView(this);
+            iv.setLayoutParams(new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER));
+            iv.setImageDrawable(icon);
+            tile.addView(iv);
+            row.addView(tile, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        } else {
+            row.addView(swTile(iconRes, color, 44, 12, false));
+        }
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(14);
+        texts.setLayoutParams(tlp);
+        TextView tvTitle = swText(title, 21, swText(), true);
+        tvTitle.setSingleLine(true);
+        tvTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(tvTitle);
+        TextView tvDesc = swText(desc, 15, swSub(), false);
+        tvDesc.setSingleLine(true);
+        tvDesc.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tvDesc.setPadding(0, dp(2), 0, 0);
+        texts.addView(tvDesc);
+        row.addView(texts);
+        if (chipText != null) {
+            TextView chip = swText(chipText, 15, swSub(), false);
+            chip.setGravity(Gravity.CENTER);
+            chip.setSingleLine(true);
+            chip.setPadding(dp(14), 0, dp(14), 0);
+            chip.setBackground(swRound(swNight() ? 0x3D767680 : 0x1F767680, 17));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, dp(34));
+            clp.leftMargin = dp(10);
+            clp.rightMargin = dp(6);
+            row.addView(chip, clp);
+        }
+        if (action != null) {
+            TextView chev = swText("›", 30, swSubDim(), false);
+            chev.setGravity(Gravity.CENTER);
+            row.addView(chev, new LinearLayout.LayoutParams(dp(22), dp(44)));
+            addRipple(row);
+            row.setOnClickListener(v -> action.run());
+        } else {
+            row.setClickable(false);
+        }
+        return row;
+    }
+
+    private View swVLine() {
+        View v = new View(this);
+        v.setBackgroundColor(swLine());
+        v.setLayoutParams(new LinearLayout.LayoutParams(Math.max(1, dp(1)), -1));
+        return v;
+    }
+
+    private View swHLine() {
+        View v = new View(this);
+        v.setBackgroundColor(swLine());
+        v.setLayoutParams(new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+        return v;
+    }
+
+    private String adbPortText() {
+        String port = AdbController.readTcpPort(this);
+        return port == null || port.isEmpty() ? "未设置" : port;
+    }
+
+    private String swScreenText() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return Math.max(dm.widthPixels, dm.heightPixels) + " × " + Math.min(dm.widthPixels, dm.heightPixels);
+    }
+
+    private String swNightText() {
+        int mode = ThemeManager.getNightMode(this);
+        String modeName = mode == ThemeManager.NIGHT_LIGHT ? "锁定浅色"
+                : mode == ThemeManager.NIGHT_DARK ? "锁定深色" : "自动跟随";
+        return (ThemeManager.isNight(this) ? "夜间" : "日间") + " · " + modeName;
+    }
+
+    private String swBrightnessValue() {
+        try {
+            return String.valueOf(Math.max(0, com.aion.assistant.display.DisplayController.readBrightness(appCtx())));
+        } catch (Throwable t) {
+            return "-";
+        }
+    }
+
+    // ---------------- 概览页 ----------------
+
+    private void buildOverviewPage(LinearLayout page) {
+        final List<Feature> sys = sysFeatures();
+        LinearLayout row1 = swRow(2.55f, 16);
+        swCell(row1, buildHeroCard(), 8f, 16);
+        swCell(row1, buildStatsCard(), 4f, 0);
+        page.addView(row1);
+
+        page.addView(swSectionHead("车机状态"));
+
+        LinearLayout row2 = swRow(0.95f, 16);
+        swCell(row2, buildStatusCard(sys, "日行灯", R.drawable.ic_drl), 1f, 16);
+        swCell(row2, buildStatusCard(sys, "自动亮度", R.drawable.ic_display), 1f, 16);
+        swCell(row2, buildStatusCard(sys, "沉浸模式", R.drawable.ic_display), 1f, 16);
+        swCell(row2, buildStatusCard(sys, "车机壁纸", R.drawable.ic_wallpaper), 1f, 0);
+        page.addView(row2);
+
+        LinearLayout row3 = swRow(0.95f, 16);
+        swCell(row3, buildStatusCard(sys, "文件管理", R.drawable.ic_files), 1f, 16);
+        swCell(row3, buildStatusCard(sys, "ADB 开关", R.drawable.ic_adb), 1f, 16);
+        swCell(row3, buildStatusCard(sys, "悬浮返回键", R.drawable.ic_back), 1f, 16);
+        swCell(row3, buildSettingsEntryCard(), 1f, 0);
+        page.addView(row3);
+
+        page.addView(swSectionHead("更多"));
+
+        LinearLayout row4 = swRow(1.45f, 0);
+        LinearLayout moreCard = swCard(0, 0);
+        moreCard.setPadding(0, 0, 0, 0);
+        moreCard.addView(buildEntryRow(R.drawable.ic_info, SW_TEAL, "系统信息", "设备型号、系统版本、内存与存储", null,
+                this::showSystemInfoDialog), new LinearLayout.LayoutParams(-1, 0, 1f));
+        moreCard.addView(swDivider(20 + 44 + 14));
+        moreCard.addView(buildEntryRow(R.drawable.ic_display, SW_ORANGE, "显示调优", "亮度调节、更多显示设置", null,
+                this::openDisplay), new LinearLayout.LayoutParams(-1, 0, 1f));
+        swCell(row4, moreCard, 1f, 0);
+        page.addView(row4);
+    }
+
+    /** 设备卡（8/12）：渐变车图标 + 型号 + 3 个 chip + 6 格信息网格 */
+    private View buildHeroCard() {
+        LinearLayout card = swCard(26, 24);
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(swCarTile(76, 20, 42), new LinearLayout.LayoutParams(dp(76), dp(76)));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(18);
+        texts.setLayoutParams(tlp);
+        TextView h2 = swText(Build.MANUFACTURER + " " + Build.MODEL, 27, swText(), true);
+        h2.setSingleLine(true);
+        h2.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(h2);
+        TextView sub = swText("车机控制中心 · " + Build.DEVICE, 16, swSub(), false);
+        sub.setSingleLine(true);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sub.setPadding(0, dp(3), 0, 0);
+        texts.addView(sub);
+        top.addView(texts);
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setGravity(Gravity.CENTER_VERTICAL);
+        chips.addView(swChip("Android " + Build.VERSION.RELEASE, true));
+        chips.addView(swChip("API " + Build.VERSION.SDK_INT, false));
+        chips.addView(swChip(swScreenText(), false));
+        top.addView(chips);
+        card.addView(top);
+
+        LinearLayout kv = new LinearLayout(this);
+        kv.setOrientation(LinearLayout.VERTICAL);
+        kv.setBackground(swRound(swNight() ? 0x12FFFFFF : 0x0D000000, 18));
+        kv.setClipToOutline(true);
+        LinearLayout.LayoutParams kvlp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        kvlp.topMargin = dp(22);
+        kv.setLayoutParams(kvlp);
+        int cellBg = swNight() ? 0xE61C1C1E : 0xE6FFFFFF;
+        String[][] items = swInfoCells();
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setBaselineAligned(false);
+            for (int c = 0; c < 3; c++) {
+                String[] item = items[r * 3 + c];
+                LinearLayout cell = new LinearLayout(this);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setBackgroundColor(cellBg);
+                cell.setGravity(Gravity.CENTER_VERTICAL);
+                cell.setPadding(dp(18), dp(10), dp(18), dp(10));
+                cell.addView(swText(item[0], 14, swSub(), false));
+                TextView v = swText(item[1], 19, swText(), true);
+                v.setSingleLine(true);
+                v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                v.setPadding(0, dp(4), 0, 0);
+                cell.addView(v);
+                row.addView(cell, new LinearLayout.LayoutParams(0, -1, 1f));
+                if (c < 2) row.addView(swVLine());
+            }
+            kv.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
+            if (r == 0) kv.addView(swHLine());
+        }
+        card.addView(kv);
+        return card;
+    }
+
+    private String[][] swInfoCells() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return new String[][]{
+                {"设备型号", Build.MANUFACTURER + " " + Build.MODEL},
+                {"系统版本", "Android " + Build.VERSION.RELEASE + " · API " + Build.VERSION.SDK_INT},
+                {"助手版本", "v" + com.aion.assistant.BuildConfig.VERSION_NAME + " (" + com.aion.assistant.BuildConfig.VERSION_CODE + ")"},
+                {"屏幕", swScreenText() + " · " + dm.densityDpi + " dpi"},
+                {"可用内存", swMemoryText()},
+                {"昼夜模式", swNightText()}};
+    }
+
+    private String swMemoryText() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            return String.format(java.util.Locale.US, "%.1f GB / %.1f GB", mi.availMem / 1073741824.0, mi.totalMem / 1073741824.0);
+        } catch (Throwable t) {
+            return "-";
+        }
+    }
+
+    /** 指标卡（4/12）：2×2 网格，可用内存 / 存储空间 / 后台进程 / 屏幕亮度 */
+    private View buildStatsCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(swCardBg());
+        card.setClipToOutline(true);
+        card.setPadding(0, 0, 0, 0);
+        int cellBg = swNight() ? 0xDB1C1C1E : 0xE6FFFFFF;
+        String[] labels = {"可用内存", "存储空间", "后台进程", "屏幕亮度"};
+        int[] colors = {SW_GREEN, SW_ORANGE, SW_BLUE, SW_YELLOW};
+        final SwStatCell[] cells = new SwStatCell[4];
+        for (int i = 0; i < 4; i++) cells[i] = swStatCell(labels[i], colors[i], cellBg);
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setBaselineAligned(false);
+            row.addView(cells[r * 2].root, new LinearLayout.LayoutParams(0, -1, 1f));
+            row.addView(swVLine());
+            row.addView(cells[r * 2 + 1].root, new LinearLayout.LayoutParams(0, -1, 1f));
+            card.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
+            if (r == 0) card.addView(swHLine());
+        }
+        final Context ctx = appCtx();
+        toggleExecutor.execute(() -> {
+            final String[] texts = new String[4];
+            final String[] units = new String[4];
+            final float[] fracs = new float[4];
+            try {
+                android.app.ActivityManager am = (android.app.ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+                android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                texts[0] = String.format(java.util.Locale.US, "%.1f", mi.availMem / 1073741824.0);
+                units[0] = String.format(java.util.Locale.US, "GB / %.1f", mi.totalMem / 1073741824.0);
+                fracs[0] = mi.totalMem > 0 ? (float) mi.availMem / (float) mi.totalMem : 0f;
+            } catch (Throwable t) {
+                texts[0] = "-";
+                units[0] = "";
+            }
+            try {
+                android.os.StatFs sf = new android.os.StatFs(android.os.Environment.getDataDirectory().getPath());
+                long avail = sf.getAvailableBytes(), total = sf.getTotalBytes();
+                texts[1] = String.format(java.util.Locale.US, "%.1f", avail / 1073741824.0);
+                units[1] = "GB 可用";
+                fracs[1] = total > 0 ? (float) avail / (float) total : 0f;
+            } catch (Throwable t) {
+                texts[1] = "-";
+                units[1] = "";
+            }
+            try {
+                int count = 0;
+                List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running =
+                        com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
+                if (running != null) count = running.size();
+                if (count == 0) {
+                    android.app.ActivityManager am = (android.app.ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+                    List<android.app.ActivityManager.RunningAppProcessInfo> ps = am.getRunningAppProcesses();
+                    if (ps != null) count = ps.size();
+                }
+                texts[2] = String.valueOf(count);
+                units[2] = "个";
+                fracs[2] = Math.min(1f, count / 60f);
+            } catch (Throwable t) {
+                texts[2] = "-";
+                units[2] = "";
+            }
+            try {
+                int cur = com.aion.assistant.display.DisplayController.readBrightness(ctx);
+                int max = Math.max(1, com.aion.assistant.display.DisplayController.getBrightnessMax(ctx));
+                texts[3] = String.valueOf(Math.max(0, cur));
+                units[3] = "/ " + max;
+                fracs[3] = (float) cur / max;
+            } catch (Throwable t) {
+                texts[3] = "-";
+                units[3] = "";
+            }
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                for (int i = 0; i < 4; i++) swStatApply(cells[i], texts[i] == null ? "-" : texts[i],
+                        units[i] == null ? "" : units[i], fracs[i]);
+            });
+        });
+        return card;
+    }
+
+    private static class SwStatCell {
+        LinearLayout root;
+        TextView value;
+        TextView unit;
+        View fill;
+        View rest;
+    }
+
+    private SwStatCell swStatCell(String label, int barColor, int cellBg) {
+        SwStatCell c = new SwStatCell();
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(cellBg);
+        root.setGravity(Gravity.CENTER_VERTICAL);
+        root.setPadding(dp(18), dp(16), dp(18), dp(16));
+        root.addView(swText(label, 15, swSub(), false));
+        LinearLayout valRow = new LinearLayout(this);
+        valRow.setOrientation(LinearLayout.HORIZONTAL);
+        valRow.setGravity(Gravity.BOTTOM);
+        valRow.setPadding(0, dp(10), 0, 0);
+        TextView value = swText("—", 34, swText(), true);
+        valRow.addView(value);
+        TextView unit = swText("", 17, swSub(), false);
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(-2, -2);
+        ulp.leftMargin = dp(4);
+        ulp.bottomMargin = dp(4);
+        valRow.addView(unit, ulp);
+        root.addView(valRow);
+        LinearLayout track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        track.setBackground(swRound(swNight() ? 0x1FFFFFFF : 0x14000000, 3));
+        track.setClipToOutline(true);
+        View fill = new View(this);
+        fill.setBackground(swRound(barColor, 3));
+        View rest = new View(this);
+        track.addView(fill, new LinearLayout.LayoutParams(0, -1, 0.01f));
+        track.addView(rest, new LinearLayout.LayoutParams(0, -1, 0.99f));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, dp(6));
+        tlp.topMargin = dp(10);
+        root.addView(track, tlp);
+        c.root = root;
+        c.value = value;
+        c.unit = unit;
+        c.fill = fill;
+        c.rest = rest;
+        return c;
+    }
+
+    private void swStatApply(SwStatCell c, String value, String unit, float frac) {
+        c.value.setText(value);
+        c.unit.setText(unit);
+        float f = Math.max(0.01f, Math.min(0.99f, frac));
+        LinearLayout.LayoutParams flp = (LinearLayout.LayoutParams) c.fill.getLayoutParams();
+        flp.weight = f;
+        c.fill.setLayoutParams(flp);
+        LinearLayout.LayoutParams rlp = (LinearLayout.LayoutParams) c.rest.getLayoutParams();
+        rlp.weight = 1f - f;
+        c.rest.setLayoutParams(rlp);
+    }
+
+    /** 概览状态卡：44dp 图标块 + 标题 + 圆点状态（异步读真实状态，只读不放开关） */
+    private View buildStatusCard(List<Feature> sys, final String title, int iconRes) {
+        final Feature f = swFeature(sys, title);
+        final int color = swColor(title, f != null ? f.module : 0);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(swCardBg());
+        card.setClipToOutline(true);
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        card.addView(swTile(iconRes, color, 44, 12, false));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(14);
+        texts.setLayoutParams(tlp);
+        texts.addView(swText(title, 20, swText(), true));
+        LinearLayout statusLine = new LinearLayout(this);
+        statusLine.setOrientation(LinearLayout.HORIZONTAL);
+        statusLine.setGravity(Gravity.CENTER_VERTICAL);
+        statusLine.setPadding(0, dp(4), 0, 0);
+        final View dot = new View(this);
+        GradientDrawable dg = new GradientDrawable();
+        dg.setShape(GradientDrawable.OVAL);
+        dg.setColor(swNight() ? 0x59EBEBF5 : 0x598E8E93);
+        dot.setBackground(dg);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        dlp.rightMargin = dp(7);
+        statusLine.addView(dot, dlp);
+        final TextView status = swText("读取中…", 15, swSub(), false);
+        status.setSingleLine(true);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        statusLine.addView(status, new LinearLayout.LayoutParams(0, -2, 1f));
+        texts.addView(statusLine);
+        card.addView(texts);
+        if (f != null && f.toggle != null) {
+            Runnable refresh = () -> f.toggle.read((state, message) -> {
+                if (isFinishing() || isDestroyed()) return;
+                swApplyStatus(title, status, dot, state);
+            });
+            card.setTag(refresh);
+            refresh.run();
+        }
+        return card;
+    }
+
+    private void swApplyStatus(String title, TextView status, View dot, ToggleState state) {
+        boolean on = state == ToggleState.ON;
+        String text;
+        if (state == ToggleState.UNKNOWN) {
+            text = "无法读取";
+        } else if ("自动亮度".equals(title)) {
+            text = on ? "已开启" : "已关闭 · 手动 " + swBrightnessValue();
+        } else if ("车机壁纸".equals(title)) {
+            text = on ? "已接管" : "未接管";
+        } else if ("文件管理".equals(title)) {
+            text = on ? "运行中 · :8088" : "已关闭";
+        } else {
+            text = on ? "已开启" : "已关闭";
+        }
+        status.setText(text);
+        status.setTextColor(on ? SW_GREEN : swSub());
+        if (dot != null && dot.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) dot.getBackground()).setColor(on ? SW_GREEN
+                    : (swNight() ? 0x59EBEBF5 : 0x598E8E93));
+        }
+    }
+
+    /** 概览第 3 行最后一张：权限与自启（点了跳到设置页） */
+    private View buildSettingsEntryCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(swCardBg());
+        card.setClipToOutline(true);
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        card.addView(swTile(R.drawable.ic_perms, SW_GRAY, 44, 12, false));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(14);
+        texts.setLayoutParams(tlp);
+        texts.addView(swText("权限与自启", 20, swText(), true));
+        LinearLayout statusLine = new LinearLayout(this);
+        statusLine.setOrientation(LinearLayout.HORIZONTAL);
+        statusLine.setGravity(Gravity.CENTER_VERTICAL);
+        statusLine.setPadding(0, dp(4), 0, 0);
+        View dot = new View(this);
+        GradientDrawable dg = new GradientDrawable();
+        dg.setShape(GradientDrawable.OVAL);
+        dg.setColor(swNight() ? 0x59EBEBF5 : 0x598E8E93);
+        dot.setBackground(dg);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        dlp.rightMargin = dp(7);
+        statusLine.addView(dot, dlp);
+        statusLine.addView(swText("前往设置", 15, swSub(), false));
+        texts.addView(statusLine);
+        card.addView(texts);
+        TextView chev = swText("›", 30, swSubDim(), false);
+        chev.setGravity(Gravity.CENTER);
+        card.addView(chev, new LinearLayout.LayoutParams(dp(22), dp(44)));
+        addRipple(card);
+        card.setContentDescription("权限与自启，前往设置");
+        card.setOnClickListener(v -> { sidebarFilter = MOD_SETTINGS; buildSections(); refreshAdbStatus(); });
+        return card;
+    }
+
+    // ---------------- 系统控制页 ----------------
+
+    private void buildSystemPage(LinearLayout page) {
+        final List<Feature> sys = sysFeatures();
+
+        // 第 1 行：3 张开关小卡
+        LinearLayout r1 = swRow(1.5f, 16);
+        swCell(r1, buildSwitchCard(swFeature(sys, "ADB 开关"), "ADB 开关", "开启或关闭 ADB 调试连接",
+                (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启 · 端口 " + adbPortText()
+                        : state == ToggleState.OFF ? "已关闭 · 端口 " + adbPortText() : "无法读取"), 1f, 16);
+        swCell(r1, buildSwitchCard(swFeature(sys, "悬浮返回键"), "悬浮返回键", "屏幕边缘悬浮返回按钮",
+                (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启"
+                        : state == ToggleState.OFF ? "已关闭" : "无法读取"), 1f, 16);
+        swCell(r1, buildSwitchCard(swFeature(sys, "日行灯"), "日行灯", "通过车机服务开关日行灯",
+                (state, busy) -> busy ? "连接中…" : state == ToggleState.ON ? "已开启"
+                        : state == ToggleState.OFF ? "已关闭" : "无法读取（车机服务未连接）"), 1f, 0);
+        page.addView(r1);
+
+        // 第 2 行：自动亮度 / 沉浸模式（各半宽，内联子面板）
+        LinearLayout r2 = swRow(3.3f, 16);
+        swCell(r2, buildAutoBrightnessCard(swFeature(sys, "自动亮度")), 1f, 16);
+        swCell(r2, buildImmersiveCard(swFeature(sys, "沉浸模式")), 1f, 0);
+        page.addView(r2);
+
+        // 第 3 行：屏幕旋转方向 / 熄屏时间（各半宽分段控件）
+        LinearLayout r3 = swRow(1.85f, 16);
+        swCell(r3, buildSegmentedCard(swFeature(sys, "屏幕旋转方向"), "屏幕旋转方向", "点选项即切换，立即生效"), 1f, 16);
+        swCell(r3, buildSegmentedCard(swFeature(sys, "熄屏时间"), "熄屏时间", "无操作后自动关闭屏幕"), 1f, 0);
+        page.addView(r3);
+
+        // 第 4 行：系统工具
+        LinearLayout r4 = swRow(0.72f, 0);
+        LinearLayout toolsCard = swCard(0, 0);
+        toolsCard.setPadding(0, 0, 0, 0);
+        toolsCard.addView(buildEntryRow(R.drawable.ic_tools, SW_ORANGE, "系统工具", "内存、清后台、动画速度", null, this::openTools),
+                new LinearLayout.LayoutParams(-1, -1));
+        swCell(r4, toolsCard, 1f, 0);
+        page.addView(r4);
+    }
+
+    /** 自动亮度卡（半宽）：开关 + 手动模式下的亮度滑条子面板 */
+    private LinearLayout buildAutoBrightnessCard(final Feature f) {
+        final int accent = SW_YELLOW;
+        LinearLayout card = swCard(20, 18);
+        card.addView(swCardTop(R.drawable.ic_display, accent, "自动亮度", "跟随环境光自动调节屏幕亮度"));
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.HORIZONTAL);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+        blp.topMargin = dp(14);
+        bottom.setLayoutParams(blp);
+        final TextView val = swText("读取中…", 16, swSub(), false);
+        val.setSingleLine(true);
+        bottom.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (f != null && f.toggle != null) {
+            bottom.addView(buildPill(f, accent, (state, busy) -> {
+                if (busy) {
+                    val.setText("处理中…");
+                } else if (state == ToggleState.ON) {
+                    val.setText("已开启");
+                } else if (state == ToggleState.OFF) {
+                    val.setText("已关闭 · 手动模式");
+                } else {
+                    val.setText("无法读取");
+                }
+            }));
+        }
+        card.addView(bottom);
+        boolean auto;
+        try {
+            auto = DisplayController.isAutoBrightnessEnabled(appCtx());
+        } catch (Throwable t) {
+            auto = true;
+        }
+        if (!auto) {
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
+            slp.topMargin = dp(16);
+            card.addView(buildBrightnessSubcard(accent), slp);
+        } else {
+            card.addView(swSpacer());
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
+            hlp.topMargin = dp(16);
+            card.addView(swHintBox("自动亮度已开启", "亮度由环境光传感器自动控制（当前 " + swBrightnessValue() + "）。关闭自动亮度后，这里会展开手动亮度滑条。"), hlp);
+        }
+        return card;
+    }
+
+    /** 亮度滑条子面板（10dp 轨 + 28dp 白钮，松手写入并读回） */
+    private LinearLayout buildBrightnessSubcard(int accent) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(swInsetBg());
+        box.setPadding(dp(18), dp(16), dp(18), dp(16));
+        TextView title = swText("亮度调节", 14, swSubDim(), true);
+        title.setLetterSpacing(0.07f);
+        box.addView(title);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+        rlp.topMargin = dp(12);
+        row.setLayoutParams(rlp);
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(R.drawable.ic_display);
+        iv.setColorFilter(swSub());
+        row.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        int max, cur;
+        try {
+            max = Math.max(1, DisplayController.getBrightnessMax(appCtx()));
+            cur = Math.max(0, Math.min(max, DisplayController.readBrightness(appCtx())));
+        } catch (Throwable t) {
+            max = 255;
+            cur = 0;
+        }
+        final int maxVal = max;
+        final SwSlider slider = new SwSlider(this, dp(1), accent, swNight() ? 0x24FFFFFF : 0x1F000000);
+        slider.setMax(maxVal);
+        slider.setProgress(cur);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, -2, 1f);
+        slp.leftMargin = dp(14);
+        slp.rightMargin = dp(14);
+        row.addView(slider, slp);
+        final TextView value = swText(String.valueOf(cur), 22, swText(), true);
+        value.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        row.addView(value, new LinearLayout.LayoutParams(dp(60), -2));
+        box.addView(row);
+        TextView hint = swText("松手后写入系统设置并读回确认；厂商亮度服务可能覆盖此值。", 15, swSub(), false);
+        hint.setPadding(0, dp(12), 0, 0);
+        box.addView(hint);
+        slider.setContentDescription("亮度滑条，当前 " + pctText(cur, maxVal));
+        slider.setListener(new SwSlider.Listener() {
+            @Override public void onProgress(int progress, boolean fromUser) {
+                value.setText(String.valueOf(progress));
+            }
+
+            @Override public void onStop(int progress) {
+                final int target = progress;
+                DisplayController.setManualBrightness(appCtx(), target, success -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    int actual = DisplayController.readBrightness(appCtx());
+                    slider.setProgress(actual);
+                    value.setText(String.valueOf(Math.max(0, actual)));
+                    slider.setContentDescription("亮度滑条，当前 " + pctText(actual, maxVal));
+                    if (!success || actual != target) {
+                        Toast.makeText(MainActivity.this, "亮度设置未生效（读回 " + pctText(actual, maxVal) + "）",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                    refreshAdbStatus();
+                });
+            }
+        });
+        return box;
+    }
+
+    /** 沉浸模式卡（半宽）：开关 + 沉浸子选项（恢复系统栏 / 全局沉浸） */
+    private LinearLayout buildImmersiveCard(final Feature f) {
+        final int accent = SW_BLUE;
+        LinearLayout card = swCard(20, 18);
+        card.addView(swCardTop(R.drawable.ic_display, accent, "沉浸模式", "全屏显示，隐藏系统状态栏和导航栏"));
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.HORIZONTAL);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+        blp.topMargin = dp(14);
+        bottom.setLayoutParams(blp);
+        final TextView val = swText("读取中…", 16, swSub(), false);
+        val.setSingleLine(true);
+        bottom.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (f != null && f.toggle != null) {
+            bottom.addView(buildPill(f, accent, (state, busy) -> {
+                if (busy) {
+                    val.setText("处理中…");
+                } else if (state == ToggleState.ON) {
+                    val.setText("已开启");
+                } else if (state == ToggleState.OFF) {
+                    val.setText("已关闭");
+                } else {
+                    val.setText("无法读取");
+                }
+            }));
+        }
+        card.addView(bottom);
+
+        boolean on = false, global = false;
+        try {
+            on = DisplayController.isAppImmersiveEnabled(appCtx());
+        } catch (Throwable t) { }
+        try {
+            global = DisplayController.isGlobalImmersiveEnabled(appCtx());
+        } catch (Throwable t) { }
+        if (on || global) {
+            LinearLayout sub = new LinearLayout(this);
+            sub.setOrientation(LinearLayout.VERTICAL);
+            sub.setBackground(swInsetBg());
+            sub.setPadding(dp(18), dp(16), dp(18), dp(16));
+            TextView title = swText("沉浸选项", 14, swSubDim(), true);
+            title.setLetterSpacing(0.07f);
+            sub.addView(title);
+
+            LinearLayout restore = new LinearLayout(this);
+            restore.setOrientation(LinearLayout.HORIZONTAL);
+            restore.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+            rlp.topMargin = dp(12);
+            restore.setLayoutParams(rlp);
+            restore.addView(swTile(R.drawable.ic_display, SW_TEAL, 44, 12, false));
+            LinearLayout rtexts = new LinearLayout(this);
+            rtexts.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            rtLp.leftMargin = dp(14);
+            rtexts.setLayoutParams(rtLp);
+            rtexts.addView(swText("恢复系统栏", 19, swText(), true));
+            TextView rd = swText("临时退出沉浸，显示状态栏和导航栏", 15, swSub(), false);
+            rd.setSingleLine(true);
+            rd.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            rtexts.addView(rd);
+            restore.addView(rtexts);
+            restore.addView(swMiniButton("执行", accent, this::swRestoreSystemBars, true));
+            sub.addView(restore);
+
+            View div = new View(this);
+            div.setBackgroundColor(swLine());
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
+            dlp.topMargin = dp(14);
+            dlp.bottomMargin = dp(14);
+            sub.addView(div, dlp);
+
+            LinearLayout globalRow = new LinearLayout(this);
+            globalRow.setOrientation(LinearLayout.HORIZONTAL);
+            globalRow.setGravity(Gravity.CENTER_VERTICAL);
+            globalRow.addView(swTile(R.drawable.ic_display, SW_BLUE, 44, 12, false));
+            LinearLayout gtexts = new LinearLayout(this);
+            gtexts.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams gtLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            gtLp.leftMargin = dp(14);
+            gtexts.setLayoutParams(gtLp);
+            gtexts.addView(swText("全局沉浸", 19, swText(), true));
+            TextView gd = swText("对其他 App 也隐藏系统栏（需二次确认）", 15, swSub(), false);
+            gd.setSingleLine(true);
+            gd.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            gtexts.addView(gd);
+            globalRow.addView(gtexts);
+            Feature synthetic = new Feature("", "全局沉浸", "", R.color.ios_teal, R.drawable.ic_display, null,
+                    MOD_SYSTEM, globalImmersiveToggle);
+            globalRow.addView(buildPill(synthetic, accent));
+            globalRow.setContentDescription("全局沉浸");
+            sub.addView(globalRow);
+
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
+            slp.topMargin = dp(16);
+            card.addView(sub, slp);
+        } else {
+            card.addView(swSpacer());
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
+            hlp.topMargin = dp(16);
+            card.addView(swHintBox("沉浸已关闭", "打开后这里会展开：恢复系统栏（临时退出沉浸、显示状态栏与导航栏）和全局沉浸开关（对其他 App 也隐藏系统栏，需二次确认）。"), hlp);
+        }
+        return card;
+    }
+
+    /** 恢复系统栏：全部关闭沉浸并恢复系统栏（含全局沉浸），与 DisplayActivity 的确认与提示一致 */
+    private void swRestoreSystemBars() {
+        DisplayController.exitAllImmersive(appCtx(), success -> {
+            if (isFinishing() || isDestroyed()) return;
+            boolean appOn = DisplayController.isAppImmersiveEnabled(appCtx());
+            String policy = DisplayController.readPolicyControl(appCtx());
+            boolean anyImmersive = !DisplayController.stripImmersiveRules(policy).equals(policy);
+            if (!success || appOn || anyImmersive) {
+                Toast.makeText(this, "全部关闭未确认：" + DisplayController.describePolicyControl(policy),
+                        Toast.LENGTH_LONG).show();
+            } else {
+                Toast.makeText(this, "已全部关闭沉浸并恢复系统栏", Toast.LENGTH_SHORT).show();
+            }
+            applyImmersiveFullscreen();
+            rebuildKeepScroll();
+            refreshAdbStatus();
+        });
+    }
+
+    /** 分段控件卡（半宽）：屏幕旋转方向 / 熄屏时间 */
+    private LinearLayout buildSegmentedCard(final Feature f, String title, String desc) {
+        final int accent = swColor(title, f != null ? f.module : 0);
+        LinearLayout card = swCard(22, 20);
+        card.addView(swCardTop(R.drawable.ic_display, accent, title, desc));
+        if (f != null && f.options != null) {
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+            slp.topMargin = dp(18);
+            card.addView(buildSegmented(f, accent), slp);
+        }
+        return card;
+    }
+
+    // ---------------- 应用管理页 ----------------
+
+    /** 入口卡：顶部图标+标题+说明，底部值文字 + 右箭头，整卡可点 */
+    private LinearLayout buildEntryCard(final Feature f, String title, String desc, String valueText) {
+        final int accent = swColor(title, f != null ? f.module : 0);
+        LinearLayout card = swCard(20, 18);
+        card.addView(swCardTop(f != null ? f.iconRes : R.drawable.ic_info, accent, title, desc));
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.HORIZONTAL);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+        blp.topMargin = dp(14);
+        bottom.setLayoutParams(blp);
+        TextView val = swText(valueText, 16, swSub(), false);
+        val.setSingleLine(true);
+        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        val.setTag("desc");
+        bottom.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView chev = swText("›", 30, swSubDim(), false);
+        chev.setGravity(Gravity.CENTER);
+        bottom.addView(chev, new LinearLayout.LayoutParams(dp(22), dp(44)));
+        card.addView(bottom);
+        if (f != null && f.action != null) {
+            addRipple(card);
+            card.setContentDescription(title);
+            card.setOnClickListener(v -> f.action.run());
+        }
+        return card;
+    }
+
+    private void swSetRowDesc(View row, String text) {
+        View v = row.findViewWithTag("desc");
+        if (v instanceof TextView) ((TextView) v).setText(text);
+    }
+
+    private void buildAppsPage(LinearLayout page) {
+        final List<Feature> apps = appFeatures();
+        LinearLayout r1 = swRow(1.05f, 16);
+        final LinearLayout c1 = buildEntryCard(swFeature(apps, "应用管理"), "应用管理", "安装、卸载与管理车机应用", "读取中…");
+        final LinearLayout c2 = buildEntryCard(swFeature(apps, "本地商店"), "本地商店", "浏览本地应用包并安装", "读取中…");
+        final LinearLayout c3 = buildEntryCard(swFeature(apps, "后台管理"), "后台管理", "查看与清理后台进程", "读取中…");
+        swCell(r1, c1, 1f, 16);
+        swCell(r1, c2, 1f, 16);
+        swCell(r1, c3, 1f, 0);
+        page.addView(r1);
+
+        page.addView(swSectionHead("最近使用"));
+
+        LinearLayout r2 = swRow(1.85f, 0);
+        final LinearLayout recentCard = swCard(0, 0);
+        recentCard.setPadding(0, 0, 0, 0);
+        swCell(r2, recentCard, 1f, 0);
+        page.addView(r2);
+
+        final Context ctx = appCtx();
+        toggleExecutor.execute(() -> {
+            int installed = 0, local = 0, running = 0;
+            try {
+                installed = ctx.getPackageManager().getInstalledApplications(0).size();
+            } catch (Throwable ignored) { }
+            try {
+                List<com.aion.assistant.store.AppInfo> localApps =
+                        com.aion.assistant.store.StoreRepository.getInstance(ctx).loadApps(ctx);
+                if (localApps != null) local = localApps.size();
+            } catch (Throwable ignored) { }
+            try {
+                List<com.aion.assistant.taskmgr.TaskManager.RunningApp> r =
+                        com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
+                if (r != null) running = r.size();
+            } catch (Throwable ignored) { }
+            final int fInstalled = installed, fLocal = local, fRunning = running;
+            final List<Object[]> recent = swRecentApps();
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                swSetRowDesc(c1, "已安装 " + fInstalled + " 个应用");
+                swSetRowDesc(c2, "本地包 " + fLocal + " 个");
+                swSetRowDesc(c3, "后台进程 " + fRunning + " 个");
+                recentCard.removeAllViews();
+                if (recent.isEmpty()) {
+                    recentCard.addView(buildEntryRow(R.drawable.ic_apps, SW_GRAY, "暂无最近使用的应用", "打开过的应用会显示在这里", null, null),
+                            new LinearLayout.LayoutParams(-1, -1));
+                } else {
+                    int[] colors = {SW_BLUE, SW_PINK, SW_GREEN, SW_ORANGE};
+                    for (int i = 0; i < recent.size(); i++) {
+                        Object[] item = recent.get(i);
+                        LinearLayout row = buildEntryRowDrawable((android.graphics.drawable.Drawable) item[0], R.drawable.ic_apps,
+                                colors[i % colors.length], String.valueOf(item[1]), String.valueOf(item[2]),
+                                String.valueOf(item[3]), null);
+                        recentCard.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
+                        if (i < recent.size() - 1) recentCard.addView(swDivider(20 + 44 + 14));
+                    }
+                }
+            });
+        });
+    }
+
+    /** 最近使用：优先正在运行的 App（TaskManager），不足 4 个用桌面应用补齐。返回 [icon, label, pkg, chip] */
+    private List<Object[]> swRecentApps() {
+        List<Object[]> out = new ArrayList<>();
+        Context ctx = appCtx();
+        android.content.pm.PackageManager pm = ctx.getPackageManager();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        try {
+            List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running =
+                    com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
+            if (running != null) {
+                for (com.aion.assistant.taskmgr.TaskManager.RunningApp app : running) {
+                    if (out.size() >= 4) break;
+                    if (app == null || app.packageName == null) continue;
+                    if (app.packageName.equals(ctx.getPackageName()) || seen.contains(app.packageName)) continue;
+                    if (app.packageName.startsWith("android") || app.packageName.contains("systemui")) continue;
+                    android.graphics.drawable.Drawable icon = null;
+                    try {
+                        icon = pm.getApplicationIcon(app.packageName);
+                    } catch (Throwable ignored) { }
+                    String chip = app.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+                            ? "前台运行" : "已运行";
+                    seen.add(app.packageName);
+                    out.add(new Object[]{icon, app.label == null ? app.packageName : app.label, app.packageName, chip});
+                }
+            }
+        } catch (Throwable ignored) { }
+        if (out.size() < 4) {
+            try {
+                android.content.Intent launcher = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                        .addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+                List<android.content.pm.ResolveInfo> acts = pm.queryIntentActivities(launcher, 0);
+                if (acts != null) {
+                    List<android.content.pm.ResolveInfo> sorted = new ArrayList<>(acts);
+                    java.util.Collections.sort(sorted, (a, b) -> {
+                        long ta = 0, tb = 0;
+                        try {
+                            ta = pm.getPackageInfo(a.activityInfo.packageName, 0).firstInstallTime;
+                        } catch (Throwable ignored) { }
+                        try {
+                            tb = pm.getPackageInfo(b.activityInfo.packageName, 0).firstInstallTime;
+                        } catch (Throwable ignored) { }
+                        return Long.compare(tb, ta);
+                    });
+                    for (android.content.pm.ResolveInfo ri : sorted) {
+                        if (out.size() >= 4) break;
+                        String pkg = ri.activityInfo.packageName;
+                        if (seen.contains(pkg) || pkg.equals(ctx.getPackageName())) continue;
+                        android.graphics.drawable.Drawable icon = null;
+                        try {
+                            icon = ri.loadIcon(pm);
+                        } catch (Throwable ignored) { }
+                        String label;
+                        try {
+                            label = String.valueOf(ri.loadLabel(pm));
+                        } catch (Throwable t) {
+                            label = pkg;
+                        }
+                        seen.add(pkg);
+                        out.add(new Object[]{icon, label, pkg, "已安装"});
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        return out;
+    }
+
+    // ---------------- 媒体与壁纸页 ----------------
+
+    private void buildMediaPage(LinearLayout page) {
+        final List<Feature> sys = sysFeatures();
+        LinearLayout r1 = swRow(2.6f, 16);
+        swCell(r1, buildWallpaperCard(swFeature(sys, "车机壁纸")), 8f, 16);
+        swCell(r1, buildMediaCard(swFeature(sys, "媒体监听")), 4f, 0);
+        page.addView(r1);
+
+        LinearLayout r2 = swRow(0.55f, 0);
+        LinearLayout nightCard = swCard(0, 0);
+        nightCard.setPadding(0, 0, 0, 0);
+        int mode = ThemeManager.getNightMode(this);
+        String chip = mode == ThemeManager.NIGHT_LIGHT ? "锁定浅色" : mode == ThemeManager.NIGHT_DARK ? "锁定深色" : "自动";
+        nightCard.addView(buildEntryRow(R.drawable.ic_display, SW_GRAY, "昼夜跟随",
+                "跟随系统 ui_night_mode，切换时向高德发送昼夜广播", chip, null), new LinearLayout.LayoutParams(-1, -1));
+        swCell(r2, nightCard, 1f, 0);
+        page.addView(r2);
+    }
+
+    /** 车机壁纸大卡（8/12）：标题行 + 开关 + 内联设置（预览 / 图源 / 裁剪 / 应用） */
+    private LinearLayout buildWallpaperCard(final Feature f) {
+        final int accent = SW_PURPLE;
+        LinearLayout card = swCard(0, 0);
+        card.setPadding(0, 0, 0, 0);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(22), dp(18), dp(22), dp(18));
+        head.setMinimumHeight(dp(86));
+        head.addView(swTile(R.drawable.ic_wallpaper, accent, 52, 14, false));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(16);
+        texts.setLayoutParams(tlp);
+        texts.addView(swText("车机壁纸", 21, swText(), true));
+        final TextView desc = swText("更换桌面壁纸与主题背景", 15, swSub(), false);
+        desc.setPadding(0, dp(2), 0, 0);
+        texts.addView(desc);
+        head.addView(texts);
+        if (f != null && f.toggle != null) {
+            head.addView(buildPill(f, accent, (state, busy) -> {
+                if (busy) {
+                    desc.setText("处理中…");
+                } else if (state == ToggleState.ON) {
+                    desc.setText("更换桌面壁纸与主题背景 · 已接管");
+                } else if (state == ToggleState.OFF) {
+                    desc.setText("更换桌面壁纸与主题背景 · 未接管");
+                } else {
+                    desc.setText("更换桌面壁纸与主题背景 · 无法读取");
+                }
+            }));
+        }
+        card.addView(head, new LinearLayout.LayoutParams(-1, -2));
+        boolean on;
+        try {
+            on = WallpaperPrefs.isEnabled(appCtx());
+        } catch (Throwable t) {
+            on = false;
+        }
+        if (on) {
+            card.addView(swDivider(22));
+            card.addView(buildWallpaperInline(accent), new LinearLayout.LayoutParams(-1, 0, 1f));
+        } else {
+            card.addView(swSpacer());
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
+            hlp.setMargins(dp(22), 0, dp(22), dp(22));
+            card.addView(swHintBox("车机壁纸未接管", "打开后这里会展开：壁纸预览、日间 / 夜间图源、裁剪（焦点 / 缩放）与应用按钮。壁纸只在桌面『车模模式』显示。"), hlp);
+        }
+        return card;
+    }
+
+    /** 媒体监听卡（4/12）：点击进入媒体页 + 当前播放子面板 */
+    private LinearLayout buildMediaCard(final Feature f) {
+        final int accent = SW_TEAL;
+        LinearLayout card = swCard(20, 18);
+        card.addView(swCardTop(R.drawable.ic_media, accent, "媒体监听", "正在播放的歌名与进度"));
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.HORIZONTAL);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+        blp.topMargin = dp(14);
+        bottom.setLayoutParams(blp);
+        TextView val = swText("点击进入", 16, swSub(), false);
+        bottom.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView chev = swText("›", 30, swSubDim(), false);
+        chev.setGravity(Gravity.CENTER);
+        bottom.addView(chev, new LinearLayout.LayoutParams(dp(22), dp(44)));
+        card.addView(bottom);
+
+        LinearLayout sub = new LinearLayout(this);
+        sub.setOrientation(LinearLayout.VERTICAL);
+        sub.setBackground(swInsetBg());
+        sub.setPadding(dp(18), dp(16), dp(18), dp(16));
+        TextView stitle = swText("当前播放", 14, swSubDim(), true);
+        stitle.setLetterSpacing(0.07f);
+        sub.addView(stitle);
+        final TextView song = swText("—", 19, swText(), true);
+        song.setSingleLine(true);
+        song.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        song.setPadding(0, dp(8), 0, 0);
+        sub.addView(song);
+        final TextView artist = swText("读取中…", 15, swSub(), false);
+        artist.setSingleLine(true);
+        artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sub.addView(artist);
+        LinearLayout track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        track.setBackground(swRound(swNight() ? 0x1FFFFFFF : 0x14000000, 3));
+        track.setClipToOutline(true);
+        final View fill = new View(this);
+        fill.setBackground(swRound(accent, 3));
+        final View rest = new View(this);
+        track.addView(fill, new LinearLayout.LayoutParams(0, -1, 0.01f));
+        track.addView(rest, new LinearLayout.LayoutParams(0, -1, 0.99f));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, dp(6));
+        tlp.topMargin = dp(14);
+        sub.addView(track, tlp);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+        slp.topMargin = dp(16);
+        card.addView(sub, slp);
+        card.addView(swSpacer());
+
+        addRipple(card);
+        card.setContentDescription("媒体监听，点击进入媒体页");
+        card.setOnClickListener(v -> openMedia());
+
+        final Context ctx = appCtx();
+        toggleExecutor.execute(() -> {
+            String title = null, who = null;
+            boolean playing = false;
+            try {
+                com.aion.assistant.media.MediaInfo info = com.aion.assistant.media.MediaMonitor.getNowPlaying(ctx);
+                if (info != null && !info.isEmpty()) {
+                    title = info.getTitle();
+                    who = info.getArtist();
+                    playing = info.isPlaying();
+                }
+            } catch (Throwable ignored) { }
+            final String t = title, a = who;
+            final boolean p = playing;
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                song.setText(t == null || t.trim().isEmpty() ? "暂无播放" : t);
+                String sub2 = a == null ? "" : a;
+                artist.setText(sub2.isEmpty() ? (t == null ? "未在播放媒体" : "正在播放") : sub2);
+                float f2 = p ? 0.99f : 0.01f;
+                LinearLayout.LayoutParams flp = (LinearLayout.LayoutParams) fill.getLayoutParams();
+                flp.weight = f2;
+                fill.setLayoutParams(flp);
+                LinearLayout.LayoutParams rlp = (LinearLayout.LayoutParams) rest.getLayoutParams();
+                rlp.weight = 1f - f2;
+                rest.setLayoutParams(rlp);
+            });
+        });
+        return card;
+    }
+
+    // ---------------- 快捷操作页（文件管理内联面板） ----------------
+
+    private void buildQuickPage(LinearLayout page) {
+        final List<Feature> sys = sysFeatures();
+        final Feature f = swFeature(sys, "文件管理");
+        final int accent = SW_PINK;
+        LinearLayout row = swRow(1f, 0);
+        LinearLayout card = swCard(0, 0);
+        card.setPadding(0, 0, 0, 0);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(22), dp(18), dp(22), dp(18));
+        head.setMinimumHeight(dp(86));
+        head.addView(swTile(R.drawable.ic_files, accent, 52, 14, false));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(16);
+        texts.setLayoutParams(tlp);
+        texts.addView(swText("文件管理", 21, swText(), true));
+        final TextView desc = swText("局域网内网页浏览 / 传文件（PIN 保护）", 15, swSub(), false);
+        desc.setPadding(0, dp(2), 0, 0);
+        texts.addView(desc);
+        head.addView(texts);
+        final TextView chip = swText("运行中 · 端口 8088", 15, swNight() ? 0xFF6CB6FF : SW_BLUE, false);
+        chip.setGravity(Gravity.CENTER);
+        chip.setSingleLine(true);
+        chip.setPadding(dp(14), 0, dp(14), 0);
+        chip.setBackground(swRound(swNight() ? 0x380A84FF : 0x260A84FF, 17));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, dp(34));
+        clp.rightMargin = dp(14);
+        head.addView(chip, clp);
+        if (f != null && f.toggle != null) {
+            head.addView(buildPill(f, accent, (state, busy) -> {
+                if (busy) {
+                    chip.setText("处理中…");
+                } else if (state == ToggleState.ON) {
+                    chip.setText("运行中 · 端口 8088");
+                    desc.setText("局域网内网页浏览 / 传文件（PIN 保护）");
+                } else if (state == ToggleState.OFF) {
+                    chip.setText("已关闭");
+                    desc.setText("打开后在同一热点 / 局域网用浏览器访问");
+                } else {
+                    chip.setText("无法读取");
+                }
+            }));
+        }
+        card.addView(head, new LinearLayout.LayoutParams(-1, -2));
+        boolean on;
+        try {
+            on = FileSharePrefs.isEnabled(appCtx());
+        } catch (Throwable t) {
+            on = false;
+        }
+        if (on) {
+            card.addView(swDivider(22));
+            card.addView(buildFileInlinePanel(accent), new LinearLayout.LayoutParams(-1, 0, 1f));
+        } else {
+            card.addView(swSpacer());
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
+            hlp.setMargins(dp(22), 0, dp(22), dp(20));
+            card.addView(swHintBox("文件管理已关闭", "打开后这里会展开：访问地址、访问 PIN、共享目录、最近日志，以及网页端权限开关（浏览 / 下载 / 上传 / 删除 / 重命名）。"), hlp);
+        }
+        swCell(row, card, 1f, 0);
+        page.addView(row);
+    }
+
+    // ---------------- 任务与终端页 ----------------
+
+    private void buildTasksPage(LinearLayout page) {
+        final List<Feature> tasks = taskFeatures();
+        LinearLayout r1 = swRow(1.0f, 16);
+        swCell(r1, buildEntryCard(swFeature(tasks, "开机任务"), "开机任务", "自定义开机自动执行任务", "读取中…"), 1f, 16);
+        swCell(r1, buildEntryCard(swFeature(tasks, "Shell 终端"), "Shell 终端", "进入系统 Shell 命令终端", "root · uid 1000"), 1f, 0);
+        page.addView(r1);
+
+        page.addView(swSectionHead("常用命令"));
+
+        LinearLayout r2 = swRow(1.85f, 0);
+        LinearLayout cmdCard = swCard(0, 0);
+        cmdCard.setPadding(0, 0, 0, 0);
+        String[][] cmds = {
+                {"查看车机网络状态", "ip addr · dumpsys connectivity"},
+                {"查看高德进程", "ps -A | grep autonavi"},
+                {"抓取主日志", "logcat -d -b main > /sdcard/main.log"}};
+        for (int i = 0; i < cmds.length; i++) {
+            cmdCard.addView(buildEntryRow(R.drawable.ic_shell, SW_TEAL, cmds[i][0], cmds[i][1], null, this::openShell),
+                    new LinearLayout.LayoutParams(-1, 0, 1f));
+            if (i < cmds.length - 1) cmdCard.addView(swDivider(20 + 44 + 14));
+        }
+        swCell(r2, cmdCard, 1f, 0);
+        page.addView(r2);
+
+        final Context ctx = appCtx();
+        toggleExecutor.execute(() -> {
+            int enabled = -1;
+            try {
+                enabled = com.aion.assistant.boottask.BootTaskStore.getInstance(ctx).getEnabledCount();
+            } catch (Throwable ignored) { }
+            final int n = enabled;
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (n >= 0) swSetRowDesc(r1.getChildAt(0), "已启用 " + n + " 项");
+            });
+        });
+    }
+
+    // ---------------- 设置页 ----------------
+
+    private void buildSettingsPage(LinearLayout page) {
+        final List<Feature> apps = appFeatures();
+        LinearLayout r1 = swRow(1.05f, 16);
+
+        LinearLayout listCard = swCard(0, 0);
+        listCard.setPadding(0, 0, 0, 0);
+        Feature permF = swFeature(apps, "权限管理");
+        Feature autoF = swFeature(apps, "自启管理");
+        listCard.addView(buildEntryRow(R.drawable.ic_perms, SW_YELLOW, "权限管理", "管理应用的系统权限", null,
+                permF != null ? permF.action : (Runnable) this::openPermissions), new LinearLayout.LayoutParams(-1, 0, 1f));
+        listCard.addView(swDivider(20 + 44 + 14));
+        listCard.addView(buildEntryRow(R.drawable.ic_autostart, SW_GREEN, "自启管理", "设置应用开机自启动", null,
+                autoF != null ? autoF.action : (Runnable) this::openAutoStart), new LinearLayout.LayoutParams(-1, 0, 1f));
+        swCell(r1, listCard, 1f, 16);
+        swCell(r1, buildAppearanceCard(), 1f, 0);
+        page.addView(r1);
+
+        LinearLayout r2 = swRow(1.0f, 0);
+        LinearLayout about = swCard(0, 0);
+        about.setPadding(0, 0, 0, 0);
+        about.addView(buildEntryRow(R.drawable.ic_info, SW_BLUE, "Aion Assistant",
+                "车机控制中心 · 版本 v" + com.aion.assistant.BuildConfig.VERSION_NAME
+                        + " (" + com.aion.assistant.BuildConfig.VERSION_CODE + ")", "已是最新", null),
+                new LinearLayout.LayoutParams(-1, 0, 1f));
+        about.addView(swDivider(20 + 44 + 14));
+        about.addView(buildEntryRow(R.drawable.ic_info, SW_GRAY, "开源与致谢", "开发分支 dev/source-glass-immersive-20261223",
+                null, this::showSystemInfoDialog), new LinearLayout.LayoutParams(-1, 0, 1f));
+        swCell(r2, about, 1f, 0);
+        page.addView(r2);
+    }
+
+    /** 外观卡（半宽）：主题与昼夜模式分段控件（写 ThemeManager 后 recreate 生效） */
+    private LinearLayout buildAppearanceCard() {
+        final int accent = SW_PURPLE;
+        LinearLayout card = swCard(22, 20);
+        card.addView(swCardTop(R.drawable.ic_display, accent, "外观", "界面主题与昼夜模式"));
+        Feature synthetic = new Feature("", "外观", "", R.color.ios_purple, R.drawable.ic_display, null,
+                MOD_SETTINGS, null, nightModeOptions);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+        slp.topMargin = dp(18);
+        card.addView(buildSegmented(synthetic, accent), slp);
+        TextView cur = swText("当前：" + swNightText() + "（ui_night_mode = "
+                + (ThemeManager.isNight(this) ? 2 : 1) + "）", 15, swSub(), false);
+        cur.setPadding(0, dp(14), 0, 0);
+        card.addView(cur);
+        return card;
+    }
+
+    /** 昼夜模式选项（外观卡的分段控件）：读 ThemeManager，写完 recreate 生效 */
+    private final Options nightModeOptions = new Options() {
+        private final String[] labels = {"跟随系统", "锁定浅色", "锁定深色"};
+
+        @Override public String[] labels() { return labels; }
+
+        @Override public void read(IndexCallback callback) {
+            callback.onResult(ThemeManager.getNightMode(appCtx()), null);
+        }
+
+        @Override public void select(int index, IndexCallback callback) {
+            ThemeManager.save(MainActivity.this, ThemeManager.getStyle(MainActivity.this), index);
+            callback.onResult(index, null);
+            mainHandler.post(() -> recreate());
+        }
+    };
+
+    // ---------------- 内联面板：文件管理（快捷操作页） ----------------
+
+    /** 内嵌小面板（inset box） */
+    private LinearLayout swInsetBox() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(swInsetBg());
+        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+        return box;
+    }
+
+    /** 弹性空白：把后面的内容压到卡片底部（折叠状态用） */
+    private View swSpacer() {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1f));
+        return v;
+    }
+
+    /** 折叠状态提示条（inset 小面板：小标题 + 说明） */
+    private LinearLayout swHintBox(String title, String text) {
+        LinearLayout box = swInsetBox();
+        box.addView(swText(title, 14, swSubDim(), true));
+        TextView tv = swText(text, 15, swSub(), false);
+        tv.setPadding(0, dp(6), 0, 0);
+        tv.setLineSpacing(0f, 1.15f);
+        box.addView(tv);
+        return box;
+    }
+
+    /** 文件管理内联面板：服务状态 / 访问地址 / 访问 PIN / 共享目录 / 最近日志 / 权限开关（不再进二级页） */
+    private View buildFileInlinePanel(final int accent) {
+        final Context ctx = appCtx();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(14), dp(22), dp(20));
+        box.setTag("inlinePanel");
+
+        final TextView tvState = swText("服务状态：读取中…", 16, swSub(), false);
+        box.addView(tvState);
+
+        // ---- 2×2 信息格 ----
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.HORIZONTAL);
+        grid.setBaselineAligned(false);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        glp.topMargin = dp(12);
+        box.addView(grid, glp);
+
+        LinearLayout leftCol = new LinearLayout(this);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout rightCol = new LinearLayout(this);
+        rightCol.setOrientation(LinearLayout.VERTICAL);
+
+        // 访问地址
+        LinearLayout addrBox = swInsetBox();
+        addrBox.addView(swText("访问地址（同一热点下浏览器打开）", 14, swSub(), false));
+        String[] ips = FileShareServer.listCandidateIPs();
+        int shown = 0;
+        if (ips != null) {
+            for (final String ip : ips) {
+                if (ip == null || ip.trim().isEmpty() || shown >= 2) continue;
+                final String url = "http://" + ip.trim() + ":8088";
+                LinearLayout addrRow = new LinearLayout(this);
+                addrRow.setOrientation(LinearLayout.HORIZONTAL);
+                addrRow.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams arlp = new LinearLayout.LayoutParams(-1, -2);
+                arlp.topMargin = dp(6);
+                addrRow.setLayoutParams(arlp);
+                TextView tv = swText(url, shown == 0 ? 20 : 17, swNight() ? 0xFF6CB6FF : SW_BLUE, true);
+                tv.setSingleLine(true);
+                tv.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                addrRow.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+                addrRow.addView(swMiniButton("复制", accent, () -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Aion 文件管理地址", url));
+                    Toast.makeText(MainActivity.this, "已复制：" + url, Toast.LENGTH_SHORT).show();
+                }, false));
+                addRipple(addrRow);
+                addrRow.setOnClickListener(v -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Aion 文件管理地址", url));
+                    Toast.makeText(MainActivity.this, "已复制：" + url, Toast.LENGTH_SHORT).show();
+                });
+                addrBox.addView(addrRow);
+                shown++;
+            }
+        }
+        if (shown == 0) {
+            TextView none = swText("未检测到可用网络地址，请连接热点或局域网后重试", 16, swSub(), false);
+            none.setPadding(0, dp(6), 0, 0);
+            addrBox.addView(none);
+        }
+        leftCol.addView(addrBox, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // 共享目录
+        LinearLayout dirBox = swInsetBox();
+        LinearLayout.LayoutParams dirlp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        dirlp.topMargin = dp(14);
+        dirBox.setLayoutParams(dirlp);
+        dirBox.addView(swText("共享目录", 14, swSub(), false));
+        String root = FileSharePrefs.getRootPath(ctx);
+        TextView dirText = swText(root == null ? "" : root, 18, swText(), false);
+        dirText.setPadding(0, dp(6), 0, 0);
+        dirText.setSingleLine(true);
+        dirText.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        dirBox.addView(dirText);
+        leftCol.addView(dirBox);
+
+        // 访问 PIN
+        LinearLayout pinBox = swInsetBox();
+        pinBox.addView(swText("访问 PIN", 14, swSub(), false));
+        LinearLayout pinRow = new LinearLayout(this);
+        pinRow.setOrientation(LinearLayout.HORIZONTAL);
+        pinRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(-1, -2);
+        prlp.topMargin = dp(4);
+        pinRow.setLayoutParams(prlp);
+        final TextView tvPin = swText("------", 30, accent, true);
+        tvPin.setLetterSpacing(0.12f);
+        pinRow.addView(tvPin, new LinearLayout.LayoutParams(0, -2, 1f));
+        pinRow.addView(swMiniButton("更换 PIN", accent, () -> {
+            FileShareService.rotatePin();
+            Toast.makeText(MainActivity.this, "PIN 已更换", Toast.LENGTH_SHORT).show();
+        }, true));
+        pinBox.addView(pinRow);
+        rightCol.addView(pinBox, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // 最近访问日志
+        LinearLayout logBox = swInsetBox();
+        LinearLayout.LayoutParams loglp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        loglp.topMargin = dp(14);
+        logBox.setLayoutParams(loglp);
+        logBox.addView(swText("最近日志", 14, swSub(), false));
+        final TextView tvLog = swText(formatFileLog(FileSharePrefs.getLog(ctx)), 15, swSub(), false);
+        tvLog.setPadding(0, dp(6), 0, 0);
+        tvLog.setMaxLines(3);
+        tvLog.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tvLog.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1f));
+        logBox.addView(tvLog);
+        logBox.addView(swMiniButton("清空", accent, () -> {
+            FileSharePrefs.clearLog(ctx);
+            tvLog.setText("暂无日志");
+            Toast.makeText(MainActivity.this, "日志已清空", Toast.LENGTH_SHORT).show();
+        }, true));
+        rightCol.addView(logBox);
+
+        grid.addView(leftCol, new LinearLayout.LayoutParams(0, -1, 1f));
+        LinearLayout.LayoutParams rclp = new LinearLayout.LayoutParams(0, -1, 1f);
+        rclp.leftMargin = dp(14);
+        grid.addView(rightCol, rclp);
+
+        // ---- 权限开关 ----
+        TextView permTitle = swText("权限开关", 14, swSubDim(), true);
+        permTitle.setLetterSpacing(0.07f);
+        permTitle.setPadding(0, dp(16), 0, dp(12));
+        box.addView(permTitle);
+        LinearLayout permRow = new LinearLayout(this);
+        permRow.setOrientation(LinearLayout.HORIZONTAL);
+        permRow.setBaselineAligned(false);
+        addFilePermCard(permRow, "浏览目录", "列出共享目录文件", FileSharePrefs.isBrowse(ctx),
+                label -> FileSharePrefs.setBrowse(ctx, label), 12);
+        addFilePermCard(permRow, "下载文件", "支持断点续传 Range", FileSharePrefs.isDownload(ctx),
+                label -> FileSharePrefs.setDownload(ctx, label), 12);
+        addFilePermCard(permRow, "上传文件", "写入共享目录", FileSharePrefs.isUpload(ctx),
+                label -> FileSharePrefs.setUpload(ctx, label), 12);
+        addFilePermCard(permRow, "删除文件", "删除共享目录文件", FileSharePrefs.isDelete(ctx),
+                label -> FileSharePrefs.setDelete(ctx, label), 12);
+        addFilePermCard(permRow, "重命名", "同目录内改名", FileSharePrefs.isRename(ctx),
+                label -> FileSharePrefs.setRename(ctx, label), 0);
+        box.addView(permRow);
+
+        // 服务状态 / PIN 异步出来，每 1 秒刷新一次（页面销毁自动停）
+        final Runnable tick = new Runnable() {
+            @Override public void run() {
+                if (!box.isAttachedToWindow()) return;
+                String state = FileShareService.getRuntimeState();
+                String label = "RUNNING".equals(state) ? "服务状态：已监听（端口 8088）"
+                        : "FAILED".equals(state) ? "服务状态：启动失败，请关闭后重试"
+                        : "服务状态：正在启动，尚未确认监听";
+                if (!android.text.TextUtils.equals(tvState.getText(), label)) {
+                    tvState.setText(label);
+                    tvState.setTextColor("RUNNING".equals(state) ? SW_GREEN : swSub());
+                }
+                char[] pin = FileShareService.getCurrentPin();
+                String pinText = "RUNNING".equals(state) && pin != null ? new String(pin) : "未启动";
+                if (!android.text.TextUtils.equals(tvPin.getText(), pinText)) tvPin.setText(pinText);
+                box.postDelayed(this, 1000L);
+            }
+        };
+        box.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { box.removeCallbacks(tick); box.post(tick); }
+            @Override public void onViewDetachedFromWindow(View v) { box.removeCallbacks(tick); }
+        });
+        return box;
+    }
+
+    /** 文件管理权限卡：标题 + 说明 + 62×36 开关 */
+    private void addFilePermCard(LinearLayout parent, String title, String desc, boolean checked,
+                                 final java.util.function.Consumer<Boolean> onChange, int rightMarginDp) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(swInsetBg());
+        card.setPadding(dp(14), dp(14), dp(14), dp(14));
+        card.addView(swText(title, 18, swText(), true));
+        TextView d = swText(desc, 13, swSub(), false);
+        d.setSingleLine(true);
+        d.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(d);
+        final SwSwitch sw = new SwSwitch(this, dp(1));
+        sw.setChecked(checked);
+        sw.setOnChange(isChecked -> {
+            onChange.accept(isChecked);
+            Toast.makeText(this, title + (isChecked ? "：已开启" : "：已关闭"), Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(62), dp(36));
+        slp.topMargin = dp(12);
+        card.addView(sw, slp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp.rightMargin = dp(rightMarginDp);
+        parent.addView(card, lp);
+    }
+
+    /** 文件管理日志只显示最近 5 条 */
+    private static String formatFileLog(org.json.JSONArray arr) {
+        if (arr == null || arr.length() == 0) return "暂无日志";
+        int start = Math.max(0, arr.length() - 5);
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i < arr.length(); i++) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(arr.optString(i));
+        }
+        return sb.toString();
+    }
+
+    // ---------------- 内联面板：车机壁纸（媒体与壁纸页） ----------------
+
+    /** 车机壁纸内联面板：预览 / 图源 / 裁剪 / 应用（不再进二级页） */
+    private View buildWallpaperInline(final int accent) {
+        final Context ctx = appCtx();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(18), dp(22), dp(20));
+        box.setTag("inlinePanel");
+
+        boolean ours = WallpaperController.isOurWallpaper(ctx);
+        if (!ours) {
+            WallpaperController.applyCurrent(ctx); // 已开启但系统未绑定 → 自动重新接管一次
+            ours = WallpaperController.isOurWallpaper(ctx);
+        }
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setBaselineAligned(false);
+        top.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+
+        // 左：预览（与引擎同一套 cover×zoom + 焦点公式），300×230 圆角 18
+        final ImageView preview = new ImageView(this);
+        preview.setScaleType(ImageView.ScaleType.MATRIX);
+        GradientDrawable pbg = new GradientDrawable();
+        pbg.setCornerRadius(dp(18));
+        pbg.setColor(swNight() ? 0x22FFFFFF : 0x11000000);
+        preview.setBackground(pbg);
+        preview.setClipToOutline(true);
+        preview.setContentDescription("壁纸预览");
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(300), dp(230));
+        plp.gravity = Gravity.TOP;
+        top.addView(preview, plp);
+
+        final float[] fx = {WallpaperPrefs.getFocusX(ctx)};
+        final float[] fy = {WallpaperPrefs.getFocusY(ctx)};
+        final float[] zoom = {WallpaperPrefs.getZoom(ctx)};
+        final Bitmap[] bmp = {null};
+        String dayPath = WallpaperPrefs.getDayPath(ctx);
+        if (dayPath != null && dayPath.length() > 0 && !WallpaperPrefs.isDayVideo(ctx)) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(dayPath, o);
+            int sample = 1;
+            int maxDim = Math.max(o.outWidth, o.outHeight);
+            while (maxDim / sample > 1024) sample *= 2;
+            o.inJustDecodeBounds = false;
+            o.inSampleSize = sample;
+            try {
+                bmp[0] = BitmapFactory.decodeFile(dayPath, o);
+            } catch (Throwable ignored) { }
+        }
+        final Runnable applyPreview = new Runnable() {
+            @Override public void run() {
+                Bitmap b = bmp[0];
+                if (b == null || preview.getWidth() <= 0 || preview.getHeight() <= 0) return;
+                int vw = preview.getWidth(), vh = preview.getHeight();
+                int iw = b.getWidth(), ih = b.getHeight();
+                float cover = Math.max((float) vw / iw, (float) vh / ih);
+                float s = cover * zoom[0];
+                Matrix m = new Matrix();
+                m.setScale(s, s);
+                m.postTranslate(vw / 2f - iw * fx[0] * s, vh / 2f - ih * fy[0] * s);
+                preview.setImageBitmap(b);
+                preview.setImageMatrix(m);
+            }
+        };
+        preview.addOnLayoutChangeListener((v, l, t, r, bt, ol, ot, or, ob) -> applyPreview.run());
+        if (bmp[0] != null) applyPreview.run();
+
+        // 右：状态 / 图源 / 按钮
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        rlp.leftMargin = dp(20);
+        right.setLayoutParams(rlp);
+        top.addView(right);
+
+        TextView status = swText("当前：" + (ours ? "已接管（壁纸服务运行中）" : "已开启，等待系统 bind"),
+                16, ours ? SW_GREEN : swSub(), false);
+        right.addView(status);
+        TextView hint = swText("只在桌面「车模模式」显示，地图模式下会被高德覆盖。", 15, swSub(), false);
+        hint.setPadding(0, dp(4), 0, 0);
+        right.addView(hint);
+        String np = WallpaperPrefs.getNightPath(ctx);
+        if (dayPath != null && !dayPath.isEmpty() && WallpaperPrefs.isDayVideo(ctx)) {
+            TextView v = swText("当前是视频壁纸（裁剪只对图片生效）", 15, swSub(), false);
+            v.setPadding(0, dp(4), 0, 0);
+            right.addView(v);
+        } else if (dayPath == null || dayPath.isEmpty()) {
+            TextView v = swText(np == null || np.isEmpty() ? "还没选壁纸：点下面『更换图片』选取（内置壁纸或本地图片）"
+                    : "日间未选择，夜间已选：" + new File(np).getName(), 15, swSub(), false);
+            v.setPadding(0, dp(4), 0, 0);
+            right.addView(v);
+        }
+
+        TextView srcTitle = swText("图源", 19, swText(), true);
+        srcTitle.setPadding(0, dp(12), 0, dp(10));
+        right.addView(srcTitle);
+        LinearLayout thumbs = new LinearLayout(this);
+        thumbs.setOrientation(LinearLayout.HORIZONTAL);
+        thumbs.addView(buildWallpaperThumb(true, accent, 0));
+        thumbs.addView(buildWallpaperThumb(false, accent, 12));
+        right.addView(thumbs);
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.setPadding(0, dp(14), 0, 0);
+        btns.addView(swMiniButton("更换图片", accent, () -> pickWallpaper(true), false));
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(-2, -2);
+        blp2.leftMargin = dp(10);
+        btns.addView(swMiniButton("恢复原厂壁纸", accent, () -> {
+            boolean ok = WallpaperController.restoreOriginal(appCtx());
+            Toast.makeText(MainActivity.this, ok ? "已恢复原厂壁纸" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
+            rebuildKeepScroll();
+        }, true), blp2);
+        LinearLayout.LayoutParams blp3 = new LinearLayout.LayoutParams(-2, -2);
+        blp3.leftMargin = dp(10);
+        btns.addView(swMiniButton("应用", accent, () -> {
+            WallpaperController.applyCurrent(appCtx());
+            Toast.makeText(MainActivity.this, "已应用壁纸（桌面车模模式可见）", Toast.LENGTH_SHORT).show();
+        }, true), blp3);
+        right.addView(btns);
+
+        box.addView(top, new LinearLayout.LayoutParams(-1, -2));
+        box.addView(swSpacer());
+
+        // 裁剪：3 个滑条并排
+        View div = new View(this);
+        div.setBackgroundColor(swLine());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
+        dlp.topMargin = dp(16);
+        box.addView(div, dlp);
+        TextView cropTitle = swText("裁剪（焦点 / 缩放，松手生效）", 14, swSubDim(), true);
+        cropTitle.setLetterSpacing(0.07f);
+        cropTitle.setPadding(0, dp(16), 0, dp(12));
+        box.addView(cropTitle);
+        LinearLayout cropRow = new LinearLayout(this);
+        cropRow.setOrientation(LinearLayout.HORIZONTAL);
+        cropRow.setBaselineAligned(false);
+        cropRow.addView(buildCropCell("水平位置", 0, 100, Math.round(fx[0] * 100), accent,
+                v -> { fx[0] = WallpaperPrefs.clampFocus(v / 100f); applyPreview.run(); },
+                () -> WallpaperPrefs.setCrop(ctx, fx[0], fy[0], zoom[0])), cropCellLp(dp(22)));
+        cropRow.addView(buildCropCell("垂直位置", 0, 100, Math.round(fy[0] * 100), accent,
+                v -> { fy[0] = WallpaperPrefs.clampFocus(v / 100f); applyPreview.run(); },
+                () -> WallpaperPrefs.setCrop(ctx, fx[0], fy[0], zoom[0])), cropCellLp(dp(22)));
+        cropRow.addView(buildCropCell("缩放", 5, 600, Math.round(zoom[0] * 100), accent,
+                v -> { zoom[0] = WallpaperPrefs.clampZoom(v / 100f); applyPreview.run(); },
+                () -> WallpaperPrefs.setCrop(ctx, fx[0], fy[0], zoom[0])), cropCellLp(0));
+        box.addView(cropRow);
+        return box;
+    }
+
+    private LinearLayout.LayoutParams cropCellLp(int rightMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp.rightMargin = rightMargin;
+        return lp;
+    }
+
+    /** 裁剪滑条单元：标签 + 滑条 */
+    private LinearLayout buildCropCell(String label, final int min, final int max, int progress, int accent,
+                                       final java.util.function.IntConsumer onProgress, final Runnable onDone) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        TextView tv = swText(label, 15, swSub(), false);
+        tv.setPadding(0, 0, 0, dp(10));
+        cell.addView(tv);
+        final SwSlider slider = new SwSlider(this, dp(1), accent, swNight() ? 0x24FFFFFF : 0x1F000000);
+        slider.setMax(max - min);
+        slider.setProgress(Math.max(0, Math.min(max - min, progress - min)));
+        slider.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(28)));
+        slider.setContentDescription(label + "滑条");
+        slider.setListener(new SwSlider.Listener() {
+            @Override public void onProgress(int p, boolean fromUser) {
+                if (fromUser) onProgress.accept(min + p);
+            }
+
+            @Override public void onStop(int p) {
+                onDone.run();
+            }
+        });
+        cell.addView(slider);
+        return cell;
+    }
+
+    /** 壁纸图源缩略图：有图时显示真实缩略图，选中态用强调色描边 */
+    private FrameLayout buildWallpaperThumb(final boolean day, int accent, int leftMarginDp) {
+        final Context ctx = appCtx();
+        String path = day ? WallpaperPrefs.getDayPath(ctx) : WallpaperPrefs.getNightPath(ctx);
+        boolean has = path != null && !path.isEmpty();
+        FrameLayout thumb = new FrameLayout(this);
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                day ? new int[]{0xFF7FB6FF, 0xFF2C5A9E, 0xFF1A2F55} : new int[]{0xFF1B2A4A, 0xFF0E1730, 0xFF16263C});
+        bg.setCornerRadius(dp(13));
+        bg.setStroke(Math.max(1, dp(has ? 2 : 1)), has ? accent : 0x33FFFFFF);
+        thumb.setBackground(bg);
+        thumb.setClipToOutline(true);
+        if (has) {
+            Bitmap b = swDecodeThumb(path);
+            if (b != null) {
+                ImageView iv = new ImageView(this);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                iv.setImageBitmap(b);
+                thumb.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+            }
+        }
+        TextView label = swText(day ? "日间" : "夜间", 13, 0xFFFFFFFF, true);
+        FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        llp.leftMargin = dp(9);
+        llp.bottomMargin = dp(7);
+        thumb.addView(label, llp);
+        addRipple(thumb);
+        thumb.setContentDescription((day ? "日间" : "夜间") + "壁纸图源");
+        thumb.setOnClickListener(v -> pickWallpaper(day));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(132), dp(82));
+        tlp.leftMargin = dp(leftMarginDp);
+        thumb.setLayoutParams(tlp);
+        return thumb;
+    }
+
+    private Bitmap swDecodeThumb(String path) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, o);
+            int sample = 1;
+            int maxDim = Math.max(o.outWidth, o.outHeight);
+            while (maxDim / sample > 320) sample *= 2;
+            o.inJustDecodeBounds = false;
+            o.inSampleSize = sample;
+            return BitmapFactory.decodeFile(path, o);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private void pickWallpaper(final boolean day) {
+        final Context ctx = appCtx();
+        String path = day ? WallpaperPrefs.getDayPath(ctx) : WallpaperPrefs.getNightPath(ctx);
+        WallpaperPickerDialog.show(this, day, path1 -> {
+            if (path1 == null) return;
+            boolean vid = path1.toLowerCase(java.util.Locale.US).endsWith(".mp4");
+            WallpaperPrefs.setSource(appCtx(), day, path1, vid);
+            WallpaperController.applyCurrent(appCtx());
+            Toast.makeText(this, "已选择" + (day ? "日间" : "夜间") + "壁纸：" + new File(path1).getName(),
+                    Toast.LENGTH_SHORT).show();
+            rebuildKeepScroll();
+        });
     }
 
     /** 屏幕旋转方向：自动 / 0° / 90°（与显示调优页同一组系统设置） */
@@ -1383,16 +3521,6 @@ public class MainActivity extends ImmersiveBaseActivity {
                             success ? null : "熄屏时间设置未生效（权限不足？）")));
         }
     };
-
-    /** 滑块位置参数：开在右，关在左 */
-    private FrameLayout.LayoutParams thumbParams(boolean on, int thumbD, int pillH) {
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(thumbD, thumbD);
-        lp.gravity = (on ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL;
-        int inset = dp(5);
-        lp.setMargins(on ? 0 : inset, 0, on ? inset : 0, 0);
-        return lp;
-    }
-
     /** 遍历视图树，触发所有胶囊 / 选项按真实状态刷新（每次回到首页、切换模块时调用）。 */
     private void refreshAllPills(View root) {
         if (root == null) return;
@@ -1455,267 +3583,6 @@ public class MainActivity extends ImmersiveBaseActivity {
      * 在行下方追加“展开行”：不用进二级页就能操作。
      *  - 自动亮度胶囊关闭（手动模式）→ 正下方展开一行亮度滑条
      *  - 沉浸模式胶囊开启 → 正下方展开子选项（恢复系统栏 / 全局沉浸开关）
-     */
-    private void addExpandedRows(LinearLayout list, Feature f) {
-        if (f.toggle == null) return;
-        int accent = ThemeManager.moduleAccent(this, f.module);
-        if ("自动亮度".equals(f.title)) {
-            boolean auto;
-            try {
-                auto = com.aion.assistant.display.DisplayController.isAutoBrightnessEnabled(appCtx());
-            } catch (Throwable t) {
-                auto = true; // 读不到时按自动处理，不展开
-            }
-            if (!auto) {
-                addRowDivider(list);
-                list.addView(buildBrightnessRow(accent));
-            }
-        } else if ("沉浸模式".equals(f.title)) {
-            boolean on, global;
-            try {
-                on = com.aion.assistant.display.DisplayController.isAppImmersiveEnabled(appCtx());
-            } catch (Throwable t) {
-                on = false;
-            }
-            try {
-                global = com.aion.assistant.display.DisplayController.isGlobalImmersiveEnabled(appCtx());
-            } catch (Throwable t) {
-                global = false;
-            }
-            // 只要本 App 沉浸或全局沉浸任一开启就显示子选项，避免关掉沉浸模式后全局沉浸没法关
-            if (on || global) {
-                addRowDivider(list);
-                list.addView(buildImmersiveRestoreRow(accent));
-                addRowDivider(list);
-                list.addView(buildGlobalImmersiveRow(accent));
-            }
-        } else if ("文件管理".equals(f.title)) {
-            // 文件管理开关打开后，正下方直接给入口行，不用再进二级页
-            boolean on;
-            try {
-                on = com.aion.assistant.fileshare.FileSharePrefs.isEnabled(appCtx());
-            } catch (Throwable t) {
-                on = false;
-            }
-            if (on) {
-                addRowDivider(list);
-                list.addView(buildOpenRow(R.drawable.ic_files, accent, "打开文件管理",
-                        "网页浏览 / 上传下载（局域网，PIN 保护）", this::openFileManager));
-            }
-        }
-    }
-
-    /** 展开行：点整行进入某个页面的入口行（右侧带箭头） */
-    private View buildOpenRow(int iconRes, int accent, String title, String desc, final Runnable action) {
-        LinearLayout row = rowShell(iconRes, accent, title, desc);
-        TextView arrow = new TextView(this);
-        arrow.setText("›");
-        arrow.setTextSize(30f);
-        arrow.setTextColor(palette.sub);
-        arrow.setGravity(Gravity.CENTER);
-        arrow.setContentDescription("进入" + title);
-        row.addView(arrow, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        addRipple(row);
-        row.setContentDescription(title);
-        row.setOnClickListener(v -> action.run());
-        return row;
-    }
-
-    /** 展开行：亮度调节滑条（拖动中只更新百分比文字，松手后写入并读回） */
-    private View buildBrightnessRow(int accent) {
-        LinearLayout row = rowShell(R.drawable.ic_display, accent, "亮度调节", "拖动调节，松手生效");
-        final int max = Math.max(1, com.aion.assistant.display.DisplayController.getBrightnessMax(appCtx()));
-        final int cur = Math.max(0, Math.min(max,
-                com.aion.assistant.display.DisplayController.readBrightness(appCtx())));
-
-        final android.widget.SeekBar bar = new android.widget.SeekBar(this);
-        bar.setMax(max);
-        bar.setProgress(cur);
-        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
-        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
-        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x33FFFFFF));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(360), dp(48));
-        bar.setLayoutParams(blp);
-        bar.setContentDescription("亮度滑条，当前 " + pctText(cur, max));
-
-        final TextView pct = new TextView(this);
-        pct.setText(pctText(cur, max));
-        pct.setTextSize(18f);
-        pct.setTextColor(palette.text);
-        pct.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(84), dp(48));
-        pct.setLayoutParams(plp);
-
-        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(android.widget.SeekBar s, int progress, boolean fromUser) {
-                if (fromUser) pct.setText(pctText(progress, max)); // 拖动中只改文字，不写系统
-            }
-
-            @Override public void onStartTrackingTouch(android.widget.SeekBar s) { }
-
-            @Override public void onStopTrackingTouch(android.widget.SeekBar s) {
-                final int target = s.getProgress();
-                com.aion.assistant.display.DisplayController.setManualBrightness(appCtx(), target, success -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    int actual = com.aion.assistant.display.DisplayController.readBrightness(appCtx());
-                    s.setProgress(actual);              // 以读回值为准
-                    pct.setText(pctText(actual, max));
-                    bar.setContentDescription("亮度滑条，当前 " + pctText(actual, max));
-                    if (!success || actual != target) {
-                        Toast.makeText(MainActivity.this, "亮度设置未生效（读回 " + pctText(actual, max) + "）",
-                                Toast.LENGTH_SHORT).show();
-                    }
-                    refreshAdbStatus();
-                });
-            }
-        });
-
-        row.addView(bar);
-        row.addView(pct);
-        row.setContentDescription("亮度调节，" + pctText(cur, max));
-        return row;
-    }
-
-    private String pctText(int value, int max) {
-        int p = max <= 0 ? 0 : Math.round(value * 100f / max);
-        return Math.max(0, Math.min(100, p)) + "%";
-    }
-
-    /** 展开行：恢复系统栏（全部关闭沉浸并恢复系统栏，含全局沉浸） */
-    private View buildImmersiveRestoreRow(int accent) {
-        LinearLayout row = rowShell(R.drawable.ic_display, accent, "恢复系统栏", "全部关闭沉浸并恢复系统栏（含全局沉浸）");
-        TextView go = new TextView(this);
-        go.setText("恢复");
-        go.setTextSize(16f);
-        go.setGravity(Gravity.CENTER);
-        go.setPadding(dp(18), dp(9), dp(18), dp(9));
-        GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(dp(10));
-        gd.setColor((accent & 0x00FFFFFF) | 0x2E000000);
-        gd.setStroke(Math.max(1, dp(2)), accent);
-        go.setBackground(gd);
-        go.setTextColor(palette.text);
-        go.setContentDescription("恢复系统栏，全部关闭沉浸");
-        row.addView(go);
-        addRipple(row);
-        row.setOnClickListener(v -> com.aion.assistant.display.DisplayController.exitAllImmersive(appCtx(), success -> {
-            if (isFinishing() || isDestroyed()) return;
-            // 与 DisplayActivity.onImmersiveRestoreClicked 相同的确认与提示
-            boolean appOn = com.aion.assistant.display.DisplayController.isAppImmersiveEnabled(appCtx());
-            String policy = com.aion.assistant.display.DisplayController.readPolicyControl(appCtx());
-            boolean anyImmersive = !com.aion.assistant.display.DisplayController.stripImmersiveRules(policy).equals(policy);
-            if (!success || appOn || anyImmersive) {
-                Toast.makeText(this, "全部关闭未确认：" + com.aion.assistant.display.DisplayController.describePolicyControl(policy),
-                        Toast.LENGTH_LONG).show();
-            } else {
-                Toast.makeText(this, "已全部关闭沉浸并恢复系统栏", Toast.LENGTH_SHORT).show();
-            }
-            applyImmersiveFullscreen();
-            final int keepY = rowsScrollView == null ? 0 : rowsScrollView.getScrollY();
-            buildSections();
-            if (rowsScrollView != null) {
-                final android.widget.ScrollView sv2 = rowsScrollView;
-                sv2.post(() -> sv2.scrollTo(0, keepY));
-            }
-            refreshAdbStatus();
-        }));
-        return row;
-    }
-
-    /** 展开行：全局沉浸开关（二次确认逻辑在 globalImmersiveToggle 里） */
-    private View buildGlobalImmersiveRow(int accent) {
-        LinearLayout row = rowShell(R.drawable.ic_display, accent, "全局沉浸", "所有 App 隐藏系统栏（本助手除外）");
-        Feature synthetic = new Feature("", "全局沉浸", "", R.color.ios_teal, R.drawable.ic_display, null,
-                MOD_SYSTEM, globalImmersiveToggle);
-        row.addView(buildPill(synthetic, accent));
-        row.setContentDescription("全局沉浸");
-        return row;
-    }
-
-    /** 行左侧图标块：实心强调色圆角方块 + 白色线条图标（参考图样式） */
-    private View buildRowIcon(int iconRes, int accent) {
-        FrameLayout tile = new FrameLayout(this);
-        int size = dp(ROW_ICON_DP);
-        tile.setLayoutParams(new LinearLayout.LayoutParams(size, size));
-        if (accent == 0) accent = palette.accent;
-        GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(dp(ROW_ICON_RADIUS_DP));
-        gd.setColor(accent);
-        tile.setBackground(gd);
-        ImageView iv = new ImageView(this);
-        int glyph = Math.round(size * 0.54f);
-        FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(glyph, glyph);
-        glp.gravity = Gravity.CENTER;
-        iv.setLayoutParams(glp);
-        iv.setImageResource(iconRes);
-        // 图标本身是白色线条矢量，这里再显式染白，保证放在彩色块上是纯白
-        iv.setColorFilter(0xFFFFFFFF);
-        tile.addView(iv);
-        return tile;
-    }
-
-    /** 行少时把行高在 104~120dp 之间适当放大，尽量把容器撑满（首帧后再做，不阻塞） */
-    private void stretchRows(final LinearLayout list) {
-        list.post(() -> {
-            int h = list.getHeight();
-            if (h <= 0) return;
-            int rows = 0, fixed = 0;
-            for (int i = 0; i < list.getChildCount(); i++) {
-                View c = list.getChildAt(i);
-                if ("row".equals(c.getTag())) {
-                    rows++;
-                } else {
-                    fixed += c.getMeasuredHeight();
-                    if (c.getLayoutParams() instanceof LinearLayout.LayoutParams) {
-                        fixed += ((LinearLayout.LayoutParams) c.getLayoutParams()).topMargin
-                                + ((LinearLayout.LayoutParams) c.getLayoutParams()).bottomMargin;
-                    }
-                }
-            }
-            if (rows == 0) return;
-            int per = (h - fixed) / rows;
-            int target = Math.max(dp(ROW_MIN_DP), Math.min(per, dp(ROW_MAX_DP)));
-            for (int i = 0; i < list.getChildCount(); i++) {
-                View c = list.getChildAt(i);
-                if ("row".equals(c.getTag())) c.setMinimumHeight(target);
-            }
-        });
-    }
-
-    /** 右侧内容容器：圆角 + 细描边 + 略亮于面板的半透明底（参考图里的圆角列表容器） */
-    private GradientDrawable rowsContainerBg() {
-        boolean night = palette.night;
-        GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                night ? new int[]{0x26FFFFFF, 0x12FFFFFF} : new int[]{0x99FFFFFF, 0x55FFFFFF});
-        gd.setCornerRadius(dp(22));
-        gd.setStroke(Math.max(1, dp(1)), night ? 0x22FFFFFF : 0x66FFFFFF);
-        return gd;
-    }
-
-    private GradientDrawable glassSurface(boolean subtle) {
-        return HomeGlassDrawable.surface(getResources().getDisplayMetrics().density, palette.night, subtle);
-    }
-
-    private TextView glassText(String text, float size, boolean strong) {
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(size);
-        view.setTextColor(strong ? palette.text : palette.sub);
-        if (strong) view.setTypeface(null, Typeface.BOLD);
-        return view;
-    }
-
-    private TextView glassButton(String text, Runnable action) {
-        TextView view = glassText(text, 14, false);
-        view.setTextColor(palette.accent);
-        view.setGravity(Gravity.CENTER);
-        view.setPadding(dp(10), 0, dp(10), 0);
-        addRipple(view);
-        view.setOnClickListener(v -> action.run());
-        return view;
-    }
-
-    /**
      * 添加一个分类卡片（标题 + 图标行）。weight>0 时为并排卡片（主题 A），否则整行（主题 B）。
      * 按行 LinearLayout 拼（修 B-003：GridView 套 ScrollView 真车裁切）。
      */
@@ -1855,7 +3722,6 @@ public class MainActivity extends ImmersiveBaseActivity {
         return cell;
     }
 
-    /** 主题选择：先选款式，再选昼夜（跟随车机/锁定浅色/锁定深色），保存后 recreate 即时生效。 */
     private void showThemeDialog() {
         final String[] styles = {"浅色卡片", "深色夜驾", "玻璃侧栏"};
         final int[] picked = {ThemeManager.getStyle(this)};
@@ -1938,13 +3804,16 @@ public class MainActivity extends ImmersiveBaseActivity {
     private void refreshAdbStatus() {
         int enabled = AdbController.readAdbEnabled(this);
         String port = AdbController.readTcpPort(this);
-        String state = enabled == 1 ? "开" : "关";
         String portText = port == null || port.isEmpty() ? "未设置" : port;
         if (tvHeaderStatus != null) {
-            // 底部状态行右侧：纯文字，不是按钮；固定最小宽度保证可见
-            tvHeaderStatus.setText("ADB · " + state);
+            // 右上角 ADB 状态胶囊（玻璃侧栏样式）：绿点 = 已开启，灰点 = 已关闭
+            tvHeaderStatus.setText(enabled == 1 ? "ADB 已开启" : "ADB 已关闭");
             tvHeaderStatus.setContentDescription("ADB 调试：" + (enabled == 1 ? "已开启" : "已关闭")
                     + "，TCP 端口 " + portText);
+        }
+        if (adbPillDot != null && adbPillDot.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) adbPillDot.getBackground()).setColor(enabled == 1 ? SW_GREEN
+                    : (palette != null && palette.night ? 0x59EBEBF5 : 0x598E8E93));
         }
         TextView heroTitle = findViewById(R.id.tv_hero_adb);
         if (heroTitle != null) {
@@ -2051,6 +3920,18 @@ public class MainActivity extends ImmersiveBaseActivity {
                 .show();
     }
 
+    // ================= 内联设置面板（文件管理 / 车机壁纸）：胶囊打开就在行下方展开 =================
+
+    /** 内联面板里的小标题 */
+    private void rebuildKeepScroll() {
+        final int keepY = rowsScrollView == null ? 0 : rowsScrollView.getScrollY();
+        buildSections();
+        if (rowsScrollView != null) {
+            final android.widget.ScrollView sv = rowsScrollView;
+            sv.post(() -> sv.scrollTo(0, keepY));
+        }
+    }
+
     /** 按压水波纹反馈（车载触控确认感）。 */
     private void addRipple(View v) {
         android.util.TypedValue tv = new android.util.TypedValue();
@@ -2060,7 +3941,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         v.setClickable(true);
     }
 
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+    /** dp → px，同时乘全局 uiScale（屏幕自适应比例，见 initUiScale）。 */
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density * uiScale);
     }
 }

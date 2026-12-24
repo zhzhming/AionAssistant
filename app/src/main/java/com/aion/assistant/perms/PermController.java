@@ -905,6 +905,31 @@ public final class PermController {
      *
      * @return AppOpsManager.MODE_* 之一；读失败返回 MODE_DEFAULT(3)
      */
+    /** unsafeCheckOpNoThrow 的方法句柄：只查一次（API 28+ 才有），查不到返回 null，不再重复抛异常 */
+    private static volatile boolean sUnsafeOpChecked = false;
+    private static volatile Method sUnsafeOpMethod = null;
+
+    private static Method unsafeOpMethod() {
+        if (!sUnsafeOpChecked) {
+            synchronized (PermController.class) {
+                if (!sUnsafeOpChecked) {
+                    Method m = null;
+                    if (android.os.Build.VERSION.SDK_INT >= 28) {
+                        try {
+                            m = AppOpsManager.class.getMethod(
+                                    "unsafeCheckOpNoThrow", String.class, int.class, String.class);
+                        } catch (Throwable ignored) {
+                            m = null;
+                        }
+                    }
+                    sUnsafeOpMethod = m;
+                    sUnsafeOpChecked = true;
+                }
+            }
+        }
+        return sUnsafeOpMethod;
+    }
+
     private static int readOpMode(Context app, int uid, String packageName, String op) {
         AppOpsManager aom;
         try {
@@ -916,15 +941,17 @@ public final class PermController {
             return -1; // UNKNOWN, cannot prove a permission was disabled
         }
         // 1) 反射 unsafeCheckOpNoThrow（最忠实的读法：不抛异常、不把 ERRORED 变异常）
+        //    API 28 起才有；低版本直接走公开 API，避免每个应用每个权限都抛一次 NoSuchMethodException 刷日志
         try {
-            Method m = AppOpsManager.class.getMethod(
-                    "unsafeCheckOpNoThrow", String.class, int.class, String.class);
-            Object r = m.invoke(aom, op, uid, packageName);
-            if (r instanceof Integer) {
-                return ((Integer) r).intValue();
+            Method m = unsafeOpMethod();
+            if (m != null) {
+                Object r = m.invoke(aom, op, uid, packageName);
+                if (r instanceof Integer) {
+                    return ((Integer) r).intValue();
+                }
             }
         } catch (Throwable t) {
-            Log.w(TAG, "unsafeCheckOpNoThrow 反射不可用，退回 checkOpNoThrow: " + op, t);
+            Log.w(TAG, "unsafeCheckOpNoThrow 反射失败: " + op, t);
         }
         // 2) 公开 API 兜底
         try {
