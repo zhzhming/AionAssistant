@@ -56,7 +56,11 @@ class Panel {
   ResolveInfo activityInfo=this; String packageName;
   ResolveInfo(String p){packageName=p;}
   Drawable loadIcon(PackageManager p){return null;}
-  String loadLabel(PackageManager p){throw new RuntimeException();}
+  String loadLabel(PackageManager p){
+   if(packageName.equals("x")) return null;
+   if(packageName.equals("z")) return "  ";
+   throw new RuntimeException();
+  }
  }
  static class PackageManager {
   long firstInstallTime;

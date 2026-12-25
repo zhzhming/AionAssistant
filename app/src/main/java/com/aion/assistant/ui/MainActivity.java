@@ -3193,7 +3193,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                         } catch (Throwable ignored) { }
                         String label;
                         try {
-                            label = String.valueOf(ri.loadLabel(pm));
+                            CharSequence loaded = ri.loadLabel(pm);
+                            label = loaded == null || loaded.toString().trim().isEmpty() ? pkg : loaded.toString();
                         } catch (Throwable t) {
                             label = pkg;
                         }
