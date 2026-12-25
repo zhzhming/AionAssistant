@@ -345,9 +345,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                 boolean ok = com.aion.assistant.wallpaper.WallpaperController.attachSelf(getApplicationContext());
                 return ok ? "已启用壁纸（桌面车模模式可见）" : "系统不允许更换壁纸";
             }
-            com.aion.assistant.wallpaper.WallpaperPrefs.setEnabled(getApplicationContext(), false);
             boolean ok = com.aion.assistant.wallpaper.WallpaperController.restoreOriginal(getApplicationContext());
-            return ok ? "已关闭，原壁纸已还原" : "还原失败，请检查系统壁纸设置";
+            return ok ? "已关闭自动接管，已提交壁纸恢复请求" : "还原失败，请检查系统壁纸设置";
         }
     };
 
@@ -3151,7 +3150,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         } else {
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
             hlp.setMargins(dp(20), 0, dp(20), dp(14));
-            card.addView(swHintBox("车机壁纸未接管",
+            card.addView(swHintBox("壁纸自动接管已关闭",
                     "开启后可选昼夜壁纸并调整裁剪，仅在桌面「车模模式」显示。"), hlp);
             card.addView(swGroupRowBase(R.drawable.ic_wallpaper, SW_PURPLE, "只在桌面「车模模式」显示",
                     "地图模式下会被高德地图覆盖", null, null, null));
@@ -3165,7 +3164,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             card.addView(swGroupRowBase(R.drawable.ic_power, SW_GRAY, "恢复原厂壁纸",
                     "随时恢复系统原厂壁纸", null, null, () -> {
                         boolean ok = WallpaperController.restoreOriginal(appCtx());
-                        Toast.makeText(MainActivity.this, ok ? "已恢复原厂壁纸" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(MainActivity.this, ok ? "已关闭自动接管，已提交壁纸恢复请求" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
                         rebuildKeepScroll();
                     }));
         }
@@ -3799,7 +3798,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         blp2.leftMargin = dp(10);
         btns.addView(swMiniButton("恢复原厂壁纸", accent, () -> {
             boolean ok = WallpaperController.restoreOriginal(appCtx());
-            Toast.makeText(MainActivity.this, ok ? "已恢复原厂壁纸" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
+            Toast.makeText(MainActivity.this, ok ? "已关闭自动接管，已提交壁纸恢复请求" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
             rebuildKeepScroll();
         }, true), blp2);
         LinearLayout.LayoutParams blp3 = new LinearLayout.LayoutParams(-2, -2);

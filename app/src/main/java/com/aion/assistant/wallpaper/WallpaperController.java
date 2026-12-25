@@ -124,8 +124,12 @@ public final class WallpaperController {
         }
     }
 
-    /** 反射调用隐藏 API setWallpaperComponent(ComponentName)。 */
     private static boolean setComponent(Context context, ComponentName component) {
+        return Boolean.TRUE.equals(requestComponent(context, component));
+    }
+
+    /** null 表示调用异常；显式 false 表示拒绝，不能因此扩大恢复回退范围。 */
+    private static Boolean requestComponent(Context context, ComponentName component) {
         try {
             Method m = sSetWallpaperComponent;
             if (m == null) {
@@ -134,34 +138,38 @@ public final class WallpaperController {
                 m.setAccessible(true);
                 sSetWallpaperComponent = m;
             }
-            m.invoke(android.app.WallpaperManager.getInstance(context), component);
-            return true;
+            Object result = m.invoke(android.app.WallpaperManager.getInstance(context), component);
+            return !Boolean.FALSE.equals(result); // 兼容 void 返回值
         } catch (Throwable t) {
             Log.e(TAG, "setWallpaperComponent failed: " + t);
-            return false;
+            return null;
         }
     }
 
     /**
      * 还原原壁纸：备份组件 → 车模兜底组件 → clear() 三级回退。
      *
-     * @return true = 至少执行了其中一步成功
+     * @return true = 恢复请求已提交，不保证最终显示
      */
     public static boolean restoreOriginal(Context context) {
         Context app = context.getApplicationContext();
+        // 手动恢复即退出自动接管。失败也保留关闭意图，避免页面重建时再次绑定。
+        WallpaperPrefs.setEnabled(app, false);
         String stored = WallpaperPrefs.getOriginalComponent(app);
         ComponentName original = null;
         if (stored != null && stored.length() > 0) {
             original = ComponentName.unflattenFromString(stored);
         }
-        if (original != null && setComponent(app, original)) {
-            Log.i(TAG, "restoreOriginal -> stored: " + original.flattenToString());
-            return true;
+        if (original != null) {
+            Boolean result = requestComponent(app, original);
+            Log.i(TAG, "restoreOriginal -> stored: " + original.flattenToString() + " result=" + result);
+            if (result != null) return result;
         }
         ComponentName fallback = ComponentName.unflattenFromString(WallpaperPrefs.FALLBACK_COMPONENT);
-        if (fallback != null && setComponent(app, fallback)) {
-            Log.i(TAG, "restoreOriginal -> fallback: " + fallback.flattenToString());
-            return true;
+        if (fallback != null) {
+            Boolean result = requestComponent(app, fallback);
+            Log.i(TAG, "restoreOriginal -> fallback: " + fallback.flattenToString() + " result=" + result);
+            if (result != null) return result;
         }
         try {
             android.app.WallpaperManager.getInstance(app).clear();

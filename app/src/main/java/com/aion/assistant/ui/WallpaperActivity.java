@@ -212,9 +212,8 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
     }
 
     private void doDisable() {
-        WallpaperPrefs.setEnabled(this, false);
         boolean ok = WallpaperController.restoreOriginal(this);
-        toast(ok ? "已关闭，原壁纸已还原" : "还原失败，请检查系统壁纸设置");
+        toast(ok ? "已关闭自动接管，已提交壁纸恢复请求" : "还原失败，请检查系统壁纸设置");
         refreshAll();
     }
 
@@ -252,7 +251,7 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
 
         tvState.setText("当前：" + (enabled
                 ? (WallpaperController.isOurWallpaper(this) ? "已生效" : "已开启，等待系统应用壁纸")
-                : "未启用（原壁纸保留）"));
+                : "自动接管已关闭"));
         tvState.setTextColor(getResources().getColor(enabled
                 ? R.color.ios_green : R.color.ios_subtext));
 
