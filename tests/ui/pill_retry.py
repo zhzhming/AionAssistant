@@ -19,7 +19,37 @@ public class MainActivity {
     String busyText(){return "忙";}
     void reply(int i,ToggleState s){reads.get(i).done(s,"结果");}
  }
+ static class MotionEvent {
+    static final int ACTION_DOWN=0,ACTION_UP=1,ACTION_MOVE=2,ACTION_CANCEL=3,ACTION_POINTER_DOWN=5;
+    int action; float x; MotionEvent(int a,int x){action=a;this.x=x;}
+    int getActionMasked(){return action;} float getX(){return x;} float getY(){return 12;}
+ }
+ static class KeyEvent {
+    static final int KEYCODE_DPAD_CENTER=23,KEYCODE_ENTER=66,KEYCODE_SPACE=62,KEYCODE_NUMPAD_ENTER=160,ACTION_DOWN=0,ACTION_UP=1;
+    int a;boolean cancel;KeyEvent(int a,boolean c){this.a=a;cancel=c;}
+    boolean isCanceled(){return cancel;}int getAction(){return a;}int getRepeatCount(){return 0;}
+ }
+ static class ViewConfiguration {static ViewConfiguration get(Object c){return new ViewConfiguration();}int getScaledTouchSlop(){return 8;}}
  static class View {
+    interface OnTouchListener {boolean onTouch(View v,MotionEvent e);}
+    interface OnKeyListener {boolean onKey(View v,int k,KeyEvent e);}
+    OnTouchListener touch;OnKeyListener key;boolean pressed,posted;
+    void setOnTouchListener(OnTouchListener l){touch=l;} void setOnKeyListener(OnKeyListener l){key=l;}
+    Object getContext(){return this;}
+    // Simplified API 27: enabled listener first, in-bounds tap posts click, key up clicks inline.
+    void event(int a,int x){
+        if(!enabled)return;
+        if(touch!=null&&touch.onTouch(this,new MotionEvent(a,x)))return;
+        if(a==0)pressed=true;if(a==3||a==2&&x>108)pressed=false;
+        if(a==1&&pressed){posted=true;pressed=false;}
+    }
+    void flush(){if(posted){posted=false;performClick();}}
+    void confirm(int k,int a,boolean cancel){
+        if(!enabled)return;
+        if(key!=null&&key.onKey(this,k,new KeyEvent(a,cancel)))return;
+        if(a==0)pressed=true;
+        else if(pressed){pressed=false;if(!cancel)performClick();}
+    }
     Runnable load; boolean enabled=true,attached=true; String desc; java.util.function.Consumer<View> click;
     public boolean performClick(){if(click!=null)click.accept(this);return click!=null;}
     void setTag(Object r){load=(Runnable)r;}
@@ -59,7 +89,12 @@ public class MainActivity {
     View row=new View();String title="模拟";List<Feature> sys=null;TextView value=new TextView();Runnable sync=()->{};
     '''+section('final boolean[] hidden = {false};','LinearLayout row = swGroupRowBase')+'''
     hidden[0]=hide;
-    '''+section('row.setOnClickListener(v -> {\n            if (!pill.isEnabled()) return;', 'return row;')+'''
+    '''+section('guardRetryInput(row, pill);', 'return row;')+'''
+    f.reads.clear();((SwSwitch)pill).load.run();row.event(0,12);f.reply(0,ToggleState.ON);row.event(1,12);row.flush();
+    System.out.println("BackKey hidden="+hide+" starts="+BackKeyService.starts+" writes="+writes);
+    assert BackKeyService.starts==0&&writes==0;
+    ((SwSwitch)pill).load.run();f.reply(1,ToggleState.UNKNOWN);f.reads.clear();
+    chord(row,(SwSwitch)pill);assert BackKeyService.starts==0;
     row.performClick();row.performClick();assert f.reads.size()==1&&BackKeyService.starts==0&&writes==0;
     f.reply(0,ToggleState.UNKNOWN);row.performClick();assert f.reads.size()==2&&BackKeyService.starts==0&&writes==0;
     f.reply(1,ToggleState.ON);row.performClick();assert BackKeyService.starts==1&&writes==0;
@@ -87,7 +122,42 @@ public class MainActivity {
     sw.load.run();card.performClick();assert writes==1&&target!=result;
     f.reply(base+1,result);check(target);
  }
+ void race(boolean forward,int mode,ToggleState resolved){
+    View v=forward?card:sw;sw.load.run();
+    if(mode<2){v.event(0,12);if(mode==1)v.event(1,12);f.reply(0,resolved);if(mode==0)v.event(1,12);v.flush();}
+    else {v.confirm(mode,0,false);f.reply(0,resolved);v.confirm(mode,1,false);}
+    System.out.println("card="+forward+" mode="+mode+" result="+resolved+" writes="+writes);
+    if(mode==1){assert pending[0]&&f.reads.size()==2;f.reply(1,resolved);}
+    assert writes==0;check(resolved);
+    if(mode<2){v.event(0,12);v.event(1,12);v.flush();}else{v.confirm(mode,0,false);v.confirm(mode,1,false);}
+    assert writes==1&&target!=resolved;
+ }
+ void cancel(boolean forward,int mode){
+    View v=forward?card:sw;
+    if(mode==4){v.confirm(66,0,false);v.confirm(66,1,true);}
+    else {v.event(0,12);v.event(mode,120);if(mode!=3)v.event(1,12);v.flush();}
+    assert f.reads.isEmpty()&&writes==0;
+    if(mode==4){v.confirm(66,0,false);v.confirm(66,1,false);}
+    else {v.event(0,12);v.event(1,12);v.flush();}
+    assert f.reads.size()==1&&writes==0;
+ }
+ void chord(View v,SwSwitch pill){
+    pill.load.run();v.confirm(66,0,false);f.reply(0,ToggleState.ON);
+    v.confirm(62,0,false);v.confirm(66,1,false);v.confirm(62,1,true);
+    assert writes==0&&f.reads.size()==1;
+    pill.load.run();f.reply(1,ToggleState.UNKNOWN);f.reads.clear();
+ }
  public static void main(String[] args){
+    MainActivity c=new MainActivity();c.chord(c.sw,c.sw);c.chord(c.card,c.sw);
+    for(boolean card:new boolean[]{true,false}){
+        for(int mode:new int[]{0,1,23,66,62,160})for(ToggleState st:new ToggleState[]{ToggleState.ON,ToggleState.OFF})
+            new MainActivity().race(card,mode,st);
+        for(int mode:new int[]{2,3,4,5})new MainActivity().cancel(card,mode);
+    }
+    MainActivity b=new MainActivity();b.sw.performClick();
+    b.card.event(0,12);b.card.confirm(66,0,false);b.f.reply(0,ToggleState.OFF);
+    b.card.event(1,12);b.card.flush();b.card.confirm(66,1,false);
+    assert b.writes==0&&b.f.reads.size()==1;
     for(int i=0;i<4;i++)for(boolean card:new boolean[]{true,false})for(ToggleState st:ToggleState.values())
         new MainActivity().trial(i,card,st);
     MainActivity a=new MainActivity();a.sw.performClick();a.sw.load.run();a.f.reply(1,ToggleState.ON);

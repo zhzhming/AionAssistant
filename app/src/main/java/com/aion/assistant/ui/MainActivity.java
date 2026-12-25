@@ -21,6 +21,8 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.KeyEvent;
+import android.view.ViewConfiguration;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.View.MeasureSpec;
@@ -1565,6 +1567,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
         final Reader reader = new Reader();
         sw.retryRead = () -> reader.read(true);
+        guardRetryInput(sw, sw);
         sw.setOnChange(checked -> {
             if (busy[0] || current[0] == ToggleState.UNKNOWN || isFinishing() || isDestroyed()) return;
             reader.generation++; // 过期的自动读取不能覆盖写后读回
@@ -1795,7 +1798,80 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (card == null || pill == null) return;
         addRipple(card);
         card.setContentDescription(title + "，点卡片或开关切换");
+        guardRetryInput(card, pill);
         card.setOnClickListener(v -> pill.performClick());
+    }
+
+    // Android 可在 UP 后排队 performClick。只接管问号/忙态起手，不给这次输入排普通切换。
+    // 每个触点目标独立；已知态和无障碍直接点击保留原路径。
+    private void guardRetryInput(View target, View pill) {
+        if (!(pill instanceof SwSwitch)) return;
+        SwSwitch sw = (SwSwitch) pill;
+        final int slop = ViewConfiguration.get(target.getContext()).getScaledTouchSlop();
+        class Guard implements View.OnTouchListener, View.OnKeyListener {
+            float downX, downY;
+            boolean captured, tap;
+            int capturedKeys, retryKeys;
+
+            boolean blocked() { return !sw.isEnabled() || sw.label != null; }
+
+            void retryIfNeeded() {
+                if (sw.isEnabled() && sw.label != null) sw.performClick();
+            }
+
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                int action = e.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downX = e.getX(); downY = e.getY();
+                    captured = blocked();
+                    tap = captured && sw.isEnabled();
+                }
+                if (!captured) return false;
+                if (action == MotionEvent.ACTION_CANCEL) {
+                    captured = false;
+                } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                    tap = false;
+                } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+                    if (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop) tap = false;
+                    if (action == MotionEvent.ACTION_UP) {
+                        captured = false;
+                        if (tap) retryIfNeeded();
+                    }
+                }
+                return true;
+            }
+
+            @Override public boolean onKey(View v, int code, KeyEvent e) {
+                // View 共享 pressed 状态；不同确认键交错时不能让后按的键释放先前的保护。
+                int bit;
+                switch (code) {
+                    case KeyEvent.KEYCODE_ENTER: bit = 1; break;
+                    case KeyEvent.KEYCODE_NUMPAD_ENTER: bit = 2; break;
+                    case KeyEvent.KEYCODE_DPAD_CENTER: bit = 4; break;
+                    case KeyEvent.KEYCODE_SPACE: bit = 8; break;
+                    default: return false;
+                }
+                if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                    capturedKeys &= ~bit;
+                    retryKeys &= ~bit;
+                    if (blocked()) {
+                        capturedKeys |= bit;
+                        if (sw.isEnabled()) retryKeys |= bit;
+                    }
+                }
+                if ((capturedKeys & bit) == 0) return false;
+                if (e.getAction() == KeyEvent.ACTION_UP) {
+                    boolean retry = (retryKeys & bit) != 0;
+                    capturedKeys &= ~bit;
+                    retryKeys &= ~bit;
+                    if (retry && !e.isCanceled()) retryIfNeeded();
+                }
+                return true;
+            }
+        }
+        Guard guard = new Guard();
+        target.setOnTouchListener(guard);
+        target.setOnKeyListener(guard);
     }
 
     /** 入口行：44dp 图标块 + 标题/说明 + 可选 chip + 右箭头 */
@@ -2055,6 +2131,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                 BackKeyService.observeDisplay(sync, false);
             }
         });
+        guardRetryInput(row, pill);
         row.setOnClickListener(v -> {
             if (!pill.isEnabled()) return;
             if (unknown[0]) {
