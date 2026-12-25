@@ -727,6 +727,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     private static final int SW_TEAL = 0xFF40C8E0;
     private static final int SW_INDIGO = 0xFF5E5CE6;
     private static final int SW_GRAY = 0xFF8E8E93;
+    private static final int SW_RED = 0xFFFF453A;
 
     private static final int[] SW_MODULE_COLORS = {SW_BLUE, SW_ORANGE, SW_GREEN, SW_PURPLE, SW_PINK, SW_TEAL, SW_YELLOW};
     private static final String[] SW_MODULE_NAMES = {"概览", "系统控制", "应用管理", "媒体与壁纸", "快捷操作", "任务与终端", "设置"};
@@ -779,35 +780,64 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     // ---- 语义色（夜间沿用原型，白天用等价浅色）----
     private boolean swNight() { return palette != null && palette.night; }
-    private int swText() { return swNight() ? 0xFFFFFFFF : palette.text; }
-    private int swSub() { return swNight() ? 0x99EBEBF5 : palette.sub; }
-    private int swSubDim() { return swNight() ? 0x73EBEBF5 : ((palette.sub & 0x00FFFFFF) | 0x99000000); }
-    private int swLine() { return swNight() ? 0x12FFFFFF : 0x14000000; }
-    private int swStroke() { return swNight() ? 0x16FFFFFF : 0x66FFFFFF; }
+
+    // ---- Gnoix 设计 token（浅色瓷白晨雾 #F5F6FA / 深色深墨曜石 #0C0C10）----
+    private int gxCanvas() { return swNight() ? 0xFF0C0C10 : 0xFFF5F6FA; }
+    private int gxCard() { return swNight() ? 0xFF181A20 : 0xFFFFFFFF; }
+    private int gxSide() { return swNight() ? 0xFF15171C : 0xFFFFFFFF; }
+    private int gxElevated() { return swNight() ? 0x13FFFFFF : 0x0E0F1729; }
+    private int gxBorder() { return swNight() ? 0x16FFFFFF : 0x110F1729; }
+    private int gxHairline() { return swNight() ? 0x14FFFFFF : 0x100F1729; }
+    private int gxText() { return swNight() ? 0xFFFFFFFF : 0xFF0F1729; }
+    private int gxSub() { return swNight() ? 0x99EBEBF5 : 0x940F1729; }
+    private int gxTertiary() { return swNight() ? 0x5CEBEBF5 : 0x570F1729; }
+    private int gxGreen() { return swNight() ? 0xFF30D158 : 0xFF34C759; }
+
+    /** 把 SW_* 深色强调色换算成当前主题的 iOS 系统色（浅色用 light 变体）。 */
+    private int gxColor(int c) {
+        if (swNight()) return c;
+        switch (c) {
+            case SW_BLUE: return 0xFF007AFF;
+            case SW_GREEN: return 0xFF34C759;
+            case SW_ORANGE: return 0xFFFF9500;
+            case SW_YELLOW: return 0xFFD99B00;
+            case SW_PURPLE: return 0xFFAF52DE;
+            case SW_PINK: return 0xFFFF2D55;
+            case SW_TEAL: return 0xFF30B0C7;
+            case SW_INDIGO: return 0xFF5856D6;
+            case SW_RED: return 0xFFFF3B30;
+            case SW_GRAY: return 0xFF8E8E93;
+            default: return c;
+        }
+    }
+
+    private static int gxAlpha(int color, float alpha) {
+        int a = Math.max(0, Math.min(255, Math.round(alpha * 255f)));
+        return (color & 0x00FFFFFF) | (a << 24);
+    }
+
+    private int swText() { return gxText(); }
+    private int swSub() { return gxSub(); }
+    private int swSubDim() { return gxTertiary(); }
+    private int swLine() { return gxHairline(); }
+    private int swStroke() { return gxBorder(); }
 
     /** 卡片材质：圆角 26dp、1px 白 8.5% 描边、顶部内高光（夜间 rgba(28,28,30,.62)）。 */
+    /** Gnoix 卡片材质：纯色表面 + 发丝描边（浅色靠静态阴影，深色无阴影）。 */
     private GradientDrawable swCardBg() {
-        int top, bottom;
-        if (swNight()) {
-            bottom = 0x9E1C1C1E;   // rgba(28,28,30,.62)
-            top = 0xA82A2A2E;      // 顶部内高光
-        } else {
-            bottom = 0xD9FFFFFF;
-            top = 0xF4FFFFFF;
-        }
-        GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{top, bottom});
-        gd.setCornerRadius(dp(26));
-        gd.setStroke(Math.max(1, dp(1)), swStroke());
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(gxCard());
+        gd.setCornerRadius(dp(24));
+        gd.setStroke(Math.max(1, dp(1)), gxBorder());
         return gd;
     }
 
     /** 内嵌小面板：圆角 18dp，夜间 rgba(118,118,128,.16)。 */
     private GradientDrawable swInsetBg() {
         GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(dp(18));
-        gd.setColor(swNight() ? 0x29767680 : 0x1A767680);
-        gd.setStroke(Math.max(1, dp(1)), swNight() ? 0x0DFFFFFF : 0x14000000);
+        gd.setCornerRadius(dp(16));
+        gd.setColor(gxElevated());
+        gd.setStroke(Math.max(1, dp(1)), gxHairline());
         return gd;
     }
 
@@ -837,19 +867,39 @@ public class MainActivity extends ImmersiveBaseActivity {
         return card;
     }
 
-    /** 图标块：圆角 14/12/20dp，20% 色底 + 原色图标；solid=true 时实心 + 白色图标。 */
+    /** Gnoix 图标徽标：44dp 圆角 13，颜色渐变（亮 18% → 暗 14%）+ 白色线性图标。 */
     private FrameLayout swTile(int iconRes, int color, int sizeDp, float radiusDp, boolean solid) {
         FrameLayout tile = new FrameLayout(this);
         int size = dp(sizeDp);
-        GradientDrawable gd = new GradientDrawable();
+        int base = gxColor(color);
+        GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{androidx.core.graphics.ColorUtils.blendARGB(base, 0xFFFFFFFF, 0.18f),
+                          androidx.core.graphics.ColorUtils.blendARGB(base, 0xFF000000, 0.14f)});
         gd.setCornerRadius(dp(radiusDp));
-        gd.setColor(solid ? color : ((color & 0x00FFFFFF) | 0x33000000));
         tile.setBackground(gd);
         ImageView iv = new ImageView(this);
         int glyph = Math.round(size * 0.52f);
         iv.setLayoutParams(new FrameLayout.LayoutParams(glyph, glyph, Gravity.CENTER));
         iv.setImageResource(iconRes);
-        iv.setColorFilter(solid ? 0xFFFFFFFF : color);
+        iv.setColorFilter(0xFFFFFFFF);
+        tile.addView(iv);
+        return tile;
+    }
+
+    /** Gnoix soft tint 图标（状态卡 / 内嵌面板）：14% 色底 + 原色图标。 */
+    private FrameLayout swTileSoft(int iconRes, int color, int sizeDp, float radiusDp) {
+        FrameLayout tile = new FrameLayout(this);
+        int size = dp(sizeDp);
+        int base = gxColor(color);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setCornerRadius(dp(radiusDp));
+        gd.setColor(gxAlpha(base, 0.14f));
+        tile.setBackground(gd);
+        ImageView iv = new ImageView(this);
+        int glyph = Math.round(size * 0.52f);
+        iv.setLayoutParams(new FrameLayout.LayoutParams(glyph, glyph, Gravity.CENTER));
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(base);
         tile.addView(iv);
         return tile;
     }
@@ -858,7 +908,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     private FrameLayout swCarTile(int sizeDp, float radiusDp, float glyphDp) {
         FrameLayout tile = new FrameLayout(this);
         GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF4DA3FF, 0xFF0A84FF, 0xFF5E5CE6});
+                new int[]{0xFF56B0FF, 0xFF0A84FF, 0xFF5E5CE6});
         gd.setCornerRadius(dp(radiusDp));
         tile.setBackground(gd);
         SwGlyph glyph = new SwGlyph(this, SwGlyph.CAR, 0xFFFFFFFF, dp(1));
@@ -882,17 +932,17 @@ public class MainActivity extends ImmersiveBaseActivity {
         row.addView(child, lp);
     }
 
-    /** 区块小标题（车机状态 / 更多 / 最近使用 / 常用命令） */
+    /** 区块小标题（GnoixSectionHeader 风格：16 semibold secondary）。 */
     private TextView swSectionHead(String text) {
-        TextView tv = swText(text, 14, swSubDim(), true);
-        tv.setLetterSpacing(0.09f);
-        tv.setPadding(dp(8), dp(4), dp(8), dp(10));
+        TextView tv = swText(text, 16, gxSub(), true);
+        tv.setPadding(dp(6), dp(2), dp(6), dp(10));
         return tv;
     }
 
     private View swDivider(int leftMarginDp) {
         View d = new View(this);
         d.setBackgroundColor(swLine());
+        d.setTag("divider");
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
         lp.leftMargin = dp(leftMarginDp);
         d.setLayoutParams(lp);
@@ -912,13 +962,17 @@ public class MainActivity extends ImmersiveBaseActivity {
     }
 
     private TextView swMiniButton(String text, int accent, final Runnable onClick, boolean gray) {
-        TextView btn = swText(text, 15, gray ? swText() : (swNight() ? 0xFF6CB6FF : SW_BLUE), true);
+        int base = gxColor(accent);
+        TextView btn = swText(text, 16, gray ? gxText() : base, true);
         btn.setGravity(Gravity.CENTER);
         btn.setSingleLine(true);
-        btn.setPadding(dp(13), 0, dp(13), 0);
-        btn.setBackground(swRound(gray ? (swNight() ? 0x47767680 : 0x1F767680)
-                : (swNight() ? 0x380A84FF : 0x260A84FF), 10));
-        btn.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(34)));
+        btn.setPadding(dp(15), 0, dp(15), 0);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(999));
+        bg.setColor(gray ? gxElevated() : gxAlpha(base, 0.14f));
+        bg.setStroke(Math.max(1, dp(1)), gray ? gxBorder() : gxAlpha(base, 0.24f));
+        btn.setBackground(bg);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(38)));
         addRipple(btn);
         btn.setOnClickListener(v -> onClick.run());
         return btn;
@@ -1165,43 +1219,59 @@ public class MainActivity extends ImmersiveBaseActivity {
     private void buildSwiftUI(LinearLayout container) {
         container.setOrientation(LinearLayout.HORIZONTAL);
         container.setBaselineAligned(false);
-        container.setPadding(dp(22), dp(22), dp(22), dp(22));
+        container.setPadding(dp(26), dp(26), dp(26), dp(26));
 
-        // ---------------- 左栏 ----------------
+        // ---------------- 左栏（Gnoix 分组列表语言；348dp，比旧版 300dp 更醒目） ----------------
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable navBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                swNight() ? new int[]{0xA61F1F24, 0x9918181C} : new int[]{0xE6FFFFFF, 0xD9F1F4F8});
-        navBg.setCornerRadius(dp(30));
-        navBg.setStroke(Math.max(1, dp(1)), swStroke());
+        GradientDrawable navBg = new GradientDrawable();
+        navBg.setColor(gxSide());
+        navBg.setCornerRadius(dp(28));
+        navBg.setStroke(Math.max(1, dp(1)), gxBorder());
         nav.setBackground(navBg);
         nav.setClipToOutline(true);
-        nav.setPadding(dp(16), dp(20), dp(16), dp(16));
-        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(dp(292), -1);
+        if (!swNight()) nav.setElevation(dp(2));
+        nav.setPadding(dp(20), dp(22), dp(20), dp(18));
+        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(dp(348), -1);
         navLp.rightMargin = dp(22);
         container.addView(nav, navLp);
 
-        // 品牌块：渐变圆角车图标 + Aion Assistant / 车机控制中心
+        // 品牌块：渐变圆角车图标 + Aion Assistant + 版本胶囊
         LinearLayout brand = new LinearLayout(this);
         brand.setOrientation(LinearLayout.HORIZONTAL);
         brand.setGravity(Gravity.CENTER_VERTICAL);
-        brand.setPadding(dp(6), 0, dp(6), dp(18));
-        brand.addView(swCarTile(52, 14, 30), new LinearLayout.LayoutParams(dp(52), dp(52)));
+        brand.setPadding(dp(4), 0, dp(4), dp(22));
+        brand.addView(swCarTile(64, 18, 36), new LinearLayout.LayoutParams(dp(64), dp(64)));
         LinearLayout brandTexts = new LinearLayout(this);
         brandTexts.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        btLp.leftMargin = dp(13);
+        btLp.leftMargin = dp(14);
         brandTexts.setLayoutParams(btLp);
-        brandTexts.addView(swText("Aion Assistant", 21, swText(), true));
-        TextView brandSub = swText("车机控制中心", 14, swSub(), false);
-        brandSub.setPadding(0, dp(2), 0, 0);
+        LinearLayout nameRow = new LinearLayout(this);
+        nameRow.setOrientation(LinearLayout.HORIZONTAL);
+        nameRow.setGravity(Gravity.CENTER_VERTICAL);
+        nameRow.addView(swText("Aion Assistant", 23, gxText(), true));
+        TextView verChip = swText("v" + com.aion.assistant.BuildConfig.VERSION_NAME, 12, gxSub(), true);
+        verChip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        verChip.setPadding(dp(7), dp(2), dp(7), dp(2));
+        GradientDrawable vbg = new GradientDrawable();
+        vbg.setCornerRadius(dp(999));
+        vbg.setColor(gxElevated());
+        vbg.setStroke(Math.max(1, dp(1)), gxBorder());
+        verChip.setBackground(vbg);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-2, -2);
+        vlp.leftMargin = dp(7);
+        nameRow.addView(verChip, vlp);
+        brandTexts.addView(nameRow);
+        TextView brandSub = swText("车机控制中心", 15, gxSub(), false);
+        brandSub.setPadding(0, dp(3), 0, 0);
         brandTexts.addView(brandSub);
         brand.addView(brandTexts);
         nav.addView(brand);
 
-        TextView moduleLabel = swText("模块", 13, swSubDim(), true);
-        moduleLabel.setLetterSpacing(0.09f);
-        moduleLabel.setPadding(dp(12), dp(4), dp(12), dp(8));
+        TextView moduleLabel = swText("模块", 14, gxTertiary(), true);
+        moduleLabel.setLetterSpacing(0.08f);
+        moduleLabel.setPadding(dp(12), dp(2), dp(12), dp(10));
         nav.addView(moduleLabel);
 
         // 7 个模块项（小屏时这一段可单独滚动）
@@ -1214,47 +1284,47 @@ public class MainActivity extends ImmersiveBaseActivity {
         for (int i = 0; i < SW_MODULE_NAMES.length; i++) {
             final int idx = i;
             final boolean selected = idx == sidebarFilter;
-            int accent = SW_MODULE_COLORS[idx];
+            int accent = gxColor(SW_MODULE_COLORS[idx]);
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.HORIZONTAL);
             item.setGravity(Gravity.CENTER_VERTICAL);
             item.setPadding(dp(12), 0, dp(12), 0);
             if (selected) {
                 GradientDrawable sel = new GradientDrawable();
-                sel.setCornerRadius(dp(16));
-                sel.setColor(swNight() ? 0x1CFFFFFF : 0x14000000);
-                sel.setStroke(Math.max(1, dp(1)), swNight() ? 0x12FFFFFF : 0x14000000);
+                sel.setCornerRadius(dp(18));
+                sel.setColor(gxElevated());
+                sel.setStroke(Math.max(1, dp(1)), gxBorder());
                 item.setBackground(sel);
             }
             FrameLayout tile = new FrameLayout(this);
-            GradientDrawable tg = new GradientDrawable();
-            tg.setCornerRadius(dp(11));
-            tg.setColor(selected ? accent : ((accent & 0x00FFFFFF) | 0x33000000));
+            GradientDrawable tg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{androidx.core.graphics.ColorUtils.blendARGB(accent, 0xFFFFFFFF, 0.18f),
+                              androidx.core.graphics.ColorUtils.blendARGB(accent, 0xFF000000, 0.14f)});
+            tg.setCornerRadius(dp(13));
             tile.setBackground(tg);
             ImageView iv = new ImageView(this);
-            iv.setLayoutParams(new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+            iv.setLayoutParams(new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
             iv.setImageResource(navModuleGlyph(idx));
-            iv.setColorFilter(selected ? 0xFFFFFFFF : accent);
+            iv.setColorFilter(0xFFFFFFFF);
             tile.addView(iv);
-            item.addView(tile, new LinearLayout.LayoutParams(dp(38), dp(38)));
-            TextView label = swText(SW_MODULE_NAMES[i], 20,
-                    selected ? swText() : (swNight() ? 0xDCEBEBF5 : palette.text), selected);
+            item.addView(tile, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            TextView label = swText(SW_MODULE_NAMES[i], 22, gxText(), selected);
             label.setGravity(Gravity.CENTER_VERTICAL);
             label.setSingleLine(true);
             LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, -2, 1f);
-            llp.leftMargin = dp(13);
+            llp.leftMargin = dp(14);
             label.setLayoutParams(llp);
             item.addView(label);
             if (selected) {
-                TextView chev = swText("›", 26, swSub(), false);
+                TextView chev = swText("›", 30, gxTertiary(), false);
                 chev.setGravity(Gravity.CENTER);
                 item.addView(chev);
             }
             item.setContentDescription(SW_MODULE_NAMES[i] + (selected ? "，当前页面" : ""));
             addRipple(item);
             item.setOnClickListener(v -> { sidebarFilter = idx; buildSections(); refreshAdbStatus(); });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(62));
-            lp.bottomMargin = dp(4);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(70));
+            lp.bottomMargin = dp(6);
             navItems.addView(item, lp);
         }
         nav.addView(navScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -1272,7 +1342,7 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         int featureCount = sysFeatures().size() + appFeatures().size() + taskFeatures().size();
         TextView ver = swText("v" + com.aion.assistant.BuildConfig.VERSION_NAME + " · " + featureCount + " 项功能",
-                13, swSubDim(), false);
+                14, gxTertiary(), false);
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, dp(4), 0, 0);
         nav.addView(ver);
@@ -1289,11 +1359,18 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout headTexts = new LinearLayout(this);
         headTexts.setOrientation(LinearLayout.VERTICAL);
         head.addView(headTexts, new LinearLayout.LayoutParams(0, -2, 1f));
-        headTexts.addView(swText(SW_MODULE_NAMES[sidebarFilter], 46, swText(), true));
-        TextView pageDesc = swText(SW_MODULE_DESCS[sidebarFilter], 19, swSub(), false);
+        headTexts.addView(swText(SW_MODULE_NAMES[sidebarFilter], 36, gxText(), true));
+        TextView pageDesc = swText(SW_MODULE_DESCS[sidebarFilter], 17, gxSub(), false);
         pageDesc.setPadding(0, dp(5), 0, 0);
         headTexts.addView(pageDesc);
-        head.addView(buildAdbPill());
+        LinearLayout headChips = new LinearLayout(this);
+        headChips.setOrientation(LinearLayout.HORIZONTAL);
+        headChips.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams nightLp = new LinearLayout.LayoutParams(-2, -2);
+        nightLp.rightMargin = dp(10);
+        headChips.addView(buildInfoChip(R.drawable.ic_moon, swNightText()), nightLp);
+        headChips.addView(buildAdbPill());
+        head.addView(headChips);
         main.addView(head);
 
         ScrollView pageScroll = new ScrollView(this);
@@ -1302,7 +1379,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         pageScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         pageScroll.setClipToPadding(false);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
-        slp.topMargin = dp(16);
+        slp.topMargin = dp(18);
         main.addView(pageScroll, slp);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -1321,61 +1398,93 @@ public class MainActivity extends ImmersiveBaseActivity {
         refreshAllPills(page);
     }
 
-    /** 左栏底部按钮：图标在上、文字在下，圆角 15dp。 */
+    /** 左栏底部按钮：图标在上、文字在下（Gnoix 胶囊按钮风格）。 */
     private LinearLayout swNavButton(String label, int iconRes, int glyphKind, final Runnable action, float weight) {
         LinearLayout btn = new LinearLayout(this);
         btn.setOrientation(LinearLayout.VERTICAL);
         btn.setGravity(Gravity.CENTER);
-        btn.setBackground(swRound(swNight() ? 0x38767680 : 0x1F767680, 15));
-        btn.setPadding(0, dp(5), 0, dp(5));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(gxElevated());
+        bg.setStroke(Math.max(1, dp(1)), gxBorder());
+        btn.setBackground(bg);
+        btn.setPadding(0, dp(6), 0, dp(6));
         if (glyphKind >= 0) {
-            btn.addView(new SwGlyph(this, glyphKind, swSub(), dp(1)), new LinearLayout.LayoutParams(dp(19), dp(19)));
+            btn.addView(new SwGlyph(this, glyphKind, gxSub(), dp(1)), new LinearLayout.LayoutParams(dp(21), dp(21)));
         } else {
             ImageView iv = new ImageView(this);
             iv.setImageResource(iconRes);
-            iv.setColorFilter(swSub());
-            btn.addView(iv, new LinearLayout.LayoutParams(dp(19), dp(19)));
+            iv.setColorFilter(gxSub());
+            btn.addView(iv, new LinearLayout.LayoutParams(dp(21), dp(21)));
         }
-        TextView tv = swText(label, 16, swNight() ? 0xE0EBEBF5 : palette.text, true);
+        TextView tv = swText(label, 17, gxText(), true);
         tv.setGravity(Gravity.CENTER);
         tv.setSingleLine(true);
         tv.setPadding(0, dp(3), 0, 0);
         btn.addView(tv);
         addRipple(btn);
         btn.setOnClickListener(v -> action.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(54), weight);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(64), weight);
         lp.rightMargin = dp(8);
         btn.setLayoutParams(lp);
         return btn;
     }
 
-    /** 右上角 ADB 状态胶囊：绿点 + 文字（refreshAdbStatus 更新）。 */
+    /** 右上角 ADB 状态胶囊（Gnoix 胶囊：纯色卡 + 发丝描边 + 绿点）。 */
     private LinearLayout buildAdbPill() {
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(dp(18), 0, dp(18), 0);
+        pill.setPadding(dp(16), 0, dp(18), 0);
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(22));
-        bg.setColor(swNight() ? 0x9E1C1C1E : 0xD9FFFFFF);
-        bg.setStroke(Math.max(1, dp(1)), swStroke());
+        bg.setCornerRadius(dp(999));
+        bg.setColor(gxCard());
+        bg.setStroke(Math.max(1, dp(1)), gxBorder());
         pill.setBackground(bg);
+        if (!swNight()) pill.setElevation(dp(2));
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, dp(44));
         plp.gravity = Gravity.BOTTOM;
         pill.setLayoutParams(plp);
         View dot = new View(this);
         GradientDrawable dg = new GradientDrawable();
         dg.setShape(GradientDrawable.OVAL);
-        dg.setColor(SW_GREEN);
+        dg.setColor(gxGreen());
         dot.setBackground(dg);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
-        dlp.rightMargin = dp(9);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(9), dp(9));
+        dlp.rightMargin = dp(8);
         pill.addView(dot, dlp);
-        tvHeaderStatus = swText("ADB 读取中", 17, swText(), false);
+        tvHeaderStatus = swText("ADB 读取中", 17, gxText(), true);
         tvHeaderStatus.setSingleLine(true);
         pill.addView(tvHeaderStatus);
         adbPillDot = dot;
         return pill;
+    }
+
+    /** 顶部信息胶囊（例如 夜间 · 跟随车机）：小图标 + 17sp 文字。 */
+    private LinearLayout buildInfoChip(int iconRes, String text) {
+        LinearLayout chip = new LinearLayout(this);
+        chip.setOrientation(LinearLayout.HORIZONTAL);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setPadding(dp(14), 0, dp(18), 0);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(999));
+        bg.setColor(gxCard());
+        bg.setStroke(Math.max(1, dp(1)), gxBorder());
+        chip.setBackground(bg);
+        if (!swNight()) chip.setElevation(dp(2));
+        chip.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(44)));
+        if (iconRes != 0) {
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(iconRes);
+            iv.setColorFilter(gxSub());
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(19), dp(19));
+            ilp.rightMargin = dp(7);
+            chip.addView(iv, ilp);
+        }
+        TextView tv = swText(text, 17, gxText(), true);
+        tv.setSingleLine(true);
+        chip.addView(tv);
+        return chip;
     }
 
     // ---------------- 胶囊开关（62×36，原型 .sw） ----------------
@@ -1500,13 +1609,18 @@ public class MainActivity extends ImmersiveBaseActivity {
         final LinearLayout seg = new LinearLayout(this);
         seg.setOrientation(LinearLayout.HORIZONTAL);
         seg.setGravity(Gravity.CENTER_VERTICAL);
-        seg.setPadding(dp(3), dp(3), dp(3), dp(3));
-        seg.setBackground(swRound(swNight() ? 0x38767680 : 0x1F767680, 13));
+        seg.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable segBg = new GradientDrawable();
+        segBg.setCornerRadius(dp(999));
+        segBg.setColor(gxElevated());
+        segBg.setStroke(Math.max(1, dp(1)), gxBorder());
+        seg.setBackground(segBg);
         seg.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         final String[] labels = f.options.labels();
         final TextView[] views = new TextView[labels.length];
         final boolean[] busy = {false};
         final int[] current = {-1};
+        final int accentColor = gxColor(accent);
         final Runnable[] refresh = new Runnable[1];
 
         refresh[0] = () -> {
@@ -1514,12 +1628,16 @@ public class MainActivity extends ImmersiveBaseActivity {
                 TextView tv = views[i];
                 boolean selected = i == current[0];
                 if (selected) {
-                    tv.setBackground(swRound(swNight() ? 0x33FFFFFF : 0x33000000, 10));
-                    tv.setTextColor(swText());
+                    GradientDrawable sel = new GradientDrawable();
+                    sel.setCornerRadius(dp(999));
+                    sel.setColor(swNight() ? 0x24FFFFFF : gxCard());
+                    sel.setStroke(Math.max(1, dp(1)), swNight() ? 0x14FFFFFF : gxBorder());
+                    tv.setBackground(sel);
+                    tv.setTextColor(accentColor);
                     tv.setTypeface(null, Typeface.BOLD);
                 } else {
                     tv.setBackground(null);
-                    tv.setTextColor(swNight() ? 0xCCEBEBF5 : palette.sub);
+                    tv.setTextColor(gxSub());
                     tv.setTypeface(null, Typeface.NORMAL);
                 }
                 tv.setAlpha(busy[0] ? 0.45f : 1f);
@@ -1530,7 +1648,7 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
-            TextView tv = swText(labels[i], 17, swSub(), false);
+            TextView tv = swText(labels[i], 17, gxSub(), false);
             tv.setGravity(Gravity.CENTER);
             tv.setSingleLine(true);
             tv.setPadding(dp(16), 0, dp(16), 0);
@@ -1772,72 +1890,321 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     // ---------------- 概览页 ----------------
 
+    // ================= Gnoix 风格组件（分组卡 / 行 / 标签 / 迷你卡） =================
+
+    /** Gnoix 分组卡容器：圆角 24 纯色卡 + 发丝描边（浅色静态阴影）。行自己带 24 内边距。 */
+    private LinearLayout swGroupCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(swCardBg());
+        card.setClipToOutline(true);
+        if (!swNight()) card.setElevation(dp(2));
+        return card;
+    }
+
+    /** 卡外分组小标题：主标题 16 semibold + 可选副标题 14 tertiary（GnoixSectionHeader）。 */
+    private View swGroupHead(String title, String subtitle) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.BOTTOM);
+        row.setBaselineAligned(false);
+        row.setPadding(dp(6), 0, dp(6), dp(10));
+        row.addView(swText(title, 16, gxSub(), true));
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView s = swText(subtitle, 14, gxTertiary(), false);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+            slp.leftMargin = dp(8);
+            row.addView(s, slp);
+        }
+        return row;
+    }
+
+    /** 把卡片里的行（非分隔线）拉成等高铺满（车机屏不滚动，卡片按权重铺满）。 */
+    private void swFillRows(LinearLayout card) {
+        for (int i = 0; i < card.getChildCount(); i++) {
+            View c = card.getChildAt(i);
+            if ("divider".equals(c.getTag())) continue;
+            if (c.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) c.getLayoutParams();
+                lp.width = -1;
+                lp.height = 0;
+                lp.weight = 1f;
+                c.setLayoutParams(lp);
+            }
+        }
+    }
+
+    /** Gnoix 行式条目：44 渐变图标 + 标题 21 + 副标题 16 + 右侧值/控件 + 可选箭头。 */
+    private LinearLayout swGroupRowBase(int iconRes, int color, String title, String desc,
+                                        View valueView, View trailing, final Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(24), dp(10), dp(24), dp(10));
+        row.setMinimumHeight(dp(86));
+        row.addView(swTile(iconRes, color, 44, 13, true));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(16);
+        texts.setLayoutParams(tlp);
+        TextView tvTitle = swText(title, 21, gxText(), true);
+        tvTitle.setSingleLine(true);
+        tvTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(tvTitle);
+        if (desc != null && !desc.isEmpty()) {
+            TextView tvDesc = swText(desc, 16, gxSub(), false);
+            tvDesc.setSingleLine(true);
+            tvDesc.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            tvDesc.setPadding(0, dp(2), 0, 0);
+            texts.addView(tvDesc);
+        }
+        row.addView(texts);
+        if (valueView != null) {
+            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-2, -2);
+            if (trailing != null) vlp.rightMargin = dp(12);
+            row.addView(valueView, vlp);
+        }
+        if (trailing != null) {
+            row.addView(trailing, new LinearLayout.LayoutParams(-2, -2));
+        }
+        if (action != null) {
+            TextView chev = swText("›", 30, gxTertiary(), false);
+            chev.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(22), dp(44));
+            clp.leftMargin = dp(4);
+            row.addView(chev, clp);
+            addRipple(row);
+            row.setContentDescription(title);
+            row.setOnClickListener(v -> action.run());
+        }
+        return row;
+    }
+
+    private LinearLayout swEntryRow(int iconRes, int color, String title, String desc,
+                                    String valueText, final Runnable action) {
+        TextView val = null;
+        if (valueText != null && !valueText.isEmpty()) {
+            val = swText(valueText, 17, gxSub(), false);
+            val.setSingleLine(true);
+            val.setTag("value");
+        }
+        return swGroupRowBase(iconRes, color, title, desc, val, null, action);
+    }
+
+    /** 开关行：整行点击 = 切换（转发到胶囊），右侧说明文字随开关状态更新。 */
+    private LinearLayout swSwitchRow(final Feature f, int iconRes, int color, String title, String desc,
+                                     final SwValueText valueText) {
+        final TextView val = swText("读取中…", 17, gxSub(), false);
+        val.setSingleLine(true);
+        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        val.setTag("value");
+        View pill = null;
+        if (f != null && f.toggle != null) {
+            pill = buildPill(f, color, (state, busy) -> val.setText(valueText.text(state, busy)));
+        }
+        LinearLayout row = swGroupRowBase(iconRes, color, title, desc, val, pill, null);
+        if (pill != null) bindWholeCardToggle(row, pill, title);
+        return row;
+    }
+
+    private LinearLayout swInsetRow(int iconRes, int color, String title, String desc, View trailing) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), 0, dp(16), 0);
+        row.setMinimumHeight(dp(70));
+        row.addView(swTileSoft(iconRes, color, 38, 11));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(13);
+        texts.setLayoutParams(tlp);
+        TextView tvTitle = swText(title, 19, gxText(), true);
+        tvTitle.setSingleLine(true);
+        texts.addView(tvTitle);
+        if (desc != null && !desc.isEmpty()) {
+            TextView tvDesc = swText(desc, 15, gxSub(), false);
+            tvDesc.setSingleLine(true);
+            tvDesc.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            tvDesc.setPadding(0, dp(1), 0, 0);
+            texts.addView(tvDesc);
+        }
+        row.addView(texts);
+        if (trailing != null) {
+            LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(-2, -2);
+            trlp.leftMargin = dp(10);
+            row.addView(trailing, trlp);
+        }
+        return row;
+    }
+
+    /** 状态标签（Gnoix 13sp bold 胶囊，13% 色底 + 同色文字）。 */
+    private TextView swTag(String text, int color, boolean mono) {
+        int base = gxColor(color);
+        TextView tv = swText(text, 13, base, true);
+        if (mono) tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tv.setSingleLine(true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(11), 0, dp(11), 0);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setCornerRadius(dp(999));
+        gd.setColor(gxAlpha(base, 0.13f));
+        tv.setBackground(gd);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(28)));
+        return tv;
+    }
+
+    /** 值胶囊（GnoixMenuValueChip 风格）：elevatedFill + 描边 + 16sp。 */
+    private TextView swValueChip(String text, int color, boolean mono) {
+        TextView tv = swText(text, 16, gxText(), false);
+        if (mono) tv.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+        tv.setSingleLine(true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(14), 0, dp(14), 0);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setCornerRadius(dp(999));
+        gd.setColor(gxElevated());
+        gd.setStroke(Math.max(1, dp(1)), gxBorder());
+        tv.setBackground(gd);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(40)));
+        return tv;
+    }
+
+    /** 胶囊按钮：ghost = 14% 色底 + 同色文字；否则实心 + 白字。 */
+    private TextView swPillButton(String text, int color, boolean ghost, final Runnable action) {
+        int base = gxColor(color);
+        TextView tv = swText(text, 16, ghost ? base : 0xFFFFFFFF, true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        tv.setPadding(dp(18), 0, dp(18), 0);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setCornerRadius(dp(999));
+        gd.setColor(ghost ? gxAlpha(base, 0.14f) : base);
+        tv.setBackground(gd);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(40)));
+        addRipple(tv);
+        if (action != null) tv.setOnClickListener(v -> action.run());
+        return tv;
+    }
+
+    /** 状态迷你卡背景：开启时状态色 10~13% 左上渐变 + 24% 状态色描边（Gnoix tintWash/accentBorder）。 */
+    private GradientDrawable swMiniBg(int color, boolean on) {
+        int base = gxColor(color);
+        int top = on ? androidx.core.graphics.ColorUtils.blendARGB(gxCard(), base, swNight() ? 0.13f : 0.10f) : gxCard();
+        GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{top, gxCard()});
+        gd.setCornerRadius(dp(24));
+        gd.setStroke(Math.max(1, dp(1)), on ? gxAlpha(base, 0.24f) : gxBorder());
+        return gd;
+    }
+
+    private String swUptimeText() {
+        try {
+            long sec = android.os.SystemClock.elapsedRealtime() / 1000L;
+            long h = sec / 3600, m = (sec % 3600) / 60;
+            return h > 0 ? h + " 小时 " + m + " 分" : m + " 分钟";
+        } catch (Throwable t) {
+            return "-";
+        }
+    }
+
+    // ---------------- 概览页 ----------------
+
     private void buildOverviewPage(LinearLayout page) {
         final List<Feature> sys = sysFeatures();
-        LinearLayout row1 = swRow(2.55f, 16);
-        swCell(row1, buildHeroCard(), 8f, 16);
-        swCell(row1, buildStatsCard(), 4f, 0);
+        LinearLayout row1 = swRow(2.6f, 18);
+        swCell(row1, buildHeroCard(), 1.9f, 18);
+        swCell(row1, buildStatsCard(), 1f, 0);
         page.addView(row1);
 
-        page.addView(swSectionHead("车机状态"));
+        page.addView(swGroupHead("车机状态", "点击卡片进入对应设置"));
 
-        LinearLayout row2 = swRow(0.95f, 16);
-        swCell(row2, buildStatusCard(sys, "日行灯", R.drawable.ic_drl), 1f, 16);
-        swCell(row2, buildStatusCard(sys, "沉浸模式", R.drawable.ic_display), 1f, 16);
-        swCell(row2, buildStatusCard(sys, "车机壁纸", R.drawable.ic_wallpaper), 1f, 16);
+        LinearLayout row2 = swRow(0.92f, 18);
+        swCell(row2, buildStatusCard(sys, "日行灯", R.drawable.ic_drl), 1f, 18);
+        swCell(row2, buildStatusCard(sys, "沉浸模式", R.drawable.ic_display), 1f, 18);
+        swCell(row2, buildStatusCard(sys, "车机壁纸", R.drawable.ic_wallpaper), 1f, 18);
         swCell(row2, buildStatusCard(sys, "文件管理", R.drawable.ic_files), 1f, 0);
         page.addView(row2);
 
-        LinearLayout row3 = swRow(0.95f, 16);
-        swCell(row3, buildStatusCard(sys, "ADB 开关", R.drawable.ic_adb), 1f, 16);
-        swCell(row3, buildStatusCard(sys, "悬浮返回键", R.drawable.ic_back), 1f, 16);
-        swCell(row3, buildSettingsEntryCard(), 1f, 0);
-        page.addView(row3);
+        page.addView(swGroupHead("快捷开关", "整行点击即可切换"));
 
-        // 原来的「更多」区块（系统信息 / 显示调优）已整块移除：
-        //   系统信息 —— 概览设备卡里已有设备与系统信息；
-        //   显示调优 —— 屏幕旋转 180°/270°、policy_control 当前值、全部关闭并恢复 已内联到系统控制页。
+        LinearLayout row3 = swRow(2.0f, 0);
+        swCell(row3, buildQuickSwitchCard(sys), 1f, 0);
+        page.addView(row3);
     }
 
-    /** 设备卡（8/12）：渐变车图标 + 型号 + 3 个 chip + 6 格信息网格 */
+    /** 快捷开关分组卡：ADB 开关 / 悬浮返回键 / 权限与自启。 */
+    private LinearLayout buildQuickSwitchCard(List<Feature> sys) {
+        LinearLayout card = swGroupCard();
+        card.addView(swSwitchRow(swFeature(sys, "ADB 开关"), R.drawable.ic_adb, SW_BLUE, "ADB 开关",
+                "开启或关闭 ADB 调试连接",
+                (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启 · 端口 " + adbPortText()
+                        : state == ToggleState.OFF ? "已关闭 · 端口 " + adbPortText() : "无法读取"));
+        card.addView(swDivider(84));
+        card.addView(swSwitchRow(swFeature(sys, "悬浮返回键"), R.drawable.ic_back, SW_ORANGE, "悬浮返回键",
+                "屏幕边缘悬浮返回按钮",
+                (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启"
+                        : state == ToggleState.OFF ? "已关闭" : "无法读取"));
+        card.addView(swDivider(84));
+        card.addView(swEntryRow(R.drawable.ic_perms, SW_INDIGO, "权限与自启",
+                "管理应用权限与开机自启动", "前往设置", () -> {
+                    sidebarFilter = MOD_SETTINGS;
+                    buildSections();
+                    refreshAdbStatus();
+                }));
+        swFillRows(card);
+        return card;
+    }
+
+    /** 设备卡（Gnoix Hero）：76 渐变车图标 + 型号 30 + 3 标签 + 版本胶囊 + 3×2 信息网格。 */
     private View buildHeroCard() {
-        LinearLayout card = swCard(26, 24);
+        LinearLayout card = swGroupCard();
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(26), dp(24), dp(26), dp(20));
         top.addView(swCarTile(76, 20, 42), new LinearLayout.LayoutParams(dp(76), dp(76)));
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
         tlp.leftMargin = dp(18);
         texts.setLayoutParams(tlp);
-        TextView h2 = swText(Build.MANUFACTURER + " " + Build.MODEL, 27, swText(), true);
+        TextView h2 = swText(Build.MANUFACTURER + " " + Build.MODEL, 30, gxText(), true);
         h2.setSingleLine(true);
         h2.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(h2);
-        TextView sub = swText("车机控制中心 · " + Build.DEVICE, 16, swSub(), false);
-        sub.setSingleLine(true);
-        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        sub.setPadding(0, dp(3), 0, 0);
-        texts.addView(sub);
-        top.addView(texts);
         LinearLayout chips = new LinearLayout(this);
         chips.setOrientation(LinearLayout.HORIZONTAL);
         chips.setGravity(Gravity.CENTER_VERTICAL);
-        chips.addView(swChip("Android " + Build.VERSION.RELEASE, true));
-        chips.addView(swChip("API " + Build.VERSION.SDK_INT, false));
-        chips.addView(swChip(swScreenText(), false));
-        top.addView(chips);
+        LinearLayout.LayoutParams cplp = new LinearLayout.LayoutParams(-2, -2);
+        cplp.topMargin = dp(7);
+        chips.setLayoutParams(cplp);
+        chips.addView(swTag("Android " + Build.VERSION.RELEASE, SW_BLUE, false));
+        TextView tag2 = swTag("API " + Build.VERSION.SDK_INT, SW_GRAY, false);
+        LinearLayout.LayoutParams t2lp = new LinearLayout.LayoutParams(-2, dp(28));
+        t2lp.leftMargin = dp(8);
+        chips.addView(tag2, t2lp);
+        TextView tag3 = swTag(swScreenText(), SW_TEAL, false);
+        LinearLayout.LayoutParams t3lp = new LinearLayout.LayoutParams(-2, dp(28));
+        t3lp.leftMargin = dp(8);
+        chips.addView(tag3, t3lp);
+        texts.addView(chips);
+        TextView sub = swText("车机控制中心 · " + Build.DEVICE, 16, gxSub(), false);
+        sub.setSingleLine(true);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sub.setPadding(0, dp(6), 0, 0);
+        texts.addView(sub);
+        top.addView(texts);
+        TextView ver = swValueChip("v" + com.aion.assistant.BuildConfig.VERSION_NAME
+                + " (" + com.aion.assistant.BuildConfig.VERSION_CODE + ")", SW_GRAY, true);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-2, dp(38));
+        vlp.leftMargin = dp(10);
+        top.addView(ver, vlp);
         card.addView(top);
+        card.addView(swHLine());
 
         LinearLayout kv = new LinearLayout(this);
         kv.setOrientation(LinearLayout.VERTICAL);
-        kv.setBackground(swRound(swNight() ? 0x12FFFFFF : 0x0D000000, 18));
-        kv.setClipToOutline(true);
-        LinearLayout.LayoutParams kvlp = new LinearLayout.LayoutParams(-1, 0, 1f);
-        kvlp.topMargin = dp(22);
-        kv.setLayoutParams(kvlp);
-        int cellBg = swNight() ? 0xE61C1C1E : 0xE6FFFFFF;
         String[][] items = swInfoCells();
         for (int r = 0; r < 2; r++) {
             LinearLayout row = new LinearLayout(this);
@@ -1847,11 +2214,10 @@ public class MainActivity extends ImmersiveBaseActivity {
                 String[] item = items[r * 3 + c];
                 LinearLayout cell = new LinearLayout(this);
                 cell.setOrientation(LinearLayout.VERTICAL);
-                cell.setBackgroundColor(cellBg);
                 cell.setGravity(Gravity.CENTER_VERTICAL);
-                cell.setPadding(dp(18), dp(10), dp(18), dp(10));
-                cell.addView(swText(item[0], 14, swSub(), false));
-                TextView v = swText(item[1], 19, swText(), true);
+                cell.setPadding(dp(26), dp(10), dp(18), dp(10));
+                cell.addView(swText(item[0], 15, gxSub(), false));
+                TextView v = swText(item[1], 21, gxText(), true);
                 v.setSingleLine(true);
                 v.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 v.setPadding(0, dp(4), 0, 0);
@@ -1862,7 +2228,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             kv.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
             if (r == 0) kv.addView(swHLine());
         }
-        card.addView(kv);
+        card.addView(kv, new LinearLayout.LayoutParams(-1, 0, 1f));
         return card;
     }
 
@@ -1888,18 +2254,13 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
     }
 
-    /** 指标卡（4/12）：2×2 网格，可用内存 / 存储空间 / 后台进程 / 运行时长 */
+    /** 指标卡（Gnoix 2×2）：可用内存 / 存储空间 / 后台进程 / 运行时长。 */
     private View buildStatsCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(swCardBg());
-        card.setClipToOutline(true);
-        card.setPadding(0, 0, 0, 0);
-        int cellBg = swNight() ? 0xDB1C1C1E : 0xE6FFFFFF;
+        LinearLayout card = swGroupCard();
         String[] labels = {"可用内存", "存储空间", "后台进程", "运行时长"};
-        int[] colors = {SW_GREEN, SW_ORANGE, SW_BLUE, SW_YELLOW};
+        int[] colors = {SW_GREEN, SW_ORANGE, SW_BLUE, SW_PURPLE};
         final SwStatCell[] cells = new SwStatCell[4];
-        for (int i = 0; i < 4; i++) cells[i] = swStatCell(labels[i], colors[i], cellBg);
+        for (int i = 0; i < 4; i++) cells[i] = swStatCell(labels[i], colors[i]);
         for (int r = 0; r < 2; r++) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1920,7 +2281,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                 android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
                 am.getMemoryInfo(mi);
                 texts[0] = String.format(java.util.Locale.US, "%.1f", mi.availMem / 1073741824.0);
-                units[0] = String.format(java.util.Locale.US, "GB / %.1f", mi.totalMem / 1073741824.0);
+                units[0] = String.format(java.util.Locale.US, "GB / %.1f GB", mi.totalMem / 1073741824.0);
                 fracs[0] = mi.totalMem > 0 ? (float) mi.availMem / (float) mi.totalMem : 0f;
             } catch (Throwable t) {
                 texts[0] = "-";
@@ -1947,7 +2308,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                     if (ps != null) count = ps.size();
                 }
                 texts[2] = String.valueOf(count);
-                units[2] = "个";
+                units[2] = "个运行中";
                 fracs[2] = Math.min(1f, count / 60f);
             } catch (Throwable t) {
                 texts[2] = "-";
@@ -1955,8 +2316,10 @@ public class MainActivity extends ImmersiveBaseActivity {
             }
             try {
                 long upMs = android.os.SystemClock.elapsedRealtime();
-                texts[3] = String.format(java.util.Locale.US, "%.1f", upMs / 3600000.0);
-                units[3] = "小时";
+                long h = upMs / 3600000L;
+                long m = (upMs % 3600000L) / 60000L;
+                texts[3] = String.valueOf(h);
+                units[3] = "小时 " + m + " 分";
                 fracs[3] = (upMs % 86400000L) / 86400000f;
             } catch (Throwable t) {
                 texts[3] = "-";
@@ -1979,32 +2342,31 @@ public class MainActivity extends ImmersiveBaseActivity {
         View rest;
     }
 
-    private SwStatCell swStatCell(String label, int barColor, int cellBg) {
+    private SwStatCell swStatCell(String label, int barColor) {
         SwStatCell c = new SwStatCell();
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(cellBg);
         root.setGravity(Gravity.CENTER_VERTICAL);
-        root.setPadding(dp(18), dp(16), dp(18), dp(16));
-        root.addView(swText(label, 15, swSub(), false));
+        root.setPadding(dp(24), dp(16), dp(24), dp(16));
+        root.addView(swText(label, 15, gxSub(), false));
         LinearLayout valRow = new LinearLayout(this);
         valRow.setOrientation(LinearLayout.HORIZONTAL);
         valRow.setGravity(Gravity.BOTTOM);
-        valRow.setPadding(0, dp(10), 0, 0);
-        TextView value = swText("—", 34, swText(), true);
+        valRow.setPadding(0, dp(6), 0, 0);
+        TextView value = swText("—", 29, gxText(), true);
         valRow.addView(value);
-        TextView unit = swText("", 17, swSub(), false);
+        TextView unit = swText("", 15, gxSub(), false);
         LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(-2, -2);
-        ulp.leftMargin = dp(4);
-        ulp.bottomMargin = dp(4);
+        ulp.leftMargin = dp(5);
+        ulp.bottomMargin = dp(3);
         valRow.addView(unit, ulp);
         root.addView(valRow);
         LinearLayout track = new LinearLayout(this);
         track.setOrientation(LinearLayout.HORIZONTAL);
-        track.setBackground(swRound(swNight() ? 0x1FFFFFFF : 0x14000000, 3));
+        track.setBackground(swRound(gxElevated(), 3));
         track.setClipToOutline(true);
         View fill = new View(this);
-        fill.setBackground(swRound(barColor, 3));
+        fill.setBackground(swRound(gxColor(barColor), 3));
         View rest = new View(this);
         track.addView(fill, new LinearLayout.LayoutParams(0, -1, 0.01f));
         track.addView(rest, new LinearLayout.LayoutParams(0, -1, 0.99f));
@@ -2031,53 +2393,50 @@ public class MainActivity extends ImmersiveBaseActivity {
         c.rest.setLayoutParams(rlp);
     }
 
-    /** 概览状态卡：44dp 图标块 + 标题 + 圆点状态（异步读真实状态，只读不放开关） */
+    /** 概览状态迷你卡（Gnoix statusMiniCard）：soft 图标 + 标题 19 + 状态 16 + 箭头；开启时 tintWash + 状态色描边。 */
     private View buildStatusCard(List<Feature> sys, final String title, int iconRes) {
         final Feature f = swFeature(sys, title);
         final int color = swColor(title, f != null ? f.module : 0);
-        LinearLayout card = new LinearLayout(this);
+        final LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(swCardBg());
+        card.setPadding(dp(20), dp(10), dp(16), dp(10));
+        card.setBackground(swMiniBg(color, false));
         card.setClipToOutline(true);
-        card.setPadding(dp(18), dp(16), dp(18), dp(16));
-        card.addView(swTile(iconRes, color, 44, 12, false));
+        if (!swNight()) card.setElevation(dp(2));
+        card.addView(swTileSoft(iconRes, color, 44, 13));
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
         tlp.leftMargin = dp(14);
         texts.setLayoutParams(tlp);
-        texts.addView(swText(title, 20, swText(), true));
-        LinearLayout statusLine = new LinearLayout(this);
-        statusLine.setOrientation(LinearLayout.HORIZONTAL);
-        statusLine.setGravity(Gravity.CENTER_VERTICAL);
-        statusLine.setPadding(0, dp(4), 0, 0);
-        final View dot = new View(this);
-        GradientDrawable dg = new GradientDrawable();
-        dg.setShape(GradientDrawable.OVAL);
-        dg.setColor(swNight() ? 0x59EBEBF5 : 0x598E8E93);
-        dot.setBackground(dg);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
-        dlp.rightMargin = dp(7);
-        statusLine.addView(dot, dlp);
-        final TextView status = swText("读取中…", 15, swSub(), false);
+        texts.addView(swText(title, 19, gxText(), true));
+        final TextView status = swText("读取中…", 16, gxSub(), false);
         status.setSingleLine(true);
         status.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        statusLine.addView(status, new LinearLayout.LayoutParams(0, -2, 1f));
-        texts.addView(statusLine);
+        status.setPadding(0, dp(2), 0, 0);
+        texts.addView(status);
         card.addView(texts);
+        TextView chev = swText("›", 28, gxTertiary(), false);
+        chev.setGravity(Gravity.CENTER);
+        card.addView(chev, new LinearLayout.LayoutParams(dp(20), dp(40)));
         if (f != null && f.toggle != null) {
             Runnable refresh = () -> f.toggle.read((state, message) -> {
                 if (isFinishing() || isDestroyed()) return;
-                swApplyStatus(title, status, dot, state);
+                swApplyStatus(title, status, card, color, state);
             });
             card.setTag(refresh);
             refresh.run();
         }
+        if (f != null && f.action != null) {
+            addRipple(card);
+            card.setContentDescription(title);
+            card.setOnClickListener(v -> f.action.run());
+        }
         return card;
     }
 
-    private void swApplyStatus(String title, TextView status, View dot, ToggleState state) {
+    private void swApplyStatus(String title, TextView status, View card, int color, ToggleState state) {
         boolean on = state == ToggleState.ON;
         String text;
         if (state == ToggleState.UNKNOWN) {
@@ -2090,105 +2449,143 @@ public class MainActivity extends ImmersiveBaseActivity {
             text = on ? "已开启" : "已关闭";
         }
         status.setText(text);
-        status.setTextColor(on ? SW_GREEN : swSub());
-        if (dot != null && dot.getBackground() instanceof GradientDrawable) {
-            ((GradientDrawable) dot.getBackground()).setColor(on ? SW_GREEN
-                    : (swNight() ? 0x59EBEBF5 : 0x598E8E93));
-        }
-    }
-
-    /** 概览第 3 行最后一张：权限与自启（点了跳到设置页） */
-    private View buildSettingsEntryCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(swCardBg());
-        card.setClipToOutline(true);
-        card.setPadding(dp(18), dp(16), dp(18), dp(16));
-        card.addView(swTile(R.drawable.ic_perms, SW_GRAY, 44, 12, false));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
-        tlp.leftMargin = dp(14);
-        texts.setLayoutParams(tlp);
-        texts.addView(swText("权限与自启", 20, swText(), true));
-        LinearLayout statusLine = new LinearLayout(this);
-        statusLine.setOrientation(LinearLayout.HORIZONTAL);
-        statusLine.setGravity(Gravity.CENTER_VERTICAL);
-        statusLine.setPadding(0, dp(4), 0, 0);
-        View dot = new View(this);
-        GradientDrawable dg = new GradientDrawable();
-        dg.setShape(GradientDrawable.OVAL);
-        dg.setColor(swNight() ? 0x59EBEBF5 : 0x598E8E93);
-        dot.setBackground(dg);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
-        dlp.rightMargin = dp(7);
-        statusLine.addView(dot, dlp);
-        statusLine.addView(swText("前往设置", 15, swSub(), false));
-        texts.addView(statusLine);
-        card.addView(texts);
-        TextView chev = swText("›", 30, swSubDim(), false);
-        chev.setGravity(Gravity.CENTER);
-        card.addView(chev, new LinearLayout.LayoutParams(dp(22), dp(44)));
-        addRipple(card);
-        card.setContentDescription("权限与自启，前往设置");
-        card.setOnClickListener(v -> { sidebarFilter = MOD_SETTINGS; buildSections(); refreshAdbStatus(); });
-        return card;
+        status.setTextColor(on ? gxGreen() : gxSub());
+        if (card != null) card.setBackground(swMiniBg(color, on));
     }
 
     // ---------------- 系统控制页 ----------------
 
+    private void swAddBlock(LinearLayout parent, View child, float weight, int bottomMarginDp) {
+        LinearLayout.LayoutParams lp = weight > 0
+                ? new LinearLayout.LayoutParams(-1, 0, weight)
+                : new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(bottomMarginDp);
+        parent.addView(child, lp);
+    }
+
+    private LinearLayout swInfoRow(int iconRes, int color, String title, String desc, String value) {
+        TextView val = swText(value, 17, gxSub(), false);
+        val.setSingleLine(true);
+        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        return swGroupRowBase(iconRes, color, title, desc, val, null, null);
+    }
+
+    /** 分段选项行（上下结构）：图标 + 标题/说明，下方胶囊分段（GnoixCompactPillToggle）。 */
+    private LinearLayout swStackSegRow(final Feature f, int iconRes, int color, String title, String desc) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setPadding(dp(24), dp(14), dp(24), dp(14));
+        block.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(swTile(iconRes, color, 44, 13, true));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(16);
+        texts.setLayoutParams(tlp);
+        texts.addView(swText(title, 21, gxText(), true));
+        TextView d = swText(desc, 16, gxSub(), false);
+        d.setSingleLine(true);
+        d.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        d.setPadding(0, dp(2), 0, 0);
+        texts.addView(d);
+        top.addView(texts);
+        block.addView(top);
+        if (f != null && f.options != null) {
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+            slp.topMargin = dp(12);
+            block.addView(buildSegmented(f, color), slp);
+        }
+        return block;
+    }
+
     private void buildSystemPage(LinearLayout page) {
         final List<Feature> sys = sysFeatures();
 
-        // 第 1 行：3 张开关小卡
-        LinearLayout r1 = swRow(1.5f, 16);
-        swCell(r1, buildSwitchCard(swFeature(sys, "ADB 开关"), "ADB 开关", "开启或关闭 ADB 调试连接",
+        LinearLayout cols = new LinearLayout(this);
+        cols.setOrientation(LinearLayout.HORIZONTAL);
+        cols.setBaselineAligned(false);
+        page.addView(cols, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // ---------------- 左列 ----------------
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, -1, 1f);
+        llp.rightMargin = dp(18);
+        cols.addView(left, llp);
+
+        swAddBlock(left, swGroupHead("开关", "整行点击即可切换"), 0, 0);
+        LinearLayout swCard = swGroupCard();
+        swCard.addView(swSwitchRow(swFeature(sys, "ADB 开关"), R.drawable.ic_adb, SW_BLUE, "ADB 开关",
+                "开启或关闭 ADB 调试连接",
                 (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启 · 端口 " + adbPortText()
-                        : state == ToggleState.OFF ? "已关闭 · 端口 " + adbPortText() : "无法读取"), 1f, 16);
-        swCell(r1, buildSwitchCard(swFeature(sys, "悬浮返回键"), "悬浮返回键", "屏幕边缘悬浮返回按钮",
+                        : state == ToggleState.OFF ? "已关闭 · 端口 " + adbPortText() : "无法读取"));
+        swCard.addView(swDivider(84));
+        swCard.addView(swSwitchRow(swFeature(sys, "悬浮返回键"), R.drawable.ic_back, SW_ORANGE, "悬浮返回键",
+                "屏幕边缘悬浮返回按钮",
                 (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启"
-                        : state == ToggleState.OFF ? "已关闭" : "无法读取"), 1f, 16);
-        swCell(r1, buildSwitchCard(swFeature(sys, "日行灯"), "日行灯", "通过车机服务开关日行灯",
+                        : state == ToggleState.OFF ? "已关闭" : "无法读取"));
+        swCard.addView(swDivider(84));
+        swCard.addView(swSwitchRow(swFeature(sys, "日行灯"), R.drawable.ic_drl, SW_ORANGE, "日行灯",
+                "通过车机服务开关日行灯",
                 (state, busy) -> busy ? "连接中…" : state == ToggleState.ON ? "已开启"
-                        : state == ToggleState.OFF ? "已关闭" : "无法读取（车机服务未连接）"), 1f, 0);
-        page.addView(r1);
+                        : state == ToggleState.OFF ? "已关闭" : "无法读取（车机服务未连接）"));
+        swFillRows(swCard);
+        swAddBlock(left, swCard, 0.92f, 18);
 
-        // 第 2 行：沉浸模式（整行卡，内联子面板）
-        LinearLayout r2 = swRow(3.3f, 16);
-        swCell(r2, buildImmersiveCard(swFeature(sys, "沉浸模式")), 1f, 0);
-        page.addView(r2);
+        swAddBlock(left, swGroupHead("旋转与熄屏", "点选项立即生效"), 0, 0);
+        LinearLayout rotCard = swGroupCard();
+        rotCard.addView(swStackSegRow(swFeature(sys, "屏幕旋转方向"), R.drawable.ic_rotate, SW_TEAL,
+                "屏幕旋转方向", "自动跟随重力传感器，或锁定指定角度"));
+        rotCard.addView(swDivider(24));
+        rotCard.addView(swStackSegRow(swFeature(sys, "熄屏时间"), R.drawable.ic_clock, SW_INDIGO,
+                "熄屏时间", "无操作后自动关闭屏幕"));
+        swFillRows(rotCard);
+        swAddBlock(left, rotCard, 0.9f, 18);
 
-        // 第 3 行：屏幕旋转方向 / 熄屏时间（各半宽分段控件）
-        LinearLayout r3 = swRow(1.85f, 16);
-        swCell(r3, buildSegmentedCard(swFeature(sys, "屏幕旋转方向"), "屏幕旋转方向", "点选项即切换，立即生效"), 1f, 16);
-        swCell(r3, buildSegmentedCard(swFeature(sys, "熄屏时间"), "熄屏时间", "无操作后自动关闭屏幕"), 1f, 0);
-        page.addView(r3);
+        swAddBlock(left, swGroupHead("更多", null), 0, 0);
+        LinearLayout moreCard = swGroupCard();
+        moreCard.addView(swEntryRow(R.drawable.ic_tools, SW_ORANGE, "系统工具",
+                "内存、动画速度与屏幕信息", null, this::openTools));
+        moreCard.addView(swDivider(84));
+        moreCard.addView(swEntryRow(R.drawable.ic_shell, SW_GRAY, "Shell 终端",
+                "进入系统 Shell 命令终端", "root · uid 1000", this::openShell));
+        swFillRows(moreCard);
+        swAddBlock(left, moreCard, 0.72f, 0);
 
-        // 第 4 行：系统工具
-        LinearLayout r4 = swRow(0.72f, 0);
-        LinearLayout toolsCard = swCard(0, 0);
-        toolsCard.setPadding(0, 0, 0, 0);
-        toolsCard.addView(buildEntryRow(R.drawable.ic_tools, SW_ORANGE, "系统工具", "内存与动画速度", null, this::openTools),
-                new LinearLayout.LayoutParams(-1, -1));
-        swCell(r4, toolsCard, 1f, 0);
-        page.addView(r4);
+        // ---------------- 右列 ----------------
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        cols.addView(right, new LinearLayout.LayoutParams(0, -1, 1f));
+
+        swAddBlock(right, swGroupHead("显示与沉浸", "子选项就地展开"), 0, 0);
+        swAddBlock(right, buildImmersiveCard(swFeature(sys, "沉浸模式")), 0, 18);
+
+        swAddBlock(right, swGroupHead("当前状态", "实时读取"), 0, 0);
+        LinearLayout statusCard = swGroupCard();
+        statusCard.addView(swInfoRow(R.drawable.ic_moon, SW_PURPLE, "昼夜模式", "跟随车机 ui_night_mode",
+                swNightText()));
+        statusCard.addView(swDivider(84));
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        statusCard.addView(swInfoRow(R.drawable.ic_display, SW_BLUE, "屏幕", "当前显示分辨率",
+                swScreenText() + " · " + dm.densityDpi + " dpi"));
+        statusCard.addView(swDivider(84));
+        statusCard.addView(swInfoRow(R.drawable.ic_taskmgr, SW_GREEN, "可用内存", "系统内存占用", swMemoryText()));
+        statusCard.addView(swDivider(84));
+        statusCard.addView(swInfoRow(R.drawable.ic_clock, SW_ORANGE, "运行时长", "本次开机以来", swUptimeText()));
+        swFillRows(statusCard);
+        swAddBlock(right, statusCard, 1f, 0);
     }
 
-    /** 沉浸模式卡（半宽）：开关（整卡可点）+ 沉浸子选项（恢复系统栏 / 全局沉浸 / policy_control / 全部关闭并恢复） */
+    /** 沉浸模式卡（Gnoix 分组卡）：开关行（整行可点）+ 就地展开的内嵌面板（恢复系统栏 / 全局沉浸 / policy_control / 全部关闭并恢复） */
     private LinearLayout buildImmersiveCard(final Feature f) {
         final int accent = SW_BLUE;
-        LinearLayout card = swCard(20, 18);
-        card.addView(swCardTop(R.drawable.ic_display, accent, "沉浸模式", "全屏显示，隐藏系统状态栏和导航栏"));
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.HORIZONTAL);
-        bottom.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-        blp.topMargin = dp(14);
-        bottom.setLayoutParams(blp);
-        final TextView val = swText("读取中…", 16, swSub(), false);
+        LinearLayout card = swGroupCard();
+        final TextView val = swText("读取中…", 17, gxSub(), false);
         val.setSingleLine(true);
-        bottom.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
+        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
         View pill = null;
         if (f != null && f.toggle != null) {
             pill = buildPill(f, accent, (state, busy) -> {
@@ -2202,9 +2599,10 @@ public class MainActivity extends ImmersiveBaseActivity {
                     val.setText("无法读取");
                 }
             });
-            bottom.addView(pill);
         }
-        card.addView(bottom);
+        LinearLayout headRow = swGroupRowBase(R.drawable.ic_display, accent, "沉浸模式",
+                "全屏显示，隐藏系统状态栏和导航栏", val, pill, null);
+        card.addView(headRow);
 
         boolean on = false, global = false;
         try {
@@ -2217,91 +2615,37 @@ public class MainActivity extends ImmersiveBaseActivity {
             LinearLayout sub = new LinearLayout(this);
             sub.setOrientation(LinearLayout.VERTICAL);
             sub.setBackground(swInsetBg());
-            sub.setPadding(dp(18), dp(16), dp(18), dp(16));
-            sub.setClickable(true);   // 子面板自己消费点击：点它不会误触发整卡切换
-            TextView title = swText("沉浸选项", 14, swSubDim(), true);
-            title.setLetterSpacing(0.07f);
-            sub.addView(title);
-
-            LinearLayout restore = new LinearLayout(this);
-            restore.setOrientation(LinearLayout.HORIZONTAL);
-            restore.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-            rlp.topMargin = dp(12);
-            restore.setLayoutParams(rlp);
-            restore.addView(swTile(R.drawable.ic_display, SW_TEAL, 44, 12, false));
-            LinearLayout rtexts = new LinearLayout(this);
-            rtexts.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(0, -2, 1f);
-            rtLp.leftMargin = dp(14);
-            rtexts.setLayoutParams(rtLp);
-            rtexts.addView(swText("恢复系统栏", 19, swText(), true));
-            TextView rd = swText("临时退出沉浸，显示状态栏和导航栏", 15, swSub(), false);
-            rd.setSingleLine(true);
-            rd.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            rtexts.addView(rd);
-            restore.addView(rtexts);
-            restore.addView(swMiniButton("执行", accent, this::swRestoreSystemBars, true));
-            sub.addView(restore);
-
-            View div = new View(this);
-            div.setBackgroundColor(swLine());
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
-            dlp.topMargin = dp(14);
-            dlp.bottomMargin = dp(14);
-            sub.addView(div, dlp);
-
-            LinearLayout globalRow = new LinearLayout(this);
-            globalRow.setOrientation(LinearLayout.HORIZONTAL);
-            globalRow.setGravity(Gravity.CENTER_VERTICAL);
-            globalRow.addView(swTile(R.drawable.ic_display, SW_BLUE, 44, 12, false));
-            LinearLayout gtexts = new LinearLayout(this);
-            gtexts.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams gtLp = new LinearLayout.LayoutParams(0, -2, 1f);
-            gtLp.leftMargin = dp(14);
-            gtexts.setLayoutParams(gtLp);
-            gtexts.addView(swText("全局沉浸", 19, swText(), true));
-            TextView gd = swText("对其他 App 也隐藏系统栏（需二次确认）", 15, swSub(), false);
-            gd.setSingleLine(true);
-            gd.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            gtexts.addView(gd);
-            globalRow.addView(gtexts);
+            sub.setClickable(true);   // 子面板自己消费点击：点它不会误触发整行切换
+            sub.addView(swInsetRow(R.drawable.ic_display, SW_TEAL, "恢复系统栏",
+                    "临时退出沉浸，显示状态栏和导航栏",
+                    swPillButton("执行", SW_TEAL, true, this::swRestoreSystemBars)));
+            sub.addView(swDivider(67));
             Feature synthetic = new Feature("", "全局沉浸", "", R.color.ios_teal, R.drawable.ic_display, null,
                     MOD_SYSTEM, globalImmersiveToggle);
-            globalRow.addView(buildPill(synthetic, accent));
-            globalRow.setContentDescription("全局沉浸");
-            sub.addView(globalRow);
-
-            // policy_control 当前值（只读展示，与 DisplayActivity 同一读取口径）+ 全部关闭并恢复（紧急出口）
+            sub.addView(swInsetRow(R.drawable.ic_display, SW_BLUE, "全局沉浸",
+                    "对其他 App 也隐藏系统栏（需二次确认）", buildPill(synthetic, accent)));
+            sub.addView(swDivider(67));
             String policyNow = "";
             try {
                 policyNow = DisplayController.readPolicyControl(appCtx());
             } catch (Throwable t) { }
             final String policyShown = DisplayController.describePolicyControl(policyNow);
-            LinearLayout policyRow = new LinearLayout(this);
-            policyRow.setOrientation(LinearLayout.HORIZONTAL);
-            policyRow.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams polLp = new LinearLayout.LayoutParams(-1, -2);
-            polLp.topMargin = dp(12);
-            policyRow.setLayoutParams(polLp);
-            TextView policyText = swText("policy_control：" + policyShown, 14, swSub(), false);
-            policyText.setSingleLine(true);
-            policyText.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            policyRow.addView(policyText, new LinearLayout.LayoutParams(0, -2, 1f));
-            policyRow.addView(swMiniButton("全部关闭并恢复", accent, this::confirmRestoreAllImmersive, true));
-            policyRow.setContentDescription("policy_control：" + policyShown);
-            sub.addView(policyRow);
-
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
-            slp.topMargin = dp(16);
+            sub.addView(swInsetRow(R.drawable.ic_tools, SW_GRAY, "policy_control",
+                    "系统当前策略值：" + policyShown, null));
+            sub.addView(swDivider(67));
+            sub.addView(swInsetRow(R.drawable.ic_power, SW_RED, "全部关闭并恢复",
+                    "清除策略并恢复系统栏",
+                    swPillButton("执行", SW_RED, true, this::confirmRestoreAllImmersive)));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+            slp.setMargins(dp(20), 0, dp(20), dp(18));
             card.addView(sub, slp);
         } else {
-            card.addView(swSpacer());
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
-            hlp.topMargin = dp(16);
-            card.addView(swHintBox("沉浸已关闭", "打开后这里会展开：恢复系统栏（临时退出沉浸、显示状态栏与导航栏）、全局沉浸开关（对其他 App 也隐藏系统栏，需二次确认）、policy_control 当前值，以及「全部关闭并恢复」。"), hlp);
+            hlp.setMargins(dp(20), 0, dp(20), dp(18));
+            card.addView(swHintBox("沉浸已关闭",
+                    "打开后这里会展开：恢复系统栏（临时退出沉浸、显示状态栏与导航栏）、全局沉浸开关（对其他 App 也隐藏系统栏，需二次确认）、policy_control 当前值，以及「全部关闭并恢复」。"), hlp);
         }
-        bindWholeCardToggle(card, pill, "沉浸模式");
+        if (pill != null) bindWholeCardToggle(headRow, pill, "沉浸模式");
         return card;
     }
 
@@ -3698,8 +4042,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                     + "，TCP 端口 " + portText);
         }
         if (adbPillDot != null && adbPillDot.getBackground() instanceof GradientDrawable) {
-            ((GradientDrawable) adbPillDot.getBackground()).setColor(enabled == 1 ? SW_GREEN
-                    : (palette != null && palette.night ? 0x59EBEBF5 : 0x598E8E93));
+            ((GradientDrawable) adbPillDot.getBackground()).setColor(enabled == 1 ? gxGreen()
+                    : (swNight() ? 0x59EBEBF5 : 0x598E8E93));
         }
         TextView heroTitle = findViewById(R.id.tv_hero_adb);
         if (heroTitle != null) {
