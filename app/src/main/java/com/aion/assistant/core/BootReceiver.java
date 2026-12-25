@@ -5,7 +5,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 
-import com.aion.assistant.daynight.DayNightController;
 
 /**
  * 开机广播接收器：开机后确保 ADB 状态被重新确认/恢复。
@@ -30,11 +29,5 @@ public class BootReceiver extends BroadcastReceiver {
 
         com.aion.assistant.backkey.BackKeyService.startIfEnabled(context);
 
-        // 高德日夜同步：开机 0/3/8/15/30/60/120s 各补发一次（等高德起来后显式广播）
-        try {
-            DayNightController.scheduleBootRetries(context);
-        } catch (Throwable t) {
-            Log.w(TAG, "scheduleBootRetries failed: " + t);
-        }
     }
 }

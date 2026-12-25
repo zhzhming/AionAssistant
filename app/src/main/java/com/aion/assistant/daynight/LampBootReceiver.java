@@ -53,10 +53,13 @@ public class LampBootReceiver extends BroadcastReceiver {
                 return;
             }
             Log.i(TAG, "auto follow enabled, start LampObserverService on " + action);
-            LampObserverService.start(context);
-            if (boot) {
-                // 开机才排「等高德起来」的 7 次补发；解锁/时间变化/更新只靠服务内的强制重申
-                DayNightController.scheduleBootRetries(context);
+            try {
+                LampObserverService.start(context);
+            } finally {
+                if (boot) {
+                    // 服务启动失败也保留「等高德起来」的开机补发。
+                    DayNightController.scheduleBootRetries(context);
+                }
             }
         } catch (Throwable t) {
             Log.w(TAG, "onReceive failed: " + action + " " + t);
