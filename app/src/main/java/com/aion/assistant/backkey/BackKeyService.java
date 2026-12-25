@@ -123,7 +123,26 @@ public class BackKeyService extends Service {
     private boolean viewAdded = false;
     /** 服务是否正在销毁：防止后台线程准备好的视图在销毁后才 addView */
     private boolean destroyed = false;
-    private volatile boolean prepared;
+    // 生命周期、窗口和监听集合都只在主线程操作；卡片后台任务只读失败标志。
+    private boolean prepared;
+    private boolean permissionDenied;
+    private int latestStartId;
+    private static volatile boolean displayFailed;
+    private static final java.util.Set<Runnable> DISPLAY_LISTENERS = new java.util.HashSet<>();
+
+    public static boolean displayFailed() { return displayFailed; }
+
+    public static void observeDisplay(Runnable listener, boolean register) {
+        if (register) DISPLAY_LISTENERS.add(listener);
+        else DISPLAY_LISTENERS.remove(listener);
+    }
+
+    private static void reportDisplayFailure(boolean failed) {
+        if (displayFailed == failed) return;
+        displayFailed = failed;
+        for (Runnable listener : new java.util.ArrayList<>(DISPLAY_LISTENERS)) listener.run();
+    }
+
     /** 触发点击判定的系统滑动阈值（px） */
     private int touchSlop;
     /** 悬浮球呼吸动效（scale 1.0 ↔ 1.06 循环） */
@@ -232,26 +251,35 @@ public class BackKeyService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.i(TAG, "onStartCommand");
-        // 开关被关掉后（或系统用 START_STICKY 重建时用户已关闭），不再显示悬浮球
+        latestStartId = startId;
         if (!BackKeyPrefs.isEnabled(this)) {
-            Log.i(TAG, "backkey disabled in prefs, stopSelf");
-            stopSelf();
+            stopSelfResult(startId);
             return START_NOT_STICKY;
         }
-        // 再次 start（主界面重新开启）时，如果视图被隐藏过，补加回来
-        if (prepared && !viewAdded && floatingView == null && !BackKeyPrefs.isBallHidden(this)
-                && windowManager != null) {
-            mainHandler.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (!destroyed) {
-                        addFloatingButton();
-                    }
-                }
-            });
-        }
-        // 被系统杀死后自动重建；重建时仍要过上面的开关检查
+        // 重试尚未挂窗时继续保留卡片重试语义，不能让第二次点击变成关闭。
+        showWhenReady();
         return START_STICKY;
+    }
+
+    // prepare 的主线程回调与 onStartCommand 无固定先后，二者就绪才尝试。
+    private void showWhenReady() {
+        if (destroyed || latestStartId == 0 || !BackKeyPrefs.isEnabled(this)) return;
+        if (BackKeyPrefs.isBallHidden(this)) return;
+        // 旧检查返回后，用户可能已经在设置页授权并再次启动。
+        if (permissionDenied && hasOverlayPermission()) {
+            permissionDenied = false;
+            prepared = true;
+        }
+        if (permissionDenied) {
+            if (!stopSelfResult(latestStartId)) return;
+            reportDisplayFailure(true);
+            Toast.makeText(getApplicationContext(),
+                    "悬浮返回键需要「显示在其他应用上层」权限，授权后点卡片重试",
+                    Toast.LENGTH_LONG).show();
+            openOverlaySettings();
+        } else if (prepared) {
+            addFloatingButton();
+        }
     }
 
     @Override
@@ -361,29 +389,15 @@ public class BackKeyService extends Service {
         }
         if (!hasOverlayPermission()) {
             Log.w(TAG, "SYSTEM_ALERT_WINDOW not granted");
-            mainHandler.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (destroyed || !BackKeyPrefs.isEnabled(BackKeyService.this)) {
-                        return;
-                    }
-                    Toast.makeText(getApplicationContext(),
-                            "悬浮返回键需要「显示在其他应用上层」权限，请在打开的设置页授权后重新开启",
-                            Toast.LENGTH_LONG).show();
-                    openOverlaySettings();
-                    stopSelf();
-                }
+            mainHandler.post(() -> {
+                permissionDenied = true;
+                showWhenReady();
             });
             return;
         }
-        mainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (!destroyed) {
-                    prepared = true;
-                    addFloatingButton();
-                }
-            }
+        mainHandler.post(() -> {
+            prepared = true;
+            showWhenReady();
         });
     }
 
@@ -465,7 +479,7 @@ public class BackKeyService extends Service {
 
     /** 主线程：创建 LayoutParams + 按钮 View 并 addView 到 WindowManager */
     private void addFloatingButton() {
-        if (destroyed || !BackKeyPrefs.isEnabled(this) || viewAdded || floatingView != null || windowManager == null) {
+        if (destroyed || !BackKeyPrefs.isEnabled(this) || viewAdded || floatingView != null) {
             return;
         }
         // 「隐藏悬浮球」开关：隐藏时不把视图加回去（重新打开由菜单或主界面开关触发）
@@ -513,18 +527,23 @@ public class BackKeyService extends Service {
         floatingView.setOnTouchListener(touchListener);
         try {
             windowManager.addView(floatingView, lp);
-            viewAdded = true;
-            startPulse();
-            Log.i(TAG, "floating button added: x=" + lp.x + " y=" + lp.y + " size=" + size);
         } catch (Throwable t) {
-            // 权限被拒（BadTokenException）/ 窗口类型不允许 等
             Log.e(TAG, "addView failed: " + t);
             floatingView = null;
-            Toast.makeText(getApplicationContext(),
-                    "悬浮返回键显示失败：请确认已授予「显示在其他应用上层」权限",
-                    Toast.LENGTH_LONG).show();
-            stopSelf();
+            layoutParams = null;
+            // 不改用户的开关或隐藏偏好。AMS 已受理更新请求时，不停新服务也不报旧错误。
+            if (stopSelfResult(latestStartId) && BackKeyPrefs.isEnabled(this)
+                    && !BackKeyPrefs.isBallHidden(this)) {
+                reportDisplayFailure(true);
+                Toast.makeText(getApplicationContext(), "返回键显示失败，请检查悬浮窗权限后点卡片重试",
+                        Toast.LENGTH_LONG).show();
+            }
+            return;
         }
+        viewAdded = true;
+        reportDisplayFailure(false);
+        startPulse();
+        Log.i(TAG, "floating button added: x=" + lp.x + " y=" + lp.y + " size=" + size);
     }
 
     private void removeFloatingButton() {
@@ -1117,6 +1136,7 @@ public class BackKeyService extends Service {
                     toast = "悬浮球已隐藏";
                 } else {
                     addFloatingButton();
+                    if (!viewAdded) return;
                     toast = "悬浮球已显示";
                 }
                 break;

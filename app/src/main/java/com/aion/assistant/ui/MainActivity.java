@@ -2008,17 +2008,23 @@ public class MainActivity extends ImmersiveBaseActivity {
         TextView value = swText("读取中…", 17, gxSub(), false);
         final boolean[] hidden = {false};
         final boolean[] pending = {false};
-        View pill = buildPill(swFeature(sys, title), SW_ORANGE, (state, busy) ->
+        final boolean[] retryLabel = {false};
+        View pill = buildPill(swFeature(sys, title), SW_ORANGE, (state, busy) -> {
+                retryLabel[0] = state == ToggleState.ON && (hidden[0] || BackKeyService.displayFailed());
                 value.setText(busy ? "处理中…" : state == ToggleState.ON ?
-                        (hidden[0] ? "已隐藏 · 点此恢复" : "已开启") :
-                        state == ToggleState.OFF ? "已关闭" : "无法读取"), pending);
+                        (hidden[0] ? "已隐藏 · 点此恢复" :
+                                BackKeyService.displayFailed() ? "显示失败 · 点此重试" : "已开启") :
+                        state == ToggleState.OFF ? "已关闭" : "无法读取");
+        }, pending);
         LinearLayout row = swGroupRowBase(R.drawable.ic_back, SW_ORANGE, title,
                 "屏幕边缘悬浮返回按钮", value, pill, null);
         addRipple(row);
         Runnable sync = () -> {
             hidden[0] = BackKeyPrefs.isEnabled(this) && BackKeyPrefs.isBallHidden(this);
             row.setContentDescription(hidden[0] ? title + "，已隐藏，点卡片恢复，点开关关闭"
-                    : title + "，点卡片或开关切换");
+                    : BackKeyPrefs.isEnabled(this) && BackKeyService.displayFailed()
+                            ? title + "，显示失败，点卡片重试，点开关关闭"
+                            : title + "，点卡片或开关切换");
             ((Runnable) pill.getTag()).run();
         };
         row.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
@@ -2027,23 +2033,27 @@ public class MainActivity extends ImmersiveBaseActivity {
             };
             @Override public void onViewAttachedToWindow(View view) {
                 BackKeyPrefs.observe(view.getContext(), listener, true);
+                BackKeyService.observeDisplay(sync, true);
                 sync.run();
             }
             @Override public void onViewDetachedFromWindow(View view) {
                 BackKeyPrefs.observe(view.getContext(), listener, false);
+                BackKeyService.observeDisplay(sync, false);
             }
         });
         row.setOnClickListener(v -> {
             if (!pill.isEnabled()) return;
-            if (BackKeyPrefs.isEnabled(this) && BackKeyPrefs.isBallHidden(this)) {
+            if (retryLabel[0] || (BackKeyPrefs.isEnabled(this)
+                    && (BackKeyPrefs.isBallHidden(this) || BackKeyService.displayFailed()))) {
                 pending[0] = true;
                 pill.setEnabled(false);
+                retryLabel[0] = true;
                 value.setText("恢复中…");
                 toggleExecutor.execute(() -> {
                     String error = null;
                     try {
                         Context ctx = getApplicationContext();
-                        if (BackKeyPrefs.isEnabled(ctx) && BackKeyPrefs.isBallHidden(ctx)
+                        if (BackKeyPrefs.isEnabled(ctx) && (BackKeyPrefs.isBallHidden(ctx) || BackKeyService.displayFailed())
                                 && !BackKeyService.start(ctx)) error = "返回键恢复失败，点此重试";
                     } catch (RuntimeException e) {
                         error = "返回键恢复失败，点此重试";
