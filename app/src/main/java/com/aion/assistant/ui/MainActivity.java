@@ -368,7 +368,7 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     /**
      * 日行灯：车机服务是异步的，状态有开 / 关 / 无法读取三种。
-     * 未连接时胶囊显示“无法读取”；点击时先 bind 连接，连上后再读回，读到才切换。
+     * 未连接时胶囊显示“无法读取”；点击时先 bind 连接，只读回状态，确认状态后再次点击才切换。
      * 超时沿用 DrlController 自己的 BIND_TIMEOUT_MS（4 秒）和 RPC_TIMEOUT_MS（4 秒）。
      */
     private final Toggle drlToggle = new Toggle() {
@@ -1012,6 +1012,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         private float pos;
         private String label;      // 非空时显示文字（处理中 / 无法读取），不画白钮
         private OnChange listener;
+        private Runnable retryRead;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF track = new RectF();
         private final Paint.FontMetrics metrics = new Paint.FontMetrics();
@@ -1064,7 +1065,12 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
 
         @Override public boolean performClick() {
+            if (!isEnabled()) return false;
             boolean handled = super.performClick();
+            if (label != null && retryRead != null) {
+                retryRead.run();
+                return true;
+            }
             if (label == null) {
                 setChecked(!checked);
                 if (listener != null) listener.onChanged(checked);
@@ -1528,41 +1534,48 @@ public class MainActivity extends ImmersiveBaseActivity {
             if (watcher != null) watcher.onState(st, busy[0]);
         };
 
+        // 主线程串行处理。恢复前台时允许刷新接替失去回调的重读，但绝不接替写入。
+        class Reader {
+            int generation;
+            boolean retrying;
+
+            void read(boolean retry) {
+                if (isFinishing() || isDestroyed()) return;
+                if (busy[0] && (retry || !retrying)) return;
+                if (retry && current[0] != ToggleState.UNKNOWN) return;
+                final int ticket = ++generation;
+                if (retry) {
+                    retrying = true;
+                    busy[0] = true;
+                    refresh[0].run();
+                }
+                f.toggle.read((state, message) -> {
+                    if (ticket != generation || isFinishing() || isDestroyed()) return;
+                    if (busy[0] && !retrying) return;
+                    generation++;
+                    retrying = false;
+                    busy[0] = false;
+                    current[0] = state;
+                    refresh[0].run();
+                    if (retry && state == ToggleState.UNKNOWN && message != null && sw.isAttachedToWindow()) {
+                        Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+        }
+        final Reader reader = new Reader();
+        sw.retryRead = () -> reader.read(true);
         sw.setOnChange(checked -> {
-            if (busy[0]) return;
+            if (busy[0] || current[0] == ToggleState.UNKNOWN || isFinishing() || isDestroyed()) return;
+            reader.generation++; // 过期的自动读取不能覆盖写后读回
             busy[0] = true;
             refresh[0].run();
-            if (current[0] == ToggleState.UNKNOWN) {
-                f.toggle.read((state, message) -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (state == ToggleState.UNKNOWN) {
-                        busy[0] = false;
-                        current[0] = ToggleState.UNKNOWN;
-                        refresh[0].run();
-                        if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    current[0] = state;
-                    applyAndToggle(f, state == ToggleState.ON ? ToggleState.OFF : ToggleState.ON,
-                            busy, current, refresh[0], null);
-                });
-                return;
-            }
             applyAndToggle(f, current[0] == ToggleState.ON ? ToggleState.OFF : ToggleState.ON,
                     busy, current, refresh[0], null);
         });
 
         refresh[0].run();
-        sw.setTag(new Runnable() {
-            @Override public void run() {
-                if (busy[0]) return;
-                f.toggle.read((state, message) -> {
-                    if (isFinishing() || isDestroyed() || busy[0]) return;
-                    current[0] = state;
-                    refresh[0].run();
-                });
-            }
-        });
+        sw.setTag((Runnable) () -> reader.read(false));
         return sw;
     }
 
@@ -1775,7 +1788,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     /**
      * 开关卡整卡点击 = 切换：把卡片点击转发到胶囊（SwSwitch）自己的 performClick()。
      * 胶囊是 clickable 的子 View，直接点它时由它消费事件、不会重复触发；busy 期间胶囊
-     * label 非空，转发进去也是空操作，天然防连点。入口卡（buildEntryCard / buildEntryRow）
+     * 已禁用；问号仅重读状态，不触发写入，天然防连点。入口卡（buildEntryCard / buildEntryRow）
      * 不走这里，点了仍然进页面。
      */
     private void bindWholeCardToggle(final View card, final View pill, final String title) {

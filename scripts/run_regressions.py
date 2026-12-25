@@ -21,6 +21,7 @@ try:
     call('backkey-drag',[sys.executable,str(TESTS/'backkey/drag.py')])
     call('wallpaper-restore',[sys.executable,str(TESTS/'wallpaper/restore.py')])
     call('fileshare-labels',[sys.executable,str(TESTS/'fileshare/labels.py')])
+    call('pill-retry',[sys.executable,str(TESTS/'ui/pill_retry.py')])
     call('daynight',[sys.executable,str(TESTS/'daynight/run.py')])
     call('network',['sh',str(TESTS/'network/run.sh'),str(ROOT),'strict','16'],240)
     with tempfile.TemporaryDirectory(prefix='aion-fs-life-') as tmp:
