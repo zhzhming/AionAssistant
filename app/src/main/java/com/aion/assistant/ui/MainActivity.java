@@ -2419,10 +2419,10 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
     }
 
-    /** 指标卡（Gnoix 2×2）：可用内存 / 存储空间 / 后台进程 / 运行时长。 */
+    /** 指标卡（Gnoix 2×2）：可用内存 / 存储空间 / 任务统计 / 运行时长。 */
     private View buildStatsCard() {
         LinearLayout card = swGroupCard();
-        String[] labels = {"可用内存", "存储空间", "后台进程", "运行时长"};
+        String[] labels = {"可用内存", "存储空间", "任务统计", "运行时长"};
         int[] colors = {SW_GREEN, SW_ORANGE, SW_BLUE, SW_PURPLE};
         final SwStatCell[] cells = new SwStatCell[4];
         for (int i = 0; i < 4; i++) cells[i] = swStatCell(labels[i], colors[i]);
@@ -2467,13 +2467,14 @@ public class MainActivity extends ImmersiveBaseActivity {
                 List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running =
                         com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
                 if (running != null) count = running.size();
-                if (count == 0) {
+                boolean processes = count == 0;
+                if (processes) {
                     android.app.ActivityManager am = (android.app.ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
                     List<android.app.ActivityManager.RunningAppProcessInfo> ps = am.getRunningAppProcesses();
                     if (ps != null) count = ps.size();
                 }
-                texts[2] = String.valueOf(count);
-                units[2] = "个运行中";
+                texts[2] = count > 0 ? String.valueOf(count) : "-";
+                units[2] = count == 0 ? "" : (processes ? "个进程" : "个应用");
                 fracs[2] = Math.min(1f, count / 60f);
             } catch (Throwable t) {
                 texts[2] = "-";
@@ -3049,14 +3050,14 @@ public class MainActivity extends ImmersiveBaseActivity {
         final List<Feature> apps = appFeatures();
         LinearLayout r0 = swRow(0.8f, 18);
         final LinearLayout m1 = swMiniStatCard(R.drawable.ic_apps, SW_GREEN, "已安装应用", "读取中…", this::openApps);
-        final LinearLayout m2 = swMiniStatCard(R.drawable.ic_store, SW_ORANGE, "本地应用包", "读取中…", this::openStore);
-        final LinearLayout m3 = swMiniStatCard(R.drawable.ic_taskmgr, SW_BLUE, "后台进程", "读取中…", this::openTaskMgr);
+        final LinearLayout m2 = swMiniStatCard(R.drawable.ic_store, SW_ORANGE, "商店目录", "读取中…", this::openStore);
+        final LinearLayout m3 = swMiniStatCard(R.drawable.ic_taskmgr, SW_BLUE, "任务列表", "读取中…", this::openTaskMgr);
         swCell(r0, m1, 1f, 18);
         swCell(r0, m2, 1f, 18);
         swCell(r0, m3, 1f, 0);
         page.addView(r0);
 
-        page.addView(swGroupHead("最近使用", "最近打开或正在运行的应用"));
+        page.addView(swGroupHead("应用速览", "优先显示任务列表中的应用，不足时补充桌面应用"));
 
         LinearLayout r1 = swRow(1.95f, 18);
         final LinearLayout recentCard = swGroupCard();
@@ -3077,7 +3078,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                 "浏览并下载安装应用", "读取中…",
                 storeF != null && storeF.action != null ? storeF.action : this::openStore);
         final LinearLayout rowTask = swEntryRow(R.drawable.ic_taskmgr, SW_TEAL, "后台管理",
-                "查看与清理后台进程", "读取中…",
+                "查看任务与清理后台应用", "读取中…",
                 taskF != null && taskF.action != null ? taskF.action : this::openTaskMgr);
         manageCard.addView(rowApp);
         manageCard.addView(swDivider(84));
@@ -3090,7 +3091,8 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         final Context ctx = appCtx();
         toggleExecutor.execute(() -> {
-            int installed = 0, local = 0, running = 0;
+            int installed = -1, local = -1;
+            List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running = null;
             try {
                 installed = ctx.getPackageManager().getInstalledApplications(0).size();
             } catch (Throwable ignored) { }
@@ -3100,31 +3102,31 @@ public class MainActivity extends ImmersiveBaseActivity {
                 if (localApps != null) local = localApps.size();
             } catch (Throwable ignored) { }
             try {
-                List<com.aion.assistant.taskmgr.TaskManager.RunningApp> r =
-                        com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
-                if (r != null) running = r.size();
+                running = com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
             } catch (Throwable ignored) { }
-            final int fInstalled = installed, fLocal = local, fRunning = running;
-            final List<Object[]> recent = swRecentApps();
+            // 目录与任务源可能把读取错误折叠为空列表，只报告本次读到的条目。
+            final String installedText = installed < 0 ? "读取失败" : "已安装 " + installed + " 个";
+            final String storeText = local < 0 ? "读取失败" : (local == 0 ? "暂无条目" : "目录 " + local + " 项");
+            final String taskText = running == null ? "读取失败" : (running.isEmpty() ? "暂无条目" : "列出 " + running.size() + " 个应用");
+            final List<Object[]> recent = swAppPreview(ctx, running);
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                swSetRowValue(m1, "已安装 " + fInstalled + " 个");
-                swSetRowValue(m2, fLocal + " 个");
-                swSetRowValue(m3, "后台进程 " + fRunning + " 个");
-                swSetRowValue(rowApp, "已安装 " + fInstalled + " 个应用");
-                swSetRowValue(rowStore, "本地包 " + fLocal + " 个");
-                swSetRowValue(rowTask, "后台进程 " + fRunning + " 个");
+                swSetRowValue(m1, installedText);
+                swSetRowValue(m2, storeText);
+                swSetRowValue(m3, taskText);
+                swSetRowValue(rowApp, installedText);
+                swSetRowValue(rowStore, storeText);
+                swSetRowValue(rowTask, taskText);
                 recentCard.removeAllViews();
                 if (recent.isEmpty()) {
-                    recentCard.addView(swGroupRowBase(R.drawable.ic_apps, SW_GRAY, "暂无最近使用的应用",
-                            "打开过的应用会显示在这里", null, null, null),
+                    recentCard.addView(swGroupRowBase(R.drawable.ic_apps, SW_GRAY, "暂无可展示的应用",
+                            "可从下方进入应用管理", null, null, null),
                             new LinearLayout.LayoutParams(-1, -1));
                 } else {
                     for (int i = 0; i < recent.size(); i++) {
                         Object[] item = recent.get(i);
                         String chip = String.valueOf(item[3]);
-                        int tagColor = "前台运行".equals(chip) ? SW_GREEN
-                                : ("已运行".equals(chip) ? SW_BLUE : SW_GRAY);
+                        int tagColor = "任务列表".equals(chip) ? SW_BLUE : SW_GRAY;
                         LinearLayout row = swAppRow((android.graphics.drawable.Drawable) item[0],
                                 String.valueOf(item[1]), String.valueOf(item[2]), chip, tagColor);
                         recentCard.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -3135,15 +3137,19 @@ public class MainActivity extends ImmersiveBaseActivity {
         });
     }
 
-    /** 最近使用：优先正在运行的 App（TaskManager），不足 4 个用桌面应用补齐。返回 [icon, label, pkg, chip] */
-    private List<Object[]> swRecentApps() {
+    /** 应用速览：优先任务列表，不足 4 个用桌面应用补齐。返回 [icon, label, pkg, chip] */
+    private List<Object[]> swAppPreview(Context ctx,
+            List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running) {
         List<Object[]> out = new ArrayList<>();
-        Context ctx = appCtx();
-        android.content.pm.PackageManager pm = ctx.getPackageManager();
+        android.content.pm.PackageManager resolved;
+        try {
+            resolved = ctx.getPackageManager();
+        } catch (Throwable ignored) {
+            resolved = null;
+        }
+        final android.content.pm.PackageManager pm = resolved;
         java.util.Set<String> seen = new java.util.HashSet<>();
         try {
-            List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running =
-                    com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
             if (running != null) {
                 for (com.aion.assistant.taskmgr.TaskManager.RunningApp app : running) {
                     if (out.size() >= 4) break;
@@ -3152,16 +3158,14 @@ public class MainActivity extends ImmersiveBaseActivity {
                     if (app.packageName.startsWith("android") || app.packageName.contains("systemui")) continue;
                     android.graphics.drawable.Drawable icon = null;
                     try {
-                        icon = pm.getApplicationIcon(app.packageName);
+                        if (pm != null) icon = pm.getApplicationIcon(app.packageName);
                     } catch (Throwable ignored) { }
-                    String chip = app.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-                            ? "前台运行" : "已运行";
                     seen.add(app.packageName);
-                    out.add(new Object[]{icon, app.label == null ? app.packageName : app.label, app.packageName, chip});
+                    out.add(new Object[]{icon, app.label == null ? app.packageName : app.label, app.packageName, "任务列表"});
                 }
             }
         } catch (Throwable ignored) { }
-        if (out.size() < 4) {
+        if (pm != null && out.size() < 4) {
             try {
                 android.content.Intent launcher = new android.content.Intent(android.content.Intent.ACTION_MAIN)
                         .addCategory(android.content.Intent.CATEGORY_LAUNCHER);
@@ -3180,6 +3184,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                     });
                     for (android.content.pm.ResolveInfo ri : sorted) {
                         if (out.size() >= 4) break;
+                        if (ri == null || ri.activityInfo == null || ri.activityInfo.packageName == null) continue;
                         String pkg = ri.activityInfo.packageName;
                         if (seen.contains(pkg) || pkg.equals(ctx.getPackageName())) continue;
                         android.graphics.drawable.Drawable icon = null;
@@ -3193,7 +3198,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                             label = pkg;
                         }
                         seen.add(pkg);
-                        out.add(new Object[]{icon, label, pkg, "已安装"});
+                        out.add(new Object[]{icon, label, pkg, "桌面应用"});
                     }
                 }
             } catch (Throwable ignored) { }
