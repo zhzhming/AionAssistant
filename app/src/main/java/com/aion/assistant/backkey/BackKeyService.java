@@ -1089,7 +1089,8 @@ public class BackKeyService extends Service {
                         if (activeMenu != null) { activeMenu.dismiss(); activeMenu = null; }
                         Toast.makeText(getApplicationContext(),
                                 success && !stillOn ? "已关闭全局沉浸，系统栏已恢复"
-                                        : "关闭全局沉浸未生效，请到「系统控制」页沉浸卡点「全部关闭并恢复」",
+                                        : DisplayController.settingsFailureMessage(this,
+                                                "关闭全局沉浸未生效，请到「系统控制」页沉浸卡点「全部关闭并恢复」"),
                                 Toast.LENGTH_LONG).show();
                         refreshMenuLabels();
                     });

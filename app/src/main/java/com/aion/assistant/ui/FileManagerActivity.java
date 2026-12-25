@@ -45,15 +45,19 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
     private void updateServiceStatus() {
         boolean desired = FileSharePrefs.isEnabled(this);
         String state = FileShareService.getRuntimeState();
-        String label = "RUNNING".equals(state) ? "已监听（端口 " + HTTP_PORT + "）"
+        boolean listening = desired && "RUNNING".equals(state);
+        String label = !desired ? "未启用"
+                : listening ? "已监听（端口 " + HTTP_PORT + "）"
                 : "FAILED".equals(state) ? "启动失败，请关闭后重试"
-                : desired ? "正在启动，尚未确认监听" : "未启动";
+                : "正在启动，尚未确认监听";
         String statusText = "当前：" + label;
         if (!android.text.TextUtils.equals(tvServiceState.getText(), statusText))
             tvServiceState.setText(statusText);
-        char[] pin = FileShareService.getCurrentPin();
-        String pinText = "RUNNING".equals(state) && pin != null ? new String(pin) : "未启动";
+        char[] pin = listening ? FileShareService.getCurrentPin() : null;
+        String pinText = pin != null ? new String(pin) : "不可用";
         if (!android.text.TextUtils.equals(tvPin.getText(), pinText)) tvPin.setText(pinText);
+        rotatePinButton.setEnabled(pin != null);
+        rotatePinButton.setAlpha(pin != null ? 1f : 0.5f);
     }
 
     /** HTTP 服务端口，与 FileShareServer 保持一致，仅用于展示访问地址。 */
@@ -70,6 +74,7 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
     private SwitchCompat swServiceEnabled;
     private TextView tvServiceState;
     private TextView tvPin;
+    private View rotatePinButton;
     private LinearLayout llUrls;
     private SwitchCompat swBrowse;
     private SwitchCompat swDownload;
@@ -146,10 +151,11 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
         swServiceEnabled.setOnCheckedChangeListener(
                 (button, checked) -> onServiceToggle(checked));
 
-        findViewById(R.id.btn_rotate_pin).setOnClickListener(v -> {
-            FileShareService.rotatePin();
+        rotatePinButton = findViewById(R.id.btn_rotate_pin);
+        rotatePinButton.setOnClickListener(v -> {
+            boolean changed = FileShareService.rotatePin();
             refresh();
-            toast("PIN 已更换");
+            toast(changed ? "PIN 已更换" : "服务尚未监听，无法更换 PIN");
         });
 
         bindPermission(swBrowse, PERM_BROWSE);

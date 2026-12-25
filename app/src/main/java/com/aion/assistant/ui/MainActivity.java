@@ -457,12 +457,12 @@ public class MainActivity extends ImmersiveBaseActivity {
             if (on) {
                 com.aion.assistant.display.DisplayController.enableImmersive(getApplicationContext(), success -> {
                     if (success) applyImmersiveFullscreen();
-                    report(callback, success ? null : "开启沉浸未生效（权限不足？）");
+                    report(callback, success ? null : DisplayController.settingsFailureMessage(appCtx(), "开启沉浸未生效（权限不足？）"));
                 });
             } else {
                 com.aion.assistant.display.DisplayController.restorePolicyControl(getApplicationContext(), success -> {
                     if (success) applyImmersiveFullscreen();
-                    report(callback, success ? null : "关闭沉浸未生效（权限不足？）");
+                    report(callback, success ? null : DisplayController.settingsFailureMessage(appCtx(), "关闭沉浸未生效（权限不足？）"));
                 });
             }
         }
@@ -2628,7 +2628,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             String policy = DisplayController.readPolicyControl(appCtx());
             boolean anyImmersive = !DisplayController.stripImmersiveRules(policy).equals(policy);
             if (!success || appOn || anyImmersive) {
-                Toast.makeText(this, "全部关闭未确认：" + DisplayController.describePolicyControl(policy),
+                Toast.makeText(this, DisplayController.settingsFailureMessage(appCtx(), "全部关闭未确认：" + DisplayController.describePolicyControl(policy)),
                         Toast.LENGTH_LONG).show();
             } else {
                 Toast.makeText(this, "已全部关闭沉浸并恢复系统栏", Toast.LENGTH_SHORT).show();
@@ -3443,10 +3443,16 @@ public class MainActivity extends ImmersiveBaseActivity {
         final TextView tvPin = swText("------", 30, accent, true);
         tvPin.setLetterSpacing(0.12f);
         pinRow.addView(tvPin, new LinearLayout.LayoutParams(0, -2, 1f));
-        pinRow.addView(swMiniButton("更换 PIN", accent, () -> {
-            FileShareService.rotatePin();
-            Toast.makeText(MainActivity.this, "PIN 已更换", Toast.LENGTH_SHORT).show();
-        }, true));
+        final TextView rotatePinButton = swMiniButton("更换 PIN", accent, () -> {
+            boolean changed = FileShareService.rotatePin();
+            char[] pin = FileShareService.getCurrentPin();
+            tvPin.setText(pin != null ? new String(pin) : "不可用");
+            Toast.makeText(MainActivity.this, changed ? "PIN 已更换" : "服务尚未监听，无法更换 PIN",
+                    Toast.LENGTH_SHORT).show();
+        }, true);
+        rotatePinButton.setEnabled(false);
+        rotatePinButton.setAlpha(0.5f);
+        pinRow.addView(rotatePinButton);
         pinBox.addView(pinRow);
         rightCol.addView(pinBox, new LinearLayout.LayoutParams(-1, 0, 1f));
 
@@ -3499,16 +3505,21 @@ public class MainActivity extends ImmersiveBaseActivity {
             @Override public void run() {
                 if (!box.isAttachedToWindow()) return;
                 String state = FileShareService.getRuntimeState();
-                String label = "RUNNING".equals(state) ? "服务状态：已监听（端口 8088）"
+                boolean desired = FileSharePrefs.isEnabled(ctx);
+                boolean listening = desired && "RUNNING".equals(state);
+                String label = !desired ? "服务状态：未启用"
+                        : listening ? "服务状态：已监听（端口 8088）"
                         : "FAILED".equals(state) ? "服务状态：启动失败，请关闭后重试"
                         : "服务状态：正在启动，尚未确认监听";
                 if (!android.text.TextUtils.equals(tvState.getText(), label)) {
                     tvState.setText(label);
-                    tvState.setTextColor("RUNNING".equals(state) ? SW_GREEN : swSub());
+                    tvState.setTextColor(listening ? SW_GREEN : swSub());
                 }
-                char[] pin = FileShareService.getCurrentPin();
-                String pinText = "RUNNING".equals(state) && pin != null ? new String(pin) : "未启动";
+                char[] pin = listening ? FileShareService.getCurrentPin() : null;
+                String pinText = pin != null ? new String(pin) : "不可用";
                 if (!android.text.TextUtils.equals(tvPin.getText(), pinText)) tvPin.setText(pinText);
+                rotatePinButton.setEnabled(pin != null);
+                rotatePinButton.setAlpha(pin != null ? 1f : 0.5f);
                 box.postDelayed(this, 1000L);
             }
         };
@@ -3835,7 +3846,7 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         @Override public void select(final int index, final IndexCallback callback) {
             com.aion.assistant.display.DisplayController.ResultCallback done = success -> read((actual, ignored) ->
-                    callback.onResult(actual, success ? null : "旋转方向设置未生效（权限不足？）"));
+                    callback.onResult(actual, success ? null : DisplayController.settingsFailureMessage(appCtx(), "旋转方向设置未生效（权限不足？）")));
             Context ctx = appCtx();
             if (index == 0) {
                 // 自动：开启自动旋转
@@ -3875,7 +3886,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             int millis = com.aion.assistant.display.DisplayController.SCREEN_OFF_OPTIONS[index];
             com.aion.assistant.display.DisplayController.setScreenOffTimeout(appCtx(), millis,
                     success -> read((actual, ignored) -> callback.onResult(actual,
-                            success ? null : "熄屏时间设置未生效（权限不足？）")));
+                            success ? null : DisplayController.settingsFailureMessage(appCtx(), "熄屏时间设置未生效（权限不足？）"))));
         }
     };
     /** 遍历视图树，触发所有胶囊 / 选项按真实状态刷新（每次回到首页、切换模块时调用）。 */
@@ -3924,14 +3935,14 @@ public class MainActivity extends ImmersiveBaseActivity {
                         .setPositiveButton("开启", (d, w) ->
                                 com.aion.assistant.display.DisplayController.enableGlobalImmersive(appCtx(), success -> {
                                     if (isFinishing() || isDestroyed()) return;
-                                    callback.onResult(readNow(), success ? null : "全局沉浸写入失败（权限不足？）");
+                                    callback.onResult(readNow(), success ? null : DisplayController.settingsFailureMessage(appCtx(), "全局沉浸写入失败（权限不足？）"));
                                 }))
                         .show();
                 return;
             }
             com.aion.assistant.display.DisplayController.disableGlobalImmersive(appCtx(), success -> {
                 if (isFinishing() || isDestroyed()) return;
-                callback.onResult(readNow(), success ? null : "关闭全局沉浸失败（权限不足？）");
+                callback.onResult(readNow(), success ? null : DisplayController.settingsFailureMessage(appCtx(), "关闭全局沉浸失败（权限不足？）"));
             });
         }
     };

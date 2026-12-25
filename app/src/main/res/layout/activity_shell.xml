@@ -49,10 +49,14 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:layout_weight="1"
-            android:gravity="end"
-            android:text="/system/bin/sh -c"
-            android:textColor="@color/ios_subtext"
-            android:textSize="15sp" />
+            android:id="@+id/btn_isolation_diagnostics"
+            android:padding="10dp"
+            android:minHeight="48dp"
+            android:focusable="true"
+            android:gravity="end|center_vertical"
+            android:text="作业与设置诊断 ›"
+            android:textColor="@color/ios_blue"
+            android:textSize="17sp" />
     </LinearLayout>
 
     <!-- ==================== 命令输入行 ==================== -->

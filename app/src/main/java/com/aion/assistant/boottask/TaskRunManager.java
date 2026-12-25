@@ -80,6 +80,27 @@ public final class TaskRunManager {
     public synchronized Snapshot snapshot(String kind) { return latest.get(kind); }
     public synchronized String activeKind() { return owner == null ? "" : owner.kind; }
 
+    /** Read-only summary: deliberately excludes command text and captured output. */
+    public synchronized String diagnosticSummary() {
+        String gate = !ready ? "正在读取记录" : quarantined ? "已隔离，禁止提交新作业"
+                : owner != null ? "作业占用中" : "空闲";
+        StringBuilder text = new StringBuilder("作业状态：").append(gate);
+        if (latest.isEmpty()) return text.append("\n暂无可用作业记录").toString();
+        text.append("\n各类最近记录（未记录时间）");
+        for (String kind : KINDS) {
+            Snapshot item = latest.get(kind);
+            if (item == null) continue;
+            // Restored IDs and states are strings from storage. Do not echo arbitrary content.
+            String id = item.runId != null && item.runId.matches(
+                    "[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}") ? item.runId : "不可用";
+            String state = item.state;
+            if (!inFlight(state) && !"FINISHED".equals(state) && !"CANCELLED".equals(state)
+                    && !"FAILED".equals(state)) state = "UNKNOWN";
+            text.append("\n").append(kind).append(" · ").append(state).append(" · ID=").append(id);
+        }
+        return text.toString();
+    }
+
     /** Never queues another job behind an active batch. Rejection means no Work was run. */
     public synchronized boolean submit(String kind, Work work, Runnable finished) {
         if (!ready || quarantined || owner!=null || work==null || !validKind(kind)) return false;

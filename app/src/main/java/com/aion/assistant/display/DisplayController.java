@@ -1101,6 +1101,27 @@ public final class DisplayController {
     private static final String PREF_SHELL_PENDING = "settings_shell_pending_v1";
     private static volatile boolean sSettingsQuarantined;
 
+    /** Read-only quarantine diagnosis. Never clears latches or starts a writer. */
+    public static String settingsQuarantineDiagnostic(Context context) {
+        StringBuilder reasons = new StringBuilder();
+        try {
+            // This is the preference view, not proof of disk persistence after a failed commit.
+            if (prefs(context).getBoolean(PREF_SHELL_PENDING, false))
+                reasons.append("\n持久化标记 pending：写入或清理尚未确认；新写入仍被门禁拦截");
+        } catch (Exception unreadable) {
+            reasons.append("\n无法读取 pending 标记，按未知处理");
+        }
+        if (sSettingsQuarantined) reasons.append("\n当前进程已隔离设置写入");
+        if (BootTaskExecutor.isShellQuarantined()) reasons.append("\nShell 进程组清理未确认");
+        return reasons.length() == 0 ? "设置写入：未发现隔离标记" : "设置写入受限：" + reasons;
+    }
+
+    /** 隔离时优先显示实际原因，不再猜测权限不足或建议重试。 */
+    public static String settingsFailureMessage(Context context, String fallback) {
+        String diagnostic = settingsQuarantineDiagnostic(context);
+        return diagnostic.startsWith("设置写入受限：") ? diagnostic.replace('\n', ' ') : fallback;
+    }
+
     private static boolean allowSettingsWrite(Context context) {
         try {
             if (!sSettingsQuarantined && !BootTaskExecutor.isShellQuarantined()

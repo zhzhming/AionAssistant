@@ -80,6 +80,14 @@ public class ShellActivity extends ImmersiveBaseActivity {
         mTvOutput = findViewById(R.id.tv_output);
         mSvOutput = findViewById(R.id.sv_output);
 
+        // Independent of execution/cancellation: even a busy or quarantined owner can be inspected.
+        findViewById(R.id.btn_isolation_diagnostics).setOnClickListener(v ->
+                appCompatImmersiveBuilder().setTitle("作业与设置诊断（只读）")
+                        .setMessage(mRuns.diagnosticSummary()
+                                + "\n\n设置隔离诊断请在显示设置页查看失败提示。"
+                                + "\n此处仅查看作业状态，不能解除隔离，也不会重放作业。")
+                        .setPositiveButton("关闭", null).show());
+
         // 顶部返回
         View btnBack = findViewById(R.id.tv_back);
         btnBack.setOnClickListener(new View.OnClickListener() {

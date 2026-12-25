@@ -256,7 +256,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         if (DisplayController.isAppImmersiveEnabled(this)) {
             DisplayController.restorePolicyControl(this, success -> {
                 if (!success) {
-                    toast("设置失败（权限不足？）");
+                    toastSettingsFailure("设置失败（权限不足？）");
                 } else if (DisplayController.isAppImmersiveEnabled(this)) {
                     toastLong("关闭本 App 沉浸未生效！");
                 } else {
@@ -268,7 +268,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         } else {
             DisplayController.enableImmersive(this, success -> {
                 if (!success) {
-                    toast("设置失败（缺少权限？）");
+                    toastSettingsFailure("设置失败（缺少权限？）");
                     refreshImmersive();
                     return;
                 }
@@ -302,7 +302,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     private void doEnableGlobalImmersive() {
         DisplayController.enableGlobalImmersive(this, success -> {
             if (!success) {
-                toast("全局沉浸写入失败（权限不足？）");
+                toastSettingsFailure("全局沉浸写入失败（权限不足？）");
                 refreshImmersive();
                 return;
             }
@@ -330,7 +330,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     private void doDisableGlobalImmersive(final String okMessage) {
         DisplayController.disableGlobalImmersive(this, success -> {
             if (!success) {
-                toast("关闭全局沉浸失败（权限不足？）");
+                toastSettingsFailure("关闭全局沉浸失败（权限不足？）");
             } else if (DisplayController.isGlobalImmersiveEnabled(this)) {
                 toastLong("关闭全局沉浸未生效！policy_control="
                         + DisplayController.describePolicyControl(
@@ -349,7 +349,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
             String policy = DisplayController.readPolicyControl(this);
             boolean anyImmersive = !DisplayController.stripImmersiveRules(policy).equals(policy);
             if (!success || appOn || anyImmersive) {
-                toastLong("全部关闭未确认：" + DisplayController.describePolicyControl(policy));
+                toastSettingsFailure("全部关闭未确认：" + DisplayController.describePolicyControl(policy));
             } else toast("已全部关闭沉浸并恢复系统栏");
             applyImmersiveFullscreen();
             refreshImmersive();
@@ -364,7 +364,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     private void applyAutoRotate(final boolean target) {
         DisplayController.setAutoRotateEnabled(this, target, success -> {
             if (!success) {
-                toast("设置失败（权限不足？）");
+                toastSettingsFailure("设置失败（权限不足？）");
                 refreshRotation();
                 return;
             }
@@ -386,7 +386,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     private void applyUserRotation(final int rotation) {
         DisplayController.setUserRotationLocked(this, rotation, success -> {
             if (!success) {
-                toast("设置失败（权限不足？）");
+                toastSettingsFailure("设置失败（权限不足？）");
                 refreshRotation();
                 return;
             }
@@ -413,7 +413,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     private void applyScreenOffTimeout(final int millis) {
         DisplayController.setScreenOffTimeout(this, millis, success -> {
             if (!success) {
-                toast("设置失败（权限不足？）");
+                toastSettingsFailure("设置失败（权限不足？）");
                 refreshTimeout();
                 return;
             }
@@ -465,6 +465,10 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     /** dp 转 px。 */
     private float dp(float value) {
         return value * getResources().getDisplayMetrics().density;
+    }
+
+    private void toastSettingsFailure(String fallback) {
+        toastLong(DisplayController.settingsFailureMessage(this, fallback));
     }
 
     /** 短 Toast。 */

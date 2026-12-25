@@ -10,6 +10,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.aion.assistant.R;
+import com.aion.assistant.display.DisplayController;
 import com.aion.assistant.tools.SystemTools;
 
 /**
@@ -176,8 +177,8 @@ public class ToolsActivity extends ImmersiveBaseActivity {
                 Toast.makeText(this, "系统动画已设为 " + SystemTools.formatScale(scale),
                         Toast.LENGTH_SHORT).show();
             } else {
-                Toast.makeText(this, "设置失败（缺少 WRITE_SECURE_SETTINGS 权限？）",
-                        Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, DisplayController.settingsFailureMessage(this,
+                        "设置失败（缺少 WRITE_SECURE_SETTINGS 权限？）"), Toast.LENGTH_LONG).show();
             }
             // 读回真实值，避免「看着改了其实没改」
             refreshAnimationScales();

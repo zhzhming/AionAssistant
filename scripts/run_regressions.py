@@ -24,7 +24,7 @@ try:
         sources=sorted(str(p) for p in src.rglob('*.java'))
         out=tmp/'classes';out.mkdir()
         call('fileshare-compile',['javac','--release','8','-encoding','UTF-8','-d',str(out)]+sources)
-        modes=['destroy-io','destroy-runtime','destroy-error','destroy-success','overlap-io','overlap-runtime','overlap-success','capture-ctor','stale-stop-throws','superseded-io','superseded-runtime','superseded-success','both-running','current-io','current-runtime','current-error','current-stop-throws','disabled','explicit-stop','rotate','initial-lock','ctor-failure','failure-log-failure','success-log-failure']
+        modes=['destroy-io','destroy-runtime','destroy-error','destroy-success','overlap-io','overlap-runtime','overlap-success','capture-ctor','stale-stop-throws','superseded-io','superseded-runtime','superseded-success','both-running','current-io','current-runtime','current-error','current-stop-throws','disabled','explicit-stop','start-failure','restart-live','restart-pending','restart-drained','rotate','initial-lock','ctor-failure','failure-log-failure','success-log-failure']
         for mode in modes:
             call('fileshare-'+mode,['java','-ea','-cp',str(out),'IndependentLifecycleTest',mode],20)
     # Mandatory suites: a missing runner is a gate failure, never a silently skipped test.
