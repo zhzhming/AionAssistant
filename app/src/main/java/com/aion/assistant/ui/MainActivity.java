@@ -448,33 +448,6 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
     };
 
-    /** 自动亮度：读 screen_brightness_mode；写走 DisplayController.setAutoBrightnessEnabled（自带写后读回）。 */
-    private final Toggle autoBrightnessToggle = new Toggle() {
-        @Override public String busyText() { return "处理中"; }
-
-        @Override public void read(final Callback callback) {
-            toggleExecutor.execute(() -> {
-                final boolean on;
-                try {
-                    on = com.aion.assistant.display.DisplayController.isAutoBrightnessEnabled(getApplicationContext());
-                } catch (Throwable t) {
-                    mainHandler.post(() -> callback.onResult(ToggleState.UNKNOWN, null));
-                    return;
-                }
-                mainHandler.post(() -> callback.onResult(on ? ToggleState.ON : ToggleState.OFF, null));
-            });
-        }
-
-        @Override public void set(final boolean on, final Callback callback) {
-            com.aion.assistant.display.DisplayController.setAutoBrightnessEnabled(getApplicationContext(), on,
-                    success -> {
-                        boolean actual = com.aion.assistant.display.DisplayController.isAutoBrightnessEnabled(getApplicationContext());
-                        callback.onResult(actual ? ToggleState.ON : ToggleState.OFF,
-                                success ? null : "自动亮度设置未生效（权限不足？）");
-                    });
-        }
-    };
-
     /**
      * 本 App 沉浸模式：开启走 enableImmersive，关闭走 restorePolicyControl，
      * 与 DisplayActivity.onImmersiveToggleClicked（第 366 行起）完全一致。
@@ -526,8 +499,6 @@ public class MainActivity extends ImmersiveBaseActivity {
         sys.add(new Feature("←", "悬浮返回键", "屏幕边缘悬浮返回按钮", R.color.ios_red, R.drawable.ic_back, this::showBackKeyDialog,
                 MOD_SYSTEM, backKeyToggle));
         // 显示相关开关 / 选项行：点控件直接切换
-        sys.add(new Feature("☀", "自动亮度", "跟随环境光自动调节屏幕亮度", R.color.ios_teal, R.drawable.ic_display, this::openDisplay,
-                MOD_SYSTEM, autoBrightnessToggle));
         sys.add(new Feature("▧", "沉浸模式", "全屏显示，隐藏系统状态栏和导航栏", R.color.ios_teal, R.drawable.ic_display, this::openDisplay,
                 MOD_SYSTEM, immersiveToggle));
         sys.add(new Feature("⟲", "屏幕旋转方向", "点选项即切换", R.color.ios_teal, R.drawable.ic_display, this::openDisplay,
@@ -772,7 +743,6 @@ public class MainActivity extends ImmersiveBaseActivity {
     private static final java.util.Map<String, Integer> SW_FEATURE_COLORS = new java.util.HashMap<>();
     static {
         SW_FEATURE_COLORS.put("日行灯", SW_ORANGE);
-        SW_FEATURE_COLORS.put("自动亮度", SW_YELLOW);
         SW_FEATURE_COLORS.put("沉浸模式", SW_BLUE);
         SW_FEATURE_COLORS.put("车机壁纸", SW_PURPLE);
         SW_FEATURE_COLORS.put("文件管理", SW_PINK);
@@ -1510,7 +1480,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                         Toast.LENGTH_SHORT).show();
             }
             final int keepY = rowsScrollView == null ? 0 : rowsScrollView.getScrollY();
-            buildSections();   // 重建布局：自动亮度 / 沉浸模式 / 壁纸 / 文件管理 切换后要展开或收起子面板
+            buildSections();   // 重建布局：沉浸模式 / 壁纸 / 文件管理 切换后要展开或收起子面板
             if (rowsScrollView != null) {
                 final android.widget.ScrollView sv = rowsScrollView;
                 sv.post(() -> sv.scrollTo(0, keepY));
@@ -1605,11 +1575,6 @@ public class MainActivity extends ImmersiveBaseActivity {
             }
         });
         return seg;
-    }
-
-    private String pctText(int value, int max) {
-        int p = max <= 0 ? 0 : Math.round(value * 100f / max);
-        return Math.max(0, Math.min(100, p)) + "%";
     }
 
     // ---------------- 旧主题（浅色卡片 / 深色夜驾）沿用的玻璃工具 ----------------
@@ -1805,14 +1770,6 @@ public class MainActivity extends ImmersiveBaseActivity {
         return (ThemeManager.isNight(this) ? "夜间" : "日间") + " · " + modeName;
     }
 
-    private String swBrightnessValue() {
-        try {
-            return String.valueOf(Math.max(0, com.aion.assistant.display.DisplayController.readBrightness(appCtx())));
-        } catch (Throwable t) {
-            return "-";
-        }
-    }
-
     // ---------------- 概览页 ----------------
 
     private void buildOverviewPage(LinearLayout page) {
@@ -1826,13 +1783,12 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         LinearLayout row2 = swRow(0.95f, 16);
         swCell(row2, buildStatusCard(sys, "日行灯", R.drawable.ic_drl), 1f, 16);
-        swCell(row2, buildStatusCard(sys, "自动亮度", R.drawable.ic_display), 1f, 16);
         swCell(row2, buildStatusCard(sys, "沉浸模式", R.drawable.ic_display), 1f, 16);
-        swCell(row2, buildStatusCard(sys, "车机壁纸", R.drawable.ic_wallpaper), 1f, 0);
+        swCell(row2, buildStatusCard(sys, "车机壁纸", R.drawable.ic_wallpaper), 1f, 16);
+        swCell(row2, buildStatusCard(sys, "文件管理", R.drawable.ic_files), 1f, 0);
         page.addView(row2);
 
         LinearLayout row3 = swRow(0.95f, 16);
-        swCell(row3, buildStatusCard(sys, "文件管理", R.drawable.ic_files), 1f, 16);
         swCell(row3, buildStatusCard(sys, "ADB 开关", R.drawable.ic_adb), 1f, 16);
         swCell(row3, buildStatusCard(sys, "悬浮返回键", R.drawable.ic_back), 1f, 16);
         swCell(row3, buildSettingsEntryCard(), 1f, 0);
@@ -1932,7 +1888,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
     }
 
-    /** 指标卡（4/12）：2×2 网格，可用内存 / 存储空间 / 后台进程 / 屏幕亮度 */
+    /** 指标卡（4/12）：2×2 网格，可用内存 / 存储空间 / 后台进程 / 运行时长 */
     private View buildStatsCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -1940,7 +1896,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         card.setClipToOutline(true);
         card.setPadding(0, 0, 0, 0);
         int cellBg = swNight() ? 0xDB1C1C1E : 0xE6FFFFFF;
-        String[] labels = {"可用内存", "存储空间", "后台进程", "屏幕亮度"};
+        String[] labels = {"可用内存", "存储空间", "后台进程", "运行时长"};
         int[] colors = {SW_GREEN, SW_ORANGE, SW_BLUE, SW_YELLOW};
         final SwStatCell[] cells = new SwStatCell[4];
         for (int i = 0; i < 4; i++) cells[i] = swStatCell(labels[i], colors[i], cellBg);
@@ -1998,11 +1954,10 @@ public class MainActivity extends ImmersiveBaseActivity {
                 units[2] = "";
             }
             try {
-                int cur = com.aion.assistant.display.DisplayController.readBrightness(ctx);
-                int max = Math.max(1, com.aion.assistant.display.DisplayController.getBrightnessMax(ctx));
-                texts[3] = String.valueOf(Math.max(0, cur));
-                units[3] = "/ " + max;
-                fracs[3] = (float) cur / max;
+                long upMs = android.os.SystemClock.elapsedRealtime();
+                texts[3] = String.format(java.util.Locale.US, "%.1f", upMs / 3600000.0);
+                units[3] = "小时";
+                fracs[3] = (upMs % 86400000L) / 86400000f;
             } catch (Throwable t) {
                 texts[3] = "-";
                 units[3] = "";
@@ -2127,8 +2082,6 @@ public class MainActivity extends ImmersiveBaseActivity {
         String text;
         if (state == ToggleState.UNKNOWN) {
             text = "无法读取";
-        } else if ("自动亮度".equals(title)) {
-            text = on ? "已开启" : "已关闭 · 手动 " + swBrightnessValue();
         } else if ("车机壁纸".equals(title)) {
             text = on ? "已接管" : "未接管";
         } else if ("文件管理".equals(title)) {
@@ -2201,9 +2154,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                         : state == ToggleState.OFF ? "已关闭" : "无法读取（车机服务未连接）"), 1f, 0);
         page.addView(r1);
 
-        // 第 2 行：自动亮度 / 沉浸模式（各半宽，内联子面板）
+        // 第 2 行：沉浸模式（整行卡，内联子面板）
         LinearLayout r2 = swRow(3.3f, 16);
-        swCell(r2, buildAutoBrightnessCard(swFeature(sys, "自动亮度")), 1f, 16);
         swCell(r2, buildImmersiveCard(swFeature(sys, "沉浸模式")), 1f, 0);
         page.addView(r2);
 
@@ -2221,125 +2173,6 @@ public class MainActivity extends ImmersiveBaseActivity {
                 new LinearLayout.LayoutParams(-1, -1));
         swCell(r4, toolsCard, 1f, 0);
         page.addView(r4);
-    }
-
-    /** 自动亮度卡（半宽）：开关 + 手动模式下的亮度滑条子面板 */
-    private LinearLayout buildAutoBrightnessCard(final Feature f) {
-        final int accent = SW_YELLOW;
-        LinearLayout card = swCard(20, 18);
-        card.addView(swCardTop(R.drawable.ic_display, accent, "自动亮度", "跟随环境光自动调节屏幕亮度"));
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.HORIZONTAL);
-        bottom.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-        blp.topMargin = dp(14);
-        bottom.setLayoutParams(blp);
-        final TextView val = swText("读取中…", 16, swSub(), false);
-        val.setSingleLine(true);
-        bottom.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
-        View pill = null;
-        if (f != null && f.toggle != null) {
-            pill = buildPill(f, accent, (state, busy) -> {
-                if (busy) {
-                    val.setText("处理中…");
-                } else if (state == ToggleState.ON) {
-                    val.setText("已开启");
-                } else if (state == ToggleState.OFF) {
-                    val.setText("已关闭 · 手动模式");
-                } else {
-                    val.setText("无法读取");
-                }
-            });
-            bottom.addView(pill);
-        }
-        card.addView(bottom);
-        boolean auto;
-        try {
-            auto = DisplayController.isAutoBrightnessEnabled(appCtx());
-        } catch (Throwable t) {
-            auto = true;
-        }
-        if (!auto) {
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
-            slp.topMargin = dp(16);
-            LinearLayout subBox = buildBrightnessSubcard(accent);
-            subBox.setClickable(true);   // 滑条子面板自己消费点击：点它不会误触发整卡切换
-            card.addView(subBox, slp);
-        } else {
-            card.addView(swSpacer());
-            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
-            hlp.topMargin = dp(16);
-            card.addView(swHintBox("自动亮度已开启", "亮度由环境光传感器自动控制（当前 " + swBrightnessValue() + "）。关闭自动亮度后，这里会展开手动亮度滑条。"), hlp);
-        }
-        bindWholeCardToggle(card, pill, "自动亮度");
-        return card;
-    }
-
-    /** 亮度滑条子面板（10dp 轨 + 28dp 白钮，松手写入并读回） */
-    private LinearLayout buildBrightnessSubcard(int accent) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(swInsetBg());
-        box.setPadding(dp(18), dp(16), dp(18), dp(16));
-        TextView title = swText("亮度调节", 14, swSubDim(), true);
-        title.setLetterSpacing(0.07f);
-        box.addView(title);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-        rlp.topMargin = dp(12);
-        row.setLayoutParams(rlp);
-        ImageView iv = new ImageView(this);
-        iv.setImageResource(R.drawable.ic_display);
-        iv.setColorFilter(swSub());
-        row.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
-        int max, cur;
-        try {
-            max = Math.max(1, DisplayController.getBrightnessMax(appCtx()));
-            cur = Math.max(0, Math.min(max, DisplayController.readBrightness(appCtx())));
-        } catch (Throwable t) {
-            max = 255;
-            cur = 0;
-        }
-        final int maxVal = max;
-        final SwSlider slider = new SwSlider(this, dp(1), accent, swNight() ? 0x24FFFFFF : 0x1F000000);
-        slider.setMax(maxVal);
-        slider.setProgress(cur);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, -2, 1f);
-        slp.leftMargin = dp(14);
-        slp.rightMargin = dp(14);
-        row.addView(slider, slp);
-        final TextView value = swText(String.valueOf(cur), 22, swText(), true);
-        value.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        row.addView(value, new LinearLayout.LayoutParams(dp(60), -2));
-        box.addView(row);
-        TextView hint = swText("松手后写入系统设置并读回确认；厂商亮度服务可能覆盖此值。", 15, swSub(), false);
-        hint.setPadding(0, dp(12), 0, 0);
-        box.addView(hint);
-        slider.setContentDescription("亮度滑条，当前 " + pctText(cur, maxVal));
-        slider.setListener(new SwSlider.Listener() {
-            @Override public void onProgress(int progress, boolean fromUser) {
-                value.setText(String.valueOf(progress));
-            }
-
-            @Override public void onStop(int progress) {
-                final int target = progress;
-                DisplayController.setManualBrightness(appCtx(), target, success -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    int actual = DisplayController.readBrightness(appCtx());
-                    slider.setProgress(actual);
-                    value.setText(String.valueOf(Math.max(0, actual)));
-                    slider.setContentDescription("亮度滑条，当前 " + pctText(actual, maxVal));
-                    if (!success || actual != target) {
-                        Toast.makeText(MainActivity.this, "亮度设置未生效（读回 " + pctText(actual, maxVal) + "）",
-                                Toast.LENGTH_SHORT).show();
-                    }
-                    refreshAdbStatus();
-                });
-            }
-        });
-        return box;
     }
 
     /** 沉浸模式卡（半宽）：开关（整卡可点）+ 沉浸子选项（恢复系统栏 / 全局沉浸 / policy_control / 全部关闭并恢复） */
@@ -3635,7 +3468,6 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     /**
      * 在行下方追加“展开行”：不用进二级页就能操作。
-     *  - 自动亮度胶囊关闭（手动模式）→ 正下方展开一行亮度滑条
      *  - 沉浸模式胶囊开启 → 正下方展开子选项（恢复系统栏 / 全局沉浸开关）
      * 添加一个分类卡片（标题 + 图标行）。weight>0 时为并排卡片（主题 A），否则整行（主题 B）。
      * 按行 LinearLayout 拼（修 B-003：GridView 套 ScrollView 真车裁切）。

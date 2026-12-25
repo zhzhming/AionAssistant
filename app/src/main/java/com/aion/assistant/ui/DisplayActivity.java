@@ -7,7 +7,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.CompoundButton;
-import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -20,7 +19,7 @@ import com.aion.assistant.display.DisplayController;
 /**
  * 「显示调优」页面 —— 车机显示相关系统设置的集中开关。
  *
- * 四张卡片：
+ * 三张卡片（亮度调节已移除：屏幕亮度由原车自带系统调节，本助手不提供亮度功能）：
  * 1. 沉浸模式：App 内粘性沉浸（v0.5.1，不再写全局 policy_control）
  *      - 开启 → 只写 SharedPreferences 标记 app_immersive_enabled=true，
  *        ImmersiveBaseActivity 据此套 IMMERSIVE_STICKY | HIDE_NAVIGATION | FULLSCREEN；
@@ -28,24 +27,18 @@ import com.aion.assistant.display.DisplayController;
  *      - 关闭 → 清标记，Activity 恢复 SYSTEM_UI_FLAG_VISIBLE，系统栏立刻回来；
  *        同时兼容清理历史版本遗留的全局 policy_control 沉浸值。
  * 2. 屏幕旋转：accelerometer_rotation（自动旋转开关）+ user_rotation（0/90/180/270 四档锁定）
- * 3. 亮度：screen_brightness_mode（自动亮度开关）+ screen_brightness（滑条，松手才写）
- *      v0.5.2 / B-005：滑条上限跟着「本机真实档位上限」走 ——
- *      车机（德赛 sv 亮度服务，persist.sv.brightness.*）是 0-15 级，标准 AOSP 是 0-255。
- *      以前固定 0-255，车机上写进去的值远超档位被裁剪 / 覆盖 → 用户拖滑条「不生效」。
- * 4. 熄屏时间：screen_off_timeout 六档预设（30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟）
+ * 3. 熄屏时间：screen_off_timeout 六档预设（30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟）
  *
- * 两条硬规矩（本页所有写入都遵守）：
+ * 硬规矩（本页所有写入都遵守）：
  * - 【写后读回校验】写入成功后一定再读一次真实值；
  *   不一致 → Toast 报错 + 立刻用读回值刷新界面（绝不显示「我以为写进去的值」）。
- * - 【只相信读回来的值】车机亮度会被厂商 sv 亮度服务按昼夜回写（日 12 / 夜 9），
- *   被覆盖时如实显示读回值，并提示「已被系统覆盖」。
  *
  * 业务逻辑全部在 {@link DisplayController}，本类只负责「读 → 显示 → 响应点击 → 校验」。
  */
 public class DisplayActivity extends ImmersiveBaseActivity {
 
-    /** 亮度写入后延迟复核的时间（毫秒）：厂商亮度服务可能略晚一点才回写 */
-    private static final long BRIGHTNESS_RECHECK_DELAY_MS = 1200L;
+    /** 写入后延迟复核的时间（毫秒）：全局沉浸等写入可能被系统略晚回写 */
+    private static final long RECHECK_DELAY_MS = 1200L;
 
     // ---- ① 沉浸模式卡片 ----
     private TextView tvImmersiveState;
@@ -62,14 +55,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     /** 四个角度按钮，下标 = user_rotation（0=0° 1=90° 2=180° 3=270°） */
     private TextView[] rotButtons;
 
-    // ---- ③ 亮度卡片 ----
-    private SwitchCompat swAutoBrightness;
-    private SeekBar sbBrightness;
-    private TextView tvBrightnessValue;
-    private TextView tvBrightnessMode;
-    private TextView tvBrightnessScale;
-
-    // ---- ④ 熄屏时间卡片 ----
+    // ---- ③ 熄屏时间卡片 ----
     private TextView tvTimeoutCurrent;
     /** 六档熄屏按钮，下标与 DisplayController.SCREEN_OFF_OPTIONS 一一对应 */
     private TextView[] timeoutButtons;
@@ -77,31 +63,8 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     /** 正在把「系统真实值」写进控件：此期间控件回调一律忽略，避免自己触发自己写 */
     private boolean updatingUi = false;
 
-    /** 主线程 Handler：只用于亮度写入后的延迟复核 */
+    /** 主线程 Handler：用于延迟复核（如全局沉浸写入是否被系统回写） */
     private final Handler handler = new Handler(Looper.getMainLooper());
-
-    /** 最近一次写入的目标亮度（延迟复核时拿来比对；-1 表示没有待复核的任务） */
-    private int pendingBrightnessValue = -1;
-
-    /** 亮度延迟复核任务：厂商服务若晚一步回写，这里能发现并提示「已被系统覆盖」 */
-    private final Runnable brightnessRecheck = new Runnable() {
-        @Override
-        public void run() {
-            final int expected = pendingBrightnessValue;
-            pendingBrightnessValue = -1;
-            if (expected < 0) {
-                return;
-            }
-            // 每次都读真实值（不缓存）
-            final int actual = DisplayController.readBrightness(DisplayActivity.this);
-            if (actual != expected) {
-                toastLong("亮度已被系统覆盖：目标 " + expected + "，当前 " + actual
-                        + "（厂商亮度服务按昼夜回写）");
-            }
-            // 无论是否被覆盖，都用读回值刷新界面
-            refreshBrightness();
-        }
-    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -124,7 +87,6 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         super.onPause();
         // 页面不可见时清掉回调，避免后台空转和内存泄漏
         handler.removeCallbacksAndMessages(null);
-        pendingBrightnessValue = -1;
     }
 
     @Override
@@ -157,14 +119,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
                 findViewById(R.id.btn_rot_270)
         };
 
-        // ③ 亮度
-        swAutoBrightness = findViewById(R.id.sw_auto_brightness);
-        sbBrightness = findViewById(R.id.sb_brightness);
-        tvBrightnessValue = findViewById(R.id.tv_brightness_value);
-        tvBrightnessMode = findViewById(R.id.tv_brightness_mode);
-        tvBrightnessScale = findViewById(R.id.tv_brightness_scale);
-
-        // ④ 熄屏时间
+        // ③ 熄屏时间
         tvTimeoutCurrent = findViewById(R.id.tv_timeout_current);
         timeoutButtons = new TextView[]{
                 findViewById(R.id.btn_timeout_30s),
@@ -203,41 +158,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
             rotButtons[i].setOnClickListener(v -> applyUserRotation(rotation));
         }
 
-        // ③ 自动亮度开关
-        swAutoBrightness.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                if (updatingUi) {
-                    return;
-                }
-                applyAutoBrightness(isChecked);
-            }
-        });
-
-        // ③ 亮度滑条：拖动过程中只更新数字，松手才写入系统
-        sbBrightness.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (fromUser) {
-                    // 拖动时实时显示，让手指和数字对得上（上限用滑条自己的 max：车机 15 / 标准 255）
-                    tvBrightnessValue.setText(progress + " / " + seekBar.getMax());
-                }
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {
-                // 开始拖动：取消上一次的延迟复核，避免拖到一半弹「已被覆盖」
-                handler.removeCallbacks(brightnessRecheck);
-                pendingBrightnessValue = -1;
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
-                applyBrightness(seekBar.getProgress());
-            }
-        });
-
-        // ④ 六档熄屏时间
+        // ③ 六档熄屏时间
         for (int i = 0; i < timeoutButtons.length; i++) {
             final int millis = DisplayController.SCREEN_OFF_OPTIONS[i];
             timeoutButtons[i].setOnClickListener(v -> applyScreenOffTimeout(millis));
@@ -248,11 +169,10 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     // 刷新（读真实值 → 写进控件）
     // =====================================================================
 
-    /** 全量刷新四张卡片。 */
+    /** 全量刷新三张卡片。 */
     private void refreshAll() {
         refreshImmersive();
         refreshRotation();
-        refreshBrightness();
         refreshTimeout();
     }
 
@@ -308,38 +228,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         }
     }
 
-    /** ③ 亮度：自动模式开关 + 当前亮度 + 滑条位置。 */
-    private void refreshBrightness() {
-        final int mode = DisplayController.readBrightnessMode(this);
-        final int value = DisplayController.readBrightness(this);
-        final boolean auto = (mode == DisplayController.BRIGHTNESS_MODE_AUTO);
-        // v0.5.2 / B-005：用「本机真实档位上限」—— 车机（sv 亮度服务）0-15 级，标准 AOSP 0-255
-        final int max = DisplayController.getBrightnessMax(this);
-        final boolean vendorScale = DisplayController.isVendorBrightnessScale();
-        // 系统里存的值可能超出档位（别处写进来的 / 厂商服务写的），滑条最多顶到 max
-        final int shown = Math.max(DisplayController.BRIGHTNESS_MIN, Math.min(value, max));
-
-        updatingUi = true;
-        swAutoBrightness.setChecked(auto);
-        // 滑条上限必须先设好，再 setProgress（否则进度会被旧的 255 上限收敛）
-        sbBrightness.setMax(max);
-        sbBrightness.setProgress(shown);
-        updatingUi = false;
-
-        // 滑条位置用读回来的真实值（写后被覆盖也会立刻反映出来）
-        tvBrightnessValue.setText(shown + " / " + max
-                + (value > max ? "（系统值 " + value + " 超出档位）" : ""));
-
-        tvBrightnessMode.setText(auto ? "自动亮度已开启" : "手动亮度，拖动滑条调节");
-
-        if (vendorScale) {
-            tvBrightnessScale.setText("车机亮度由原车系统按昼夜接管，调节可能被覆盖");
-        } else {
-            tvBrightnessScale.setText("拖动滑条松手后生效");
-        }
-    }
-
-    /** ④ 熄屏时间：当前值 + 六档按钮高亮。 */
+    /** ③ 熄屏时间：当前值 + 六档按钮高亮。 */
     private void refreshTimeout() {
         final int timeout = DisplayController.readScreenOffTimeout(this);
         final int index = DisplayController.findScreenOffOptionIndex(timeout);
@@ -434,7 +323,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
                                     DisplayController.readPolicyControl(this)));
                 }
                 refreshImmersive();
-            }, BRIGHTNESS_RECHECK_DELAY_MS);
+            }, RECHECK_DELAY_MS);
         });
     }
 
@@ -517,71 +406,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     }
 
     // =====================================================================
-    // 点击处理：③ 亮度
-    // =====================================================================
-
-    /** 自动亮度开关：写 screen_brightness_mode，写后读回校验。 */
-    private void applyAutoBrightness(final boolean target) {
-        DisplayController.setAutoBrightnessEnabled(this, target, success -> {
-            if (!success) {
-                toast("设置失败（权限不足？）");
-                refreshBrightness();
-                return;
-            }
-            final int actualMode = DisplayController.readBrightnessMode(this);
-            final boolean actualAuto =
-                    actualMode == DisplayController.BRIGHTNESS_MODE_AUTO;
-            if (actualAuto != target) {
-                toastLong("自动亮度" + (target ? "开启" : "关闭") + "未生效，当前模式为 "
-                        + actualMode + "（可能被厂商亮度服务覆盖）");
-            } else {
-                toast(target ? "已开启自动亮度" : "已关闭自动亮度（切到手动模式）");
-            }
-            refreshBrightness();
-        });
-    }
-
-    /**
-     * 手动亮度写入（滑条松手时调用）。
-     *
-     * 步骤：DisplayController.setManualBrightness 会先关掉自动亮度再写 screen_brightness；
-     * 这里随后做【写后读回校验】：
-     * - 读回值 != 目标值 → 说明被系统 / 厂商亮度服务覆盖了，如实显示读回值并提示「已被系统覆盖」；
-     * - 读回值 == 目标值 → 再挂一个延迟复核（厂商服务可能晚一点回写）。
-     */
-    private void applyBrightness(final int value) {
-        // v0.5.2 / B-005：按「本机真实档位上限」clamp（车机 0-15 / 标准 0-255），
-        // 写进去的值一定落在车机认得的档位里，不会再被裁剪成「没反应」。
-        final int max = DisplayController.getBrightnessMax(this);
-        final boolean vendorScale = DisplayController.isVendorBrightnessScale();
-        final int target = Math.max(DisplayController.BRIGHTNESS_MIN, Math.min(value, max));
-        final boolean wasAuto = DisplayController.isAutoBrightnessEnabled(this);
-        DisplayController.setManualBrightness(this, target, success -> {
-            if (!success) {
-                toast("亮度写入失败（权限不足？）");
-                refreshBrightness();
-                return;
-            }
-            final int actual = DisplayController.readBrightness(this);
-            if (actual != target) {
-                // 立刻就被覆盖了：如实显示读回值
-                toastLong("亮度已被系统覆盖：写入 " + target + " / " + max + "，读回 " + actual
-                        + (vendorScale ? "（厂商 sv 亮度服务按昼夜回写日 12 / 夜 9）" : ""));
-                refreshBrightness();
-                return;
-            }
-            toast("亮度已设为 " + target + " / " + max
-                    + (wasAuto ? "（已同时关闭自动亮度）" : ""));
-            refreshBrightness();
-            // 再延迟复核一次：厂商 sv 亮度服务可能过一会儿才回写
-            pendingBrightnessValue = target;
-            handler.removeCallbacks(brightnessRecheck);
-            handler.postDelayed(brightnessRecheck, BRIGHTNESS_RECHECK_DELAY_MS);
-        });
-    }
-
-    // =====================================================================
-    // 点击处理：④ 熄屏时间
+    // 点击处理：③ 熄屏时间
     // =====================================================================
 
     /** 六档熄屏时间：写 screen_off_timeout，写后读回校验。 */

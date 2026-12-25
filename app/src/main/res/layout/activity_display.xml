@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   显示调优 页面布局（与系统工具页同一套 iOS 风格）
-  结构：ScrollView → 纵向 LinearLayout → 顶部标题栏 + 四张白色圆角卡片（@drawable/bg_card）
+  结构：ScrollView → 纵向 LinearLayout → 顶部标题栏 + 三张白色圆角卡片（@drawable/bg_card）
       ① 沉浸模式（v0.5.1：App 内粘性沉浸，不写全局 policy_control）
       ② 屏幕旋转（自动旋转 + 0°/90°/180°/270° 四档锁定）
-      ③ 亮度（自动亮度开关 + 0-255 滑条）
-      ④ 熄屏时间（30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟，当前档位高亮）
+      ③ 熄屏时间（30 秒 / 1 分钟 / 2 分钟 / 5 分钟 / 10 分钟，当前档位高亮）
+  （亮度调节卡片已移除：屏幕亮度由原车自带系统调节）
   说明：所有按钮都用 TextView + bg_card 做成 iOS 风格胶囊按钮，不新增任何 drawable 资源；
        选中态的高亮背景在代码里用 GradientDrawable 现画（ios_blue 填充 + 20dp 圆角）。
 -->
@@ -69,7 +69,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="沉浸 · 旋转 · 亮度 · 熄屏"
+                    android:text="沉浸 · 旋转 · 熄屏"
                     android:textColor="@color/ios_subtext"
                     android:textSize="17sp" />
             </LinearLayout>
@@ -414,117 +414,7 @@
                 android:textSize="15sp" />
         </LinearLayout>
 
-        <!-- ============ ③ 亮度卡片 ============ -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/bg_card"
-            android:elevation="2dp"
-            android:orientation="vertical"
-            android:padding="26dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="亮度"
-                    android:textColor="@color/ios_text"
-                    android:textSize="19sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tv_brightness_value"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="读取中…"
-                    android:textColor="@color/ios_blue"
-                    android:textSize="19sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- 自动亮度开关行 -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="自动亮度"
-                        android:textColor="@color/ios_text"
-                        android:textSize="18sp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="按环境光自动调节"
-                        android:textColor="@color/ios_subtext"
-                        android:textSize="14sp" />
-                </LinearLayout>
-
-                <com.aion.assistant.ui.PillSwitch
-                    android:id="@+id/sw_auto_brightness"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:minHeight="56dp"
-                    android:switchMinWidth="88dp"
-                    android:thumbTextPadding="0dp"
-                    android:thumb="@drawable/switch_thumb_big"
-                    android:track="@drawable/switch_track_big"
-                    android:checked="false" />
-            </LinearLayout>
-
-            <!-- 手动亮度滑条：上限由 DisplayActivity 按 DisplayController.getBrightnessMax() 动态设置
-                 （车机厂商档位 0-15 级 / 标准 AOSP 0-255），这里 255 只是布局默认值；拖动松手才写入 -->
-            <SeekBar
-                android:id="@+id/sb_brightness"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:max="255"
-                android:progress="0"
-                android:progressBackgroundTint="@color/ios_divider"
-                android:progressTint="@color/ios_blue"
-                android:thumbTint="@color/ios_blue" />
-
-            <TextView
-                android:id="@+id/tv_brightness_mode"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="读取中…"
-                android:textColor="@color/ios_text"
-                android:textSize="17sp" />
-
-            <TextView
-                android:id="@+id/tv_brightness_scale"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:lineSpacingExtra="3dp"
-                android:text="拖动滑条松手后写入 screen_brightness（档位上限自动识别：车机厂商档位 0–15 级 / 标准 AOSP 0–255）；车机亮度由厂商 sv 亮度服务按昼夜回写（日 12 / 夜 9），写后读回若被改会如实显示读回值"
-                android:textColor="@color/ios_subtext"
-                android:textSize="15sp" />
-        </LinearLayout>
-
-        <!-- ============ ④ 熄屏时间卡片 ============ -->
+        <!-- ============ ③ 熄屏时间卡片 ============ -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
