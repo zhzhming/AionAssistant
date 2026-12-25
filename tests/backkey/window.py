@@ -49,7 +49,7 @@ body='''public class WindowCheck {
  boolean stopSelfResult(int id){stoppedId=id;return stopped=(accepted==id);}
  boolean granted;boolean hasOverlayPermission(){return granted;}
  void openOverlaySettings(){settings++;}
- void startPulse(){}void stopPulse(){}
+ void startPulse(){}void stopPulse(){}void cancelSnap(){}
 ''' + methods + '''
  public static void main(String[] args){
   int[] updates={0}; Runnable listener=()->updates[0]++;

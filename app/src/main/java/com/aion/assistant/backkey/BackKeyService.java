@@ -555,6 +555,7 @@ public class BackKeyService extends Service {
     }
 
     private void removeFloatingButton() {
+        cancelSnap();
         stopPulse();
         if (floatingView != null && viewAdded && windowManager != null) {
             try {
@@ -770,6 +771,7 @@ public class BackKeyService extends Service {
                     if (!dragging && !longPressed
                             && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
                         // 位移超过系统滑动阈值才算拖动：取消了长按判定，也取消点击
+                        cancelSnap(); // 轻触不打断吸边，确认新拖动才接管位置
                         dragging = true;
                         if (v instanceof OrbView) ((OrbView) v).setDraggingVisual(true);
                         mainHandler.removeCallbacks(longPressRunnable);
@@ -1176,11 +1178,14 @@ public class BackKeyService extends Service {
             return;
         }
         int size = currentBallSizePx();
+        boolean resnap = snapAnimator != null;
+        cancelSnap();
         layoutParams.width = size;
         layoutParams.height = size;
         floatingView.invalidate();
         clampToScreen(layoutParams, screenSize());
         safeUpdateLayout();
+        if (resnap) snapToNearestEdge();
         Log.i(TAG, "size changed: " + size + "px");
     }
 
@@ -1189,6 +1194,7 @@ public class BackKeyService extends Service {
         if (layoutParams == null) {
             return;
         }
+        cancelSnap();
         Point screen = screenSize();
         layoutParams.x = BackKeyPrefs.getBallSide(this) == BackKeyPrefs.SIDE_LEFT
                 ? dp(EDGE_MARGIN_DP)
@@ -1199,34 +1205,58 @@ public class BackKeyService extends Service {
         Log.i(TAG, "side changed: x=" + layoutParams.x);
     }
 
-    /** 拖放松手吸附最近边缘：动画滑到左/右贴边位，整球保留可见（不半藏），同步贴边偏好并保存位置 */
-    private void snapToNearestEdge() {
-        if (layoutParams == null) {
-            return;
+    private ValueAnimator snapAnimator;
+
+    private void cancelSnap() {
+        ValueAnimator old = snapAnimator;
+        snapAnimator = null; // 先撤销写入权，cancel 抛错或同步回调也不能改位置
+        if (old != null) {
+            try {
+                old.cancel();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "cancel snap failed: " + e);
+            }
         }
+    }
+
+    private void saveSnap(boolean toLeft) {
+        BackKeyPrefs.setBallSide(this, toLeft ? BackKeyPrefs.SIDE_LEFT : BackKeyPrefs.SIDE_RIGHT);
+        BackKeyPrefs.savePosition(this, layoutParams.x, layoutParams.y);
+    }
+
+    /** 拖放松手吸附最近边缘；只保存完成吸附的位置与方向。 */
+    private void snapToNearestEdge() {
+        cancelSnap();
+        if (layoutParams == null || destroyed) return;
         Point screen = screenSize();
         boolean toLeft = layoutParams.x + layoutParams.width / 2 < screen.x / 2;
         final int targetX = toLeft ? dp(EDGE_MARGIN_DP)
                 : Math.max(0, screen.x - layoutParams.width - dp(EDGE_MARGIN_DP));
-        BackKeyPrefs.setBallSide(this, toLeft ? BackKeyPrefs.SIDE_LEFT : BackKeyPrefs.SIDE_RIGHT);
-        final int startX = layoutParams.x;
-        if (startX == targetX) {
-            BackKeyPrefs.savePosition(this, layoutParams.x, layoutParams.y);
+        if (layoutParams.x == targetX) {
+            saveSnap(toLeft);
             return;
         }
-        ValueAnimator animator = ValueAnimator.ofInt(startX, targetX);
-        animator.setDuration(180L);
-        animator.addUpdateListener(animation -> {
-            if (layoutParams == null || destroyed) {
-                return;
-            }
-            layoutParams.x = (int) animation.getAnimatedValue();
+        try {
+            snapAnimator = ValueAnimator.ofInt(layoutParams.x, targetX);
+            snapAnimator.setDuration(180L);
+            snapAnimator.addUpdateListener(animation -> {
+                if (animation != snapAnimator || layoutParams == null || destroyed) return;
+                layoutParams.x = (int) animation.getAnimatedValue();
+                safeUpdateLayout();
+                if (layoutParams.x == targetX) {
+                    snapAnimator = null;
+                    saveSnap(toLeft);
+                }
+            });
+            snapAnimator.start();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "snap failed: " + e);
+            cancelSnap();
+            if (layoutParams == null || destroyed) return;
+            layoutParams.x = targetX;
             safeUpdateLayout();
-            if (layoutParams.x == targetX) {
-                BackKeyPrefs.savePosition(BackKeyService.this, layoutParams.x, layoutParams.y);
-            }
-        });
-        animator.start();
+            saveSnap(toLeft);
+        }
     }
 
     /**
