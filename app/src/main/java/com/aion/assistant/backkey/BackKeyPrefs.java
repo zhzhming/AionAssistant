@@ -84,6 +84,12 @@ public final class BackKeyPrefs {
         Log.i(TAG, "setEnabled: " + enabled);
     }
 
+    /** 同一次 apply 发布开关和隐藏状态，监听者不会读到半组值。 */
+    static void setVisibility(Context context, boolean enabled, boolean hidden) {
+        getPrefs(context).edit().putBoolean(KEY_ENABLED, enabled)
+                .putBoolean(KEY_FLOAT_BALL_HIDDEN, hidden).apply();
+    }
+
     /**
      * 记住悬浮按钮的屏幕位置（拖动结束后调用），下次启动服务时复原。
      */

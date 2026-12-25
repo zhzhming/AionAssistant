@@ -145,58 +145,60 @@ public class BackKeyService extends Service {
     // 静态入口
     // ------------------------------------------------------------------
 
-    /**
-     * 开启悬浮返回键：写入开关 true + 启动前台服务。
-     * Android 8.0+ 用 startForegroundService()，低版本用 startService()。
-     * 界面开关、开机广播都只需要调用这一个方法。
-     */
-    public static void start(Context context) {
-        if (context == null) {
-            return;
+    private static final java.util.concurrent.locks.ReentrantLock REQUEST_LOCK =
+            new java.util.concurrent.locks.ReentrantLock();
+
+    /** 手动启停在首页后台队列执行。true 仅表示系统受理，不保证窗口已显示。 */
+    public static boolean start(Context context) {
+        if (context == null) return false;
+        REQUEST_LOCK.lock();
+        try {
+            boolean enabled = BackKeyPrefs.isEnabled(context);
+            boolean hidden = BackKeyPrefs.isBallHidden(context);
+            // 服务主线程可能在后台调用返回前进入 onStartCommand，必须先发布目标状态。
+            BackKeyPrefs.setVisibility(context, true, false);
+            if (startServiceInternal(context)) return true;
+            BackKeyPrefs.setVisibility(context, enabled, hidden);
+            return false;
+        } finally {
+            REQUEST_LOCK.unlock();
         }
-        // 从主界面重新开启时，清掉「隐藏」状态，恢复悬浮球显示
-        BackKeyPrefs.setBallHidden(context, false);
-        BackKeyPrefs.setEnabled(context, true);
-        startServiceInternal(context);
     }
 
-    /**
-     * 关闭悬浮返回键：写入开关 false + 停止前台服务（onDestroy 里移除悬浮球和通知）。
-     */
     public static void stop(Context context) {
-        if (context == null) {
-            return;
-        }
-        BackKeyPrefs.setEnabled(context, false);
+        if (context == null) return;
+        REQUEST_LOCK.lock();
         try {
+            BackKeyPrefs.setEnabled(context, false);
             context.stopService(new Intent(context, BackKeyService.class));
         } catch (Throwable t) {
             Log.w(TAG, "stopService failed: " + t);
+        } finally {
+            REQUEST_LOCK.unlock();
         }
     }
 
-    /**
-     * 仅当开关为 true 时才启动服务（开机广播 / App 启动时恢复用）。
-     * 不会改动开关值。
-     */
+    /** 主线程自动恢复不等后台 Binder，也不消费手动启停中的临时偏好。 */
     public static void startIfEnabled(Context context) {
-        if (context == null || !BackKeyPrefs.isEnabled(context)) {
-            return;
+        if (context == null || !REQUEST_LOCK.tryLock()) return;
+        try {
+            if (BackKeyPrefs.isEnabled(context)) startServiceInternal(context);
+        } finally {
+            REQUEST_LOCK.unlock();
         }
-        startServiceInternal(context);
     }
 
-    private static void startServiceInternal(Context context) {
+    private static boolean startServiceInternal(Context context) {
         try {
             Intent intent = new Intent(context, BackKeyService.class);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent);
-            } else {
-                context.startService(intent);
+                return context.startForegroundService(intent) != null;
             }
+            return context.startService(intent) != null;
         } catch (Throwable t) {
             // 部分 ROM 在后台会拒绝启动前台服务：只记日志，不能把调用方搞崩
             Log.e(TAG, "start service failed: " + t);
+            return false;
         }
     }
 

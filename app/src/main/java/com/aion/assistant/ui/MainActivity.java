@@ -324,11 +324,12 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         @Override protected String setSync(boolean on) {
             if (on) {
-                BackKeyService.start(getApplicationContext());
+                return BackKeyService.start(getApplicationContext())
+                        ? "已请求启动返回键" : "返回键启动失败，请重试";
             } else {
                 BackKeyService.stop(getApplicationContext());
             }
-            return on ? "返回键已开启（屏幕边缘悬浮按钮）" : "返回键已关闭";
+            return "返回键已关闭";
         }
     };
 
@@ -1490,9 +1491,12 @@ public class MainActivity extends ImmersiveBaseActivity {
      * 无法读取 = 灰底「?」，处理中 = 灰底文字；写后读回，以读回值为准（逻辑与原胶囊一致）。
      */
     private View buildPill(final Feature f, int accent, final SwPillWatcher watcher) {
+        return buildPill(f, accent, watcher, new boolean[1]);
+    }
+
+    private View buildPill(final Feature f, int accent, final SwPillWatcher watcher, final boolean[] busy) {
         final SwSwitch sw = new SwSwitch(this, dp(1));
         final Runnable[] refresh = new Runnable[1];
-        final boolean[] busy = {false};
         final ToggleState[] current = {ToggleState.UNKNOWN};
 
         refresh[0] = () -> {
@@ -1554,7 +1558,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             @Override public void run() {
                 if (busy[0]) return;
                 f.toggle.read((state, message) -> {
-                    if (isFinishing() || isDestroyed()) return;
+                    if (isFinishing() || isDestroyed() || busy[0]) return;
                     current[0] = state;
                     refresh[0].run();
                 });
@@ -1573,7 +1577,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             current[0] = state;
             refresh.run();
             if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
-            else if (state != target && state != ToggleState.UNKNOWN) {
+            else if (f.toggle != backKeyToggle && state != target && state != ToggleState.UNKNOWN) {
                 Toast.makeText(this, f.title + "：当前" + (state == ToggleState.ON ? "已开启" : "已关闭"),
                         Toast.LENGTH_SHORT).show();
             }
@@ -2003,10 +2007,11 @@ public class MainActivity extends ImmersiveBaseActivity {
         final String title = "悬浮返回键";
         TextView value = swText("读取中…", 17, gxSub(), false);
         final boolean[] hidden = {false};
+        final boolean[] pending = {false};
         View pill = buildPill(swFeature(sys, title), SW_ORANGE, (state, busy) ->
                 value.setText(busy ? "处理中…" : state == ToggleState.ON ?
                         (hidden[0] ? "已隐藏 · 点此恢复" : "已开启") :
-                        state == ToggleState.OFF ? "已关闭" : "无法读取"));
+                        state == ToggleState.OFF ? "已关闭" : "无法读取"), pending);
         LinearLayout row = swGroupRowBase(R.drawable.ic_back, SW_ORANGE, title,
                 "屏幕边缘悬浮返回按钮", value, pill, null);
         addRipple(row);
@@ -2031,7 +2036,28 @@ public class MainActivity extends ImmersiveBaseActivity {
         row.setOnClickListener(v -> {
             if (!pill.isEnabled()) return;
             if (BackKeyPrefs.isEnabled(this) && BackKeyPrefs.isBallHidden(this)) {
-                BackKeyService.start(this);
+                pending[0] = true;
+                pill.setEnabled(false);
+                value.setText("恢复中…");
+                toggleExecutor.execute(() -> {
+                    String error = null;
+                    try {
+                        Context ctx = getApplicationContext();
+                        if (BackKeyPrefs.isEnabled(ctx) && BackKeyPrefs.isBallHidden(ctx)
+                                && !BackKeyService.start(ctx)) error = "返回键恢复失败，点此重试";
+                    } catch (RuntimeException e) {
+                        error = "返回键恢复失败，点此重试";
+                    }
+                    final String message = error;
+                    mainHandler.post(() -> {
+                        pending[0] = false;
+                        if (isFinishing() || isDestroyed()) return;
+                        pill.setEnabled(true);
+                        if (!row.isAttachedToWindow()) return;
+                        sync.run();
+                        if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                    });
+                });
             } else {
                 pill.performClick();
             }
@@ -4376,13 +4402,11 @@ public class MainActivity extends ImmersiveBaseActivity {
                 .setTitle("悬浮返回键")
                 .setMessage(message)
                 .setPositiveButton(on ? "关闭" : "开启", (dialog, which) -> {
-                    if (on) {
-                        BackKeyService.stop(this);
-                        Toast.makeText(this, "返回键已关闭", Toast.LENGTH_SHORT).show();
-                    } else {
-                        BackKeyService.start(this);
-                        Toast.makeText(this, "返回键已开启（屏幕右侧悬浮按钮）", Toast.LENGTH_SHORT).show();
-                    }
+                    backKeyToggle.set(!on, (state, error) -> {
+                        if (error != null && !isFinishing() && !isDestroyed()) {
+                            Toast.makeText(this, error, Toast.LENGTH_SHORT).show();
+                        }
+                    });
                 })
                 .setNegativeButton("取消", null)
                 .show();
