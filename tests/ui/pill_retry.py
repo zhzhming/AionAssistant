@@ -40,6 +40,31 @@ public class MainActivity {
     writes++;target=t;current[0]=t;busy[0]=false;refresh.run();
  }
  '''+section('private View buildPill(', '/** 执行切换')+section('private void bindWholeCardToggle(', '/** 入口行')+'''
+ static class Context {}
+ Context getApplicationContext(){return new Context();}
+ static class BackKeyPrefs {
+    static boolean hidden;
+    static boolean isEnabled(Object c){return true;} static boolean isBallHidden(Object c){return hidden;}
+ }
+ static class BackKeyService {
+    static int starts; static boolean displayFailed(){return !BackKeyPrefs.hidden;}
+    static boolean start(Context c){starts++;return true;}
+ }
+ static class TextView {void setText(String s){}}
+ java.util.concurrent.Executor toggleExecutor=Runnable::run;
+ static class Handler {void post(Runnable r){r.run();}} Handler mainHandler=new Handler();
+ Feature swFeature(List<Feature> sys,String title){return f;} int SW_ORANGE;
+ void special(boolean hide){
+    BackKeyPrefs.hidden=hide;BackKeyService.starts=0;
+    View row=new View();String title="模拟";List<Feature> sys=null;TextView value=new TextView();Runnable sync=()->{};
+    '''+section('final boolean[] hidden = {false};','LinearLayout row = swGroupRowBase')+'''
+    hidden[0]=hide;
+    '''+section('row.setOnClickListener(v -> {\n            if (!pill.isEnabled()) return;', 'return row;')+'''
+    row.performClick();row.performClick();assert f.reads.size()==1&&BackKeyService.starts==0&&writes==0;
+    f.reply(0,ToggleState.UNKNOWN);row.performClick();assert f.reads.size()==2&&BackKeyService.starts==0&&writes==0;
+    f.reply(1,ToggleState.ON);row.performClick();assert BackKeyService.starts==1&&writes==0;
+    pill.performClick();assert writes==1&&target==ToggleState.OFF;
+ }
  Feature f=new Feature(); View card=new View(); boolean[] pending={false};
  SwSwitch sw=(SwSwitch)buildPill(f,0,null,pending);
  MainActivity(){bindWholeCardToggle(card,sw,"测试");}
@@ -73,7 +98,8 @@ public class MainActivity {
         assert !a.sw.enabled&&a.writes==0;
     }
     a=new MainActivity();a.pending[0]=true;a.sw.load.run();a.card.performClick();assert a.f.reads.isEmpty()&&a.writes==0;
-    System.out.println("PASS pill: 24 cold/failed/delayed x direct/card x result; resume, inline, lifecycle and shared busy");
+    new MainActivity().special(true);new MainActivity().special(false);
+    System.out.println("PASS pill: BackKey hidden/failed, 24 cold/failed/delayed x direct/card x result; resume, inline, lifecycle and shared busy");
  }
 }
 '''

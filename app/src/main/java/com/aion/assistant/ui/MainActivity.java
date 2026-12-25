@@ -2021,7 +2021,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         final boolean[] hidden = {false};
         final boolean[] pending = {false};
         final boolean[] retryLabel = {false};
+        final boolean[] unknown = {true};
         View pill = buildPill(swFeature(sys, title), SW_ORANGE, (state, busy) -> {
+                unknown[0] = state == ToggleState.UNKNOWN;
                 retryLabel[0] = state == ToggleState.ON && (hidden[0] || BackKeyService.displayFailed());
                 value.setText(busy ? "处理中…" : state == ToggleState.ON ?
                         (hidden[0] ? "已隐藏 · 点此恢复" :
@@ -2055,6 +2057,10 @@ public class MainActivity extends ImmersiveBaseActivity {
         });
         row.setOnClickListener(v -> {
             if (!pill.isEnabled()) return;
+            if (unknown[0]) {
+                pill.performClick(); // 问号期间，整行也只重读，不恢复服务
+                return;
+            }
             if (retryLabel[0] || (BackKeyPrefs.isEnabled(this)
                     && (BackKeyPrefs.isBallHidden(this) || BackKeyService.displayFailed()))) {
                 pending[0] = true;
