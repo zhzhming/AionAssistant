@@ -1,5 +1,6 @@
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Handler;
 import android.provider.Settings;
 import com.aion.assistant.backkey.BackKeyService;
@@ -91,6 +92,24 @@ public class BootRetryTest {
                 }
                 DayNightController.scheduleBootRetries(app);
                 assert Handler.queue.isEmpty();
+                break;
+            case "wake-recovery":
+                lamp(Intent.ACTION_BOOT_COMPLETED);
+                singleBatch();
+                fireNext(); // 0s: day
+                Settings.Secure.mode = -1;
+                app.getResources().getConfiguration().uiMode = Configuration.UI_MODE_NIGHT_YES;
+                lamp(Intent.ACTION_USER_PRESENT);
+                assert LampObserverService.starts == 2;
+                assert Handler.delays.equals(expected.subList(1, 7)) : Handler.delays;
+                assert DayNightController.SOURCE_UI_MODE.equals(DayNightController.resolveNight(app).source);
+                fireNext(); // 3s: missing setting, use night configuration
+                Settings.Secure.mode = 1;
+                fireNext(); // 8s: recovered setting wins over stale night configuration
+                assert app.sent.size() == 3 : app.sent.size();
+                assert app.sent.get(0).extras.get("EXTRA_DAY_NIGHT_MODE") == 1;
+                assert app.sent.get(1).extras.get("EXTRA_DAY_NIGHT_MODE") == 2;
+                assert app.sent.get(2).extras.get("EXTRA_DAY_NIGHT_MODE") == 1;
                 break;
             case "concurrent":
                 concurrent();

@@ -45,7 +45,8 @@ STUBS = {
         public Object getContentResolver() { return null; }
         public Object getSystemService(String key) { return null; }
         public android.content.pm.PackageManager getPackageManager() { return null; }
-        public android.content.res.Resources getResources() { return new android.content.res.Resources(); }
+        private final android.content.res.Resources resources = new android.content.res.Resources();
+        public android.content.res.Resources getResources() { return resources; }
         public SharedPreferences getSharedPreferences(String name, int mode) { return prefs; }
         public void sendBroadcast(Intent i) { sent.add(i); }
     ''',
@@ -57,7 +58,10 @@ STUBS = {
         public void apply() {}
     ''',
     'android.content.pm.PackageManager': 'public Object getApplicationInfo(String pkg, int flags) { return null; }',
-    'android.content.res.Resources': 'public Configuration getConfiguration() { return new Configuration(); }',
+    'android.content.res.Resources': '''
+        private final Configuration config = new Configuration();
+        public Configuration getConfiguration() { return config; }
+    ''',
     'android.content.res.Configuration': '''
         public int uiMode;
         public static final int UI_MODE_NIGHT_MASK=48, UI_MODE_NIGHT_YES=32,
@@ -122,5 +126,5 @@ with tempfile.TemporaryDirectory(prefix='aion-daynight-') as tmp:
         SOURCES.append(path)
     subprocess.run(['javac', '--release', '8', '-encoding', 'UTF-8', '-sourcepath', tmp,
                     '-d', tmp, *SOURCES], check=True)
-    for case in ('core', 'actions', 'duplicate', 'concurrent', 'disabled', 'start-failure', 'reject'):
+    for case in ('core', 'actions', 'duplicate', 'wake-recovery', 'concurrent', 'disabled', 'start-failure', 'reject'):
         subprocess.run(['java', '-ea', '-cp', tmp, 'BootRetryTest', case], check=True, timeout=15)

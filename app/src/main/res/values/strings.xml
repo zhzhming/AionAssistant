@@ -177,7 +177,7 @@
     <string name="wallpaper_help">开机自动启用，关闭后恢复原壁纸</string>
     <string name="wallpaper_hint">可分别设置日间和夜间壁纸。</string>
     <string name="wallpaper_night">设置夜间壁纸（点击选取，含内置壁纸）</string>
-    <string name="wallpaper_position">水平 0.50　垂直 0.50　缩放 1.00×</string>
+    <string name="wallpaper_position">水平 0.50\u3000垂直 0.50\u3000缩放 1.00×</string>
     <string name="wallpaper_preview">壁纸预览</string>
     <string name="wallpaper_scope">壁纸仅在桌面「车模模式」显示，请从地图模式切换后查看。</string>
     <string name="wallpaper_select">点击「设置日间壁纸」选择内置或本地图片。</string>
