@@ -3,6 +3,10 @@
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
+
+sys.dont_write_bytecode = True
+from lifecycle import framework
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -117,14 +121,23 @@ STUBS = {
     ''',
 }
 
-with tempfile.TemporaryDirectory(prefix='aion-daynight-') as tmp:
-    folder = Path(tmp)
-    for qualified, body in STUBS.items():
-        package, name = qualified.rsplit('.', 1)
-        path = folder / (name + '.java')
-        path.write_text(f'package {package}; public class {name} {{\n{body}\n}}\n', encoding='utf-8')
-        SOURCES.append(path)
-    subprocess.run(['javac', '--release', '8', '-encoding', 'UTF-8', '-sourcepath', tmp,
-                    '-d', tmp, *SOURCES], check=True)
-    for case in ('core', 'actions', 'duplicate', 'wake-recovery', 'concurrent', 'disabled', 'start-failure', 'reject'):
-        subprocess.run(['java', '-ea', '-cp', tmp, 'BootRetryTest', case], check=True, timeout=15)
+def run(stubs, sources, main, cases):
+    with tempfile.TemporaryDirectory(prefix='aion-daynight-') as tmp:
+        for qualified, body in stubs.items():
+            package, name = qualified.rsplit('.', 1)
+            parent = ' extends android.content.Context' if qualified == 'android.app.Service' else ''
+            path = Path(tmp) / (name + '.java')
+            path.write_text(f'package {package}; public class {name}{parent} {{\n{body}\n}}\n', encoding='utf-8')
+            sources.append(path)
+        subprocess.run(['javac', '--release', '8', '-encoding', 'UTF-8', '-sourcepath', tmp,
+                        '-d', tmp, *sources], check=True)
+        for case in cases:
+            subprocess.run(['java', '-ea', '-cp', tmp, main, case], check=True, timeout=15)
+
+
+if __name__ == '__main__':
+    run(STUBS, SOURCES.copy(), 'BootRetryTest',
+        ('core', 'actions', 'duplicate', 'wake-recovery', 'concurrent', 'disabled', 'start-failure', 'reject'))
+    run(framework(STUBS), [APP / 'daynight/LampObserverService.java', APP / 'daynight/DayNightController.java',
+                           HERE / 'LampLifecycleTest.java'], 'LampLifecycleTest',
+        ('late', 'send', 'power', 'prefs', 'wake', 'restart', 'disabled'))

@@ -172,7 +172,13 @@ public final class DayNightController {
         if (context == null) {
             return false;
         }
-        return getPrefs(context).getBoolean(PREF_AUTO_FOLLOW, true);
+        try {
+            return getPrefs(context).getBoolean(PREF_AUTO_FOLLOW, true);
+        } catch (RuntimeException e) {
+            // 存储暂不可读时沿用功能默认开启，避免前台服务误停。
+            Log.w(TAG, "isAutoFollowEnabled failed, fallback to default true: " + e);
+            return true;
+        }
     }
 
     /**

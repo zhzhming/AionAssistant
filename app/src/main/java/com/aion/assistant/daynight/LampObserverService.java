@@ -64,6 +64,11 @@ public class LampObserverService extends Service {
     private boolean packageReceiverRegistered = false;
     /** 上一次检查时高德进程是否在跑；false→true 表示高德刚起来，立即补发一次 */
     private boolean amapRunning = false;
+    /** 销毁或主动停服后不再接受迟到回调；下次启动重新启用。 */
+    private boolean destroyed = false;
+    private boolean stopped = false;
+    /** 合并同一批亮屏/包变化/配置事件，避免多个检查任务叠加。 */
+    private boolean pendingForce = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -75,21 +80,24 @@ public class LampObserverService extends Service {
         }
     };
 
-    /** 立即检查任务（ContentObserver / 灭屏触发时 post 到主线程执行） */
+    /** 合并后的立即检查任务。 */
     private final Runnable checkRunnable = new Runnable() {
         @Override
         public void run() {
-            checkNow(false);
+            boolean force = pendingForce;
+            pendingForce = false;
+            checkNow(force);
         }
     };
 
-    /** 强制重发检查任务（亮屏 / 解锁 / 高德安装更新 / 服务被重新拉起时：状态没变也立即重申当前模式） */
-    private final Runnable forceCheckRunnable = new Runnable() {
-        @Override
-        public void run() {
-            checkNow(true);
+    private void requestCheck(boolean force) {
+        if (destroyed || stopped) {
+            return;
         }
-    };
+        handler.removeCallbacks(checkRunnable);
+        pendingForce |= force;
+        handler.post(checkRunnable);
+    }
 
     /**
      * ContentObserver：系统写入 ui_night_mode 时会回调 onChange，
@@ -104,8 +112,7 @@ public class LampObserverService extends Service {
         @Override
         public void onChange(boolean selfChange, Uri uri) {
             Log.d(TAG, "ContentObserver onChange: " + uri);
-            handler.removeCallbacks(checkRunnable);
-            handler.post(checkRunnable);
+            requestCheck(false);
         }
     };
 
@@ -121,9 +128,7 @@ public class LampObserverService extends Service {
             Log.d(TAG, "screen state changed: " + action);
             boolean wake = Intent.ACTION_SCREEN_ON.equals(action)
                     || Intent.ACTION_USER_PRESENT.equals(action);
-            handler.removeCallbacks(checkRunnable);
-            handler.removeCallbacks(forceCheckRunnable);
-            handler.post(wake ? forceCheckRunnable : checkRunnable);
+            requestCheck(wake);
         }
     };
 
@@ -142,8 +147,7 @@ public class LampObserverService extends Service {
                 return;
             }
             Log.i(TAG, "amap package event: " + action + " pkg=" + pkg + " -> force re-send");
-            handler.removeCallbacks(forceCheckRunnable);
-            handler.post(forceCheckRunnable);
+            requestCheck(true);
         }
     };
 
@@ -167,6 +171,9 @@ public class LampObserverService extends Service {
     public void onCreate() {
         super.onCreate();
         Log.i(TAG, "onCreate");
+        destroyed = false;
+        stopped = false;
+        pendingForce = false;
         createNotificationChannel();
         // 必须在启动后短时间内调用，避免 Android 8+ 判定为 ANR / 后台服务违规
         startForeground(NOTIFICATION_ID, buildNotification());
@@ -179,10 +186,11 @@ public class LampObserverService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.i(TAG, "onStartCommand");
         // 防止重复 start 导致多个检查/轮询任务叠加；被重新拉起时强制重申一次
+        stopped = false;
         handler.removeCallbacks(checkRunnable);
-        handler.removeCallbacks(forceCheckRunnable);
         handler.removeCallbacks(pollRunnable);
-        handler.post(forceCheckRunnable);
+        pendingForce = true;
+        handler.post(checkRunnable);
         // 被系统杀死后自动重建；与开机自启开关配合
         return START_STICKY;
     }
@@ -194,8 +202,7 @@ public class LampObserverService extends Service {
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         Log.d(TAG, "onConfigurationChanged: uiMode=" + Integer.toHexString(newConfig.uiMode));
-        handler.removeCallbacks(checkRunnable);
-        handler.post(checkRunnable);
+        requestCheck(false);
     }
 
     /**
@@ -203,35 +210,57 @@ public class LampObserverService extends Service {
      * 只在变化时发会漏掉「高德晚启动、服务被休眠杀掉后唤醒」等错过广播的场景，故加周期重申。
      */
     private void checkNow(boolean force) {
-        handler.removeCallbacks(pollRunnable);
-        if (!DayNightController.isAutoFollowEnabled(this)) {
-            Log.i(TAG, "auto follow disabled, stop service");
-            stopSelf();
+        if (destroyed) {
             return;
         }
+        handler.removeCallbacks(pollRunnable);
+        handler.removeCallbacks(checkRunnable);
+        pendingForce = false;
+        boolean active = true;
+        try {
+            if (!DayNightController.isAutoFollowEnabled(this)) {
+                Log.i(TAG, "auto follow disabled, stop service");
+                active = false;
+                stopped = true;
+                stopSelf();
+                return;
+            }
 
-        // v0.3.5：跟随车机昼夜设置（Configuration.uiMode / ui_night_mode），不看车灯
-        int current = DayNightController.isSystemNight(this) ? 1 : 0;
-        // 高德进程从无到有（刚启动 / 被强杀后重启 / 更新后重启）：立刻补发一次
-        boolean amapNow = DayNightController.isAmapProcessRunning(this);
-        boolean amapAppeared = amapNow && !amapRunning;
-        amapRunning = amapNow;
-        long now = android.os.SystemClock.elapsedRealtime();
-        boolean changed = current != lastNight;
-        boolean reassert = now - lastSentAt >= REASSERT_INTERVAL_MS;
-        if (changed || force || reassert || amapAppeared) {
-            Log.i(TAG, "send day/night: night=" + current + " changed=" + changed
-                    + " force=" + force + " reassert=" + reassert
-                    + " amapAppeared=" + amapAppeared);
-            lastNight = current;
-            lastSentAt = now;
-            // 判定、去重和发送使用同一次采样；避免切换瞬间二次读取导致记录与发送不一致。
-            DayNightController.sendDayNightMode(this, DayNightController.modeForSystemNight(current == 1));
+            // v0.3.5：跟随车机昼夜设置（Configuration.uiMode / ui_night_mode），不看车灯
+            int current = DayNightController.isSystemNight(this) ? 1 : 0;
+            // 高德进程从无到有（刚启动 / 被强杀后重启 / 更新后重启）：立刻补发一次
+            boolean amapNow = DayNightController.isAmapProcessRunning(this);
+            boolean amapAppeared = amapNow && !amapRunning;
+            amapRunning = amapNow;
+            long now = android.os.SystemClock.elapsedRealtime();
+            boolean changed = current != lastNight;
+            boolean reassert = now - lastSentAt >= REASSERT_INTERVAL_MS;
+            if (changed || force || reassert || amapAppeared) {
+                Log.i(TAG, "send day/night: night=" + current + " changed=" + changed
+                        + " force=" + force + " reassert=" + reassert
+                        + " amapAppeared=" + amapAppeared);
+                // 判定、去重和发送使用同一次采样；只有发送成功才更新去重记录，失败由下一轮重试。
+                try {
+                    DayNightController.sendDayNightMode(this, DayNightController.modeForSystemNight(current == 1));
+                    lastNight = current;
+                    lastSentAt = now;
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "send day/night failed: " + e);
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "check failed: " + e);
+        } finally {
+            if (active && !destroyed) {
+                scheduleNextPoll();
+            }
         }
-        scheduleNextPoll();
     }
 
     private void scheduleNextPoll() {
+        if (destroyed || stopped) {
+            return;
+        }
         handler.removeCallbacks(pollRunnable);
         handler.postDelayed(pollRunnable, nextPollInterval());
     }
@@ -239,7 +268,13 @@ public class LampObserverService extends Service {
     /** 根据屏幕状态选择兜底轮询间隔：亮屏 15s，灭屏 30s */
     private long nextPollInterval() {
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        boolean interactive = pm == null || pm.isInteractive();
+        boolean interactive;
+        try {
+            interactive = pm == null || pm.isInteractive();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "read interactive state failed: " + e);
+            interactive = true;
+        }
         return interactive ? POLL_INTERVAL_SCREEN_ON_MS : POLL_INTERVAL_SCREEN_OFF_MS;
     }
 
@@ -365,8 +400,10 @@ public class LampObserverService extends Service {
     @Override
     public void onDestroy() {
         Log.i(TAG, "onDestroy");
+        destroyed = true;
+        stopped = true;
+        pendingForce = false;
         handler.removeCallbacks(checkRunnable);
-        handler.removeCallbacks(forceCheckRunnable);
         handler.removeCallbacks(pollRunnable);
         unregisterLampObserver();
         unregisterScreenReceiver();
