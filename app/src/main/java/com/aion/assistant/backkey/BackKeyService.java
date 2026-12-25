@@ -128,6 +128,8 @@ public class BackKeyService extends Service {
     private boolean permissionDenied;
     private int latestStartId;
     private static volatile boolean displayFailed;
+    // 主线程：仅统计本进程成功挂上、尚未释放的窗口，不持有服务或 View。
+    private static int attachedWindows;
     private static final java.util.Set<Runnable> DISPLAY_LISTENERS = new java.util.HashSet<>();
 
     public static boolean displayFailed() { return displayFailed; }
@@ -201,7 +203,12 @@ public class BackKeyService extends Service {
     public static void startIfEnabled(Context context) {
         if (context == null || !REQUEST_LOCK.tryLock()) return;
         try {
-            if (BackKeyPrefs.isEnabled(context)) startServiceInternal(context);
+            if (!BackKeyPrefs.isEnabled(context)) return;
+            // 首页和开机广播均在主线程。重复请求被拒不代表已有窗口失效。
+            if (!startServiceInternal(context) && attachedWindows == 0
+                    && !BackKeyPrefs.isBallHidden(context)) {
+                reportDisplayFailure(true);
+            }
         } finally {
             REQUEST_LOCK.unlock();
         }
@@ -541,6 +548,7 @@ public class BackKeyService extends Service {
             return;
         }
         viewAdded = true;
+        attachedWindows++;
         reportDisplayFailure(false);
         startPulse();
         Log.i(TAG, "floating button added: x=" + lp.x + " y=" + lp.y + " size=" + size);
@@ -558,6 +566,7 @@ public class BackKeyService extends Service {
         }
         floatingView = null;
         layoutParams = null;
+        if (viewAdded) attachedWindows--;
         viewAdded = false;
     }
 

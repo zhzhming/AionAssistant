@@ -44,13 +44,14 @@ with TemporaryDirectory() as d:
     pkg = 'com.aion.assistant.backkey'
     put(pkg+'.BackKeyPrefs', (base/'BackKeyPrefs.java').read_text())
     s = (base/'BackKeyService.java').read_text()
+    display = s[s.index('    private static volatile boolean displayFailed;'):s.index('    /** 触发点击判定')]
     entries = s[s.index('    private static final java.util.concurrent.locks.ReentrantLock REQUEST_LOCK'):
                 s.index('    // ----',s.index('private static boolean startServiceInternal'))]
     put(pkg+'.BackKeyService', '''package com.aion.assistant.backkey;
     import android.content.*; import android.util.Log;
     class Intent {Intent(Context c,Class<?> k){}}
     class Build {static class VERSION{static int SDK_INT=27;} static class VERSION_CODES{static int O=26;}}
-    public class BackKeyService {static String TAG="";''' + entries + '}')
+    public class BackKeyService {static String TAG="";''' + display + entries + '}')
     put('Check', '''import android.content.Context; import com.aion.assistant.backkey.*;
     public class Check {
         public static void main(String[] args) throws Exception {
@@ -76,6 +77,23 @@ with TemporaryDirectory() as d:
             assert !BackKeyPrefs.isEnabled(blocked) && BackKeyPrefs.isBallHidden(blocked);
             System.out.println("PASS backkey: auto skips pending start; stop wins after rejection");
             assert !BackKeyService.start(null);
+            int[] updates={0}; Runnable observer=()->updates[0]++;
+            BackKeyService.observeDisplay(observer,true);
+            Context auto=new Context();auto.mode=1;
+            BackKeyService.startIfEnabled(auto);
+            assert auto.calls==0 && !BackKeyService.displayFailed();
+            BackKeyPrefs.setEnabled(auto,true); BackKeyPrefs.setBallHidden(auto,true);
+            BackKeyService.startIfEnabled(auto);
+            assert auto.calls==1 && !BackKeyService.displayFailed();
+            BackKeyPrefs.setBallHidden(auto,false);
+            BackKeyService.startIfEnabled(auto);
+            assert auto.calls==2 && BackKeyService.displayFailed() && updates[0]==1;
+            auto.mode=2; BackKeyService.startIfEnabled(auto);
+            assert auto.calls==3 && BackKeyService.displayFailed() && updates[0]==1;
+            auto.mode=0; BackKeyService.startIfEnabled(auto);
+            assert auto.calls==4 && BackKeyService.displayFailed() && updates[0]==1;
+            BackKeyService.observeDisplay(observer,false);
+            System.out.println("PASS auto rejection: off, hidden, retry until attached");
             for(boolean enabled:new boolean[]{false,true}) for(boolean hidden:new boolean[]{false,true}){
                 for(int mode=0; mode<3; mode++){
                     Context c=new Context(); c.mode=mode;
