@@ -295,7 +295,7 @@ public class BackKeyService extends Service {
             Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_menu_revert)
                     .setContentTitle("悬浮返回键")
-                    .setContentText("悬浮按钮已显示，点击按钮返回上一级")
+                    .setContentText("长按悬浮球设置，隐藏后到系统控制恢复")
                     .setOngoing(true)
                     .setCategory(Notification.CATEGORY_SERVICE);
             if (contentIntent != null) {
@@ -307,7 +307,7 @@ public class BackKeyService extends Service {
         Notification.Builder builder = new Notification.Builder(this)
                 .setSmallIcon(android.R.drawable.ic_menu_revert)
                 .setContentTitle("悬浮返回键")
-                .setContentText("悬浮按钮已显示，点击按钮返回上一级")
+                .setContentText("长按悬浮球设置，隐藏后到系统控制恢复")
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_SERVICE);
         if (contentIntent != null) {
@@ -362,7 +362,7 @@ public class BackKeyService extends Service {
             mainHandler.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (destroyed) {
+                    if (destroyed || !BackKeyPrefs.isEnabled(BackKeyService.this)) {
                         return;
                     }
                     Toast.makeText(getApplicationContext(),
@@ -463,7 +463,7 @@ public class BackKeyService extends Service {
 
     /** 主线程：创建 LayoutParams + 按钮 View 并 addView 到 WindowManager */
     private void addFloatingButton() {
-        if (viewAdded || floatingView != null || windowManager == null) {
+        if (destroyed || !BackKeyPrefs.isEnabled(this) || viewAdded || floatingView != null || windowManager == null) {
             return;
         }
         // 「隐藏悬浮球」开关：隐藏时不把视图加回去（重新打开由菜单或主界面开关触发）
@@ -676,7 +676,8 @@ public class BackKeyService extends Service {
         try {
             pulseAnimator = ValueAnimator.ofFloat(1.0f, 1.06f);
             pulseAnimator.setDuration(1200L);
-            pulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            // 仅显示时呼吸一个来回；常驻时不再无限触发绘制和无障碍事件。
+            pulseAnimator.setRepeatCount(1);
             pulseAnimator.setRepeatMode(ValueAnimator.REVERSE);
             pulseAnimator.addUpdateListener(animation -> {
                 if (floatingView == null) {
@@ -828,12 +829,12 @@ public class BackKeyService extends Service {
 
     /**
      * 点击行为选「关闭悬浮球」时调用：移除视图并写隐藏开关，
-     * 但保留主开关（backkey_enabled），这样从主界面重新开启或下次开机能恢复。
+     * 但保留主开关（backkey_enabled），从主界面主动恢复，开机仍尊重隐藏状态。
      */
     private void hideBallAndStop() {
         BackKeyPrefs.setBallHidden(this, true);
         removeFloatingButton();
-        Toast.makeText(getApplicationContext(), "悬浮球已隐藏，去功能设置里点「显示悬浮球」可恢复", Toast.LENGTH_LONG).show();
+        Toast.makeText(getApplicationContext(), "悬浮球已隐藏，到系统控制点「悬浮返回键」卡片恢复", Toast.LENGTH_LONG).show();
         Log.i(TAG, "ball hidden by click action");
     }
 

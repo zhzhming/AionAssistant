@@ -1998,6 +1998,47 @@ public class MainActivity extends ImmersiveBaseActivity {
         return row;
     }
 
+    /** 隐藏不等于关闭。整行恢复显示，右侧主开关仍可直接停用服务。 */
+    private LinearLayout backKeyRow(List<Feature> sys) {
+        final String title = "悬浮返回键";
+        TextView value = swText("读取中…", 17, gxSub(), false);
+        final boolean[] hidden = {false};
+        View pill = buildPill(swFeature(sys, title), SW_ORANGE, (state, busy) ->
+                value.setText(busy ? "处理中…" : state == ToggleState.ON ?
+                        (hidden[0] ? "已隐藏 · 点此恢复" : "已开启") :
+                        state == ToggleState.OFF ? "已关闭" : "无法读取"));
+        LinearLayout row = swGroupRowBase(R.drawable.ic_back, SW_ORANGE, title,
+                "屏幕边缘悬浮返回按钮", value, pill, null);
+        addRipple(row);
+        Runnable sync = () -> {
+            hidden[0] = BackKeyPrefs.isEnabled(this) && BackKeyPrefs.isBallHidden(this);
+            row.setContentDescription(hidden[0] ? title + "，已隐藏，点卡片恢复，点开关关闭"
+                    : title + "，点卡片或开关切换");
+            ((Runnable) pill.getTag()).run();
+        };
+        row.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            private final SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
+                if (row.isAttachedToWindow() && BackKeyPrefs.isVisibilityKey(key)) sync.run();
+            };
+            @Override public void onViewAttachedToWindow(View view) {
+                BackKeyPrefs.observe(view.getContext(), listener, true);
+                sync.run();
+            }
+            @Override public void onViewDetachedFromWindow(View view) {
+                BackKeyPrefs.observe(view.getContext(), listener, false);
+            }
+        });
+        row.setOnClickListener(v -> {
+            if (!pill.isEnabled()) return;
+            if (BackKeyPrefs.isEnabled(this) && BackKeyPrefs.isBallHidden(this)) {
+                BackKeyService.start(this);
+            } else {
+                pill.performClick();
+            }
+        });
+        return row;
+    }
+
     private LinearLayout swInsetRow(int iconRes, int color, String title, String desc, View trailing) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -2131,10 +2172,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                 (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启 · 端口 " + adbPortText()
                         : state == ToggleState.OFF ? "已关闭 · 端口 " + adbPortText() : "无法读取"));
         card.addView(swDivider(84));
-        card.addView(swSwitchRow(swFeature(sys, "悬浮返回键"), R.drawable.ic_back, SW_ORANGE, "悬浮返回键",
-                "屏幕边缘悬浮返回按钮",
-                (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启"
-                        : state == ToggleState.OFF ? "已关闭" : "无法读取"));
+        card.addView(backKeyRow(sys));
         card.addView(swDivider(84));
         card.addView(swEntryRow(R.drawable.ic_perms, SW_INDIGO, "权限与自启",
                 "管理应用权限与开机自启动", "前往设置", () -> {
@@ -2513,10 +2551,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                 (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启 · 端口 " + adbPortText()
                         : state == ToggleState.OFF ? "已关闭 · 端口 " + adbPortText() : "无法读取"));
         swCard.addView(swDivider(84));
-        swCard.addView(swSwitchRow(swFeature(sys, "悬浮返回键"), R.drawable.ic_back, SW_ORANGE, "悬浮返回键",
-                "屏幕边缘悬浮返回按钮",
-                (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启"
-                        : state == ToggleState.OFF ? "已关闭" : "无法读取"));
+        swCard.addView(backKeyRow(sys));
         swCard.addView(swDivider(84));
         swCard.addView(swSwitchRow(swFeature(sys, "日行灯"), R.drawable.ic_drl, SW_ORANGE, "日行灯",
                 "仅部分车型支持",

@@ -179,6 +179,18 @@ public final class BackKeyPrefs {
         }
     }
 
+    /** 仅在返回键卡片挂载时监听，长按菜单隐藏不会触发 Activity.onResume。 */
+    public static void observe(Context context, SharedPreferences.OnSharedPreferenceChangeListener listener,
+                               boolean attached) {
+        SharedPreferences prefs = getPrefs(context);
+        if (attached) prefs.registerOnSharedPreferenceChangeListener(listener);
+        else prefs.unregisterOnSharedPreferenceChangeListener(listener);
+    }
+
+    public static boolean isVisibilityKey(String key) {
+        return key == null || KEY_ENABLED.equals(key) || KEY_FLOAT_BALL_HIDDEN.equals(key);
+    }
+
     private static SharedPreferences getPrefs(Context context) {
         return context.getApplicationContext()
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
