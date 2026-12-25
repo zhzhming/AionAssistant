@@ -2,20 +2,21 @@
 
 ## 环境
 
-- Android SDK：`/opt/android-sdk`（VPS 上）
-  - platform：`android-28`
-  - build-tools：`30.0.3`
+- Android SDK：由 `ANDROID_HOME` 指向本机 SDK 目录
+  - platform：`android-31`（与项目 `compileSdk` 一致）
+  - build-tools：`30.0.3`（与发布 CI 安装的版本一致）
 - JDK：17
--  Gradle Wrapper：项目自带 `./gradlew`
+- Gradle Wrapper：项目自带 `./gradlew`（7.6.4）
 
 ## 编译
 
+从仓库根目录运行：
+
 ```bash
-cd /var/minis/workspace/AionAssistant
-./gradlew assembleRelease
+./gradlew --no-daemon assembleRelease lintRelease
 ```
 
-产物位于 `app/build/outputs/apk/release/`。
+未签名产物：`app/build/outputs/apk/release/app-release-unsigned.apk`。
 
 ## 签名（platform 签名 system app）
 
@@ -27,11 +28,13 @@ cd /var/minis/workspace/AionAssistant
 apksigner sign \
   --key platform.pk8 \
   --cert platform.x509.pem \
-  --v1 true --v2 true --v3 false \
-  app-release-unsigned.apk
+  --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled false \
+  --out app-release-signed.apk \
+  app/build/outputs/apk/release/app-release-unsigned.apk
+apksigner verify --verbose --print-certs app-release-signed.apk
 ```
 
-说明：platform testkey 为 `md5WithRSA`，不兼容 v3 签名方案，故 `--v3 false`。
+v1/v2 开启、v3 关闭，与发布 CI 一致。签名必须匹配目标 ROM，未签名产物不得安装到车机。
 
 ## 安装到车机
 

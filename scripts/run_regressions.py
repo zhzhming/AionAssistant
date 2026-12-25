@@ -14,6 +14,7 @@ def call(name,args,timeout=180):
     rows.append({'suite':name,'exit':p.returncode,'evidence_layer':'host-JVM / framework stubs or loopback sockets; NOT Android/system/car'})
     if p.returncode: raise RuntimeError(name+' FAILED')
 try:
+    call('daynight',[sys.executable,str(TESTS/'daynight/run.py')])
     call('network',['sh',str(TESTS/'network/run.sh'),str(ROOT),'strict','16'],240)
     with tempfile.TemporaryDirectory(prefix='aion-fs-life-') as tmp:
         tmp=Path(tmp);src=tmp/'src';shutil.copytree(TESTS/'fileshare/src',src)
