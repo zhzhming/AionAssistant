@@ -124,7 +124,7 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
                 .setPositiveButton("确定清理", (dialog, which) -> {
                     final android.content.Context app=getApplicationContext();
                     if (!mRuns.submit("cleanup",()->TaskManager.cleanPackagesReport(app,selected,true),null))
-                        Toast.makeText(this,"应用级作业忙或状态 UNKNOWN，未提交清理",Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this,"有任务尚未结束或状态不明，本次未清理",Toast.LENGTH_SHORT).show();
                     renderCleanup();
                 })
                 .show();

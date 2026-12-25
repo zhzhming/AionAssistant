@@ -300,8 +300,8 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
     /** 详情页顶部那句白话说明：这个 App 是干嘛的 + 开关怎么用 + 每行写了什么 */
     private void setDetailIntro(PermController.AppPerms app) {
         tvDetailIntro.setText("「" + app.getDisplayName() + "」是" + app.explain + "。"
-                + "下面就是它的权限清单：开关打开 = 允许它用，关闭 = 禁止它用，点一下马上生效，不用重启。"
-                + "每项下面都写了「这是干嘛的、禁了会怎样」。");
+                + "开启即允许，关闭即禁止。"
+                + "请先查看各项权限的用途和影响。");
     }
 
     /** 应用信息卡右侧的 系统 / 用户 / 关键 标记 */
@@ -324,9 +324,9 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         currentRows.clear();
 
         // ---- 分组 1：运行时危险权限 ----
-        addSectionHeader("① 危险权限（相机、麦克风、定位这类，打开=允许，关闭=禁止）");
+        addSectionHeader("① 危险权限");
         if (app.runtime.isEmpty()) {
-            addHintRow("这个 App 没有申请危险权限（相机、麦克风、定位这类）。");
+            addHintRow("未申请危险权限。");
         } else {
             for (int i = 0; i < app.runtime.size(); i++) {
                 addPermRow(app.runtime.get(i), app);
@@ -334,9 +334,9 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         }
 
         // ---- 分组 2：AppOps 特殊权限 ----
-        addSectionHeader("② 特殊权限（悬浮窗 / 修改系统设置 / 安装未知来源，打开=允许，关闭=禁止）");
+        addSectionHeader("② 特殊权限");
         if (app.ops.isEmpty()) {
-            addHintRow("这个 App 没有申请特殊权限（悬浮窗、修改系统设置、安装未知来源）。");
+            addHintRow("未申请特殊权限。");
         } else {
             for (int i = 0; i < app.ops.size(); i++) {
                 addPermRow(app.ops.get(i), app);
@@ -344,8 +344,8 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         }
 
         if (app.critical) {
-            addHintRow("🔒 关键系统应用，开关已锁定：它管着桌面 / 系统设置 / 电话这类核心功能，"
-                    + "权限被乱改可能让车机出错甚至打不开，所以这里一律不让改。");
+            addHintRow("🔒 关键应用权限已锁定，"
+                    + "修改可能导致车机异常或无法启动。");
         }
 
         // 空态提示

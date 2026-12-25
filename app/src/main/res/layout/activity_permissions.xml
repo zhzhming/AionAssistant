@@ -131,7 +131,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:lineSpacingExtra="2dp"
-            android:text="· 给每个 App 单独开关它的「危险权限」（相机、麦克风、定位…）和「特殊权限」（悬浮窗、修改系统设置、安装未知来源）。\n· 开关打开 = 允许，关闭 = 禁止，点一下立即生效，不用重启。\n· 列表里「危险权限 2 项 · 已允许 0」= 这个 App 申请了 2 项危险权限，现在只允许了 0 项。\n· 标「关键」的是桌面、系统设置、输入法等核心系统应用，已锁定不让改，免得把车机弄坏。"
+            android:text="按应用管理相机、麦克风、定位等危险权限，以及悬浮窗、修改系统设置、安装未知来源应用等特殊权限。\n列表显示申请和已允许的数量。桌面、系统设置、输入法等关键应用已锁定，不能修改。"
             android:textColor="@color/ios_subtext"
             android:textSize="15sp" />
     </LinearLayout>
@@ -250,7 +250,7 @@
             android:lineSpacingExtra="2dp"
             android:paddingStart="4dp"
             android:paddingEnd="4dp"
-            android:text="下面就是它的权限清单：开关打开 = 允许它用，关闭 = 禁止它用，点一下马上生效。每项下面都写了「这是干嘛的、禁了会怎样」。"
+            android:text="开启即允许，关闭即禁止。请先查看各项权限的用途和影响。"
             android:textColor="@color/ios_subtext"
             android:textSize="15sp" />
 

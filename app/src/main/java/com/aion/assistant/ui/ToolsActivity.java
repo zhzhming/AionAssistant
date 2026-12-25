@@ -178,7 +178,7 @@ public class ToolsActivity extends ImmersiveBaseActivity {
                         Toast.LENGTH_SHORT).show();
             } else {
                 Toast.makeText(this, DisplayController.settingsFailureMessage(this,
-                        "设置失败（缺少 WRITE_SECURE_SETTINGS 权限？）"), Toast.LENGTH_LONG).show();
+                        "设置失败，请检查系统安全设置权限"), Toast.LENGTH_LONG).show();
             }
             // 读回真实值，避免「看着改了其实没改」
             refreshAnimationScales();

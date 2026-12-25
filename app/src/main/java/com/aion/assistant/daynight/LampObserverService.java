@@ -225,7 +225,8 @@ public class LampObserverService extends Service {
                     + " amapAppeared=" + amapAppeared);
             lastNight = current;
             lastSentAt = now;
-            DayNightController.applyBySystem(this);
+            // 判定、去重和发送使用同一次采样；避免切换瞬间二次读取导致记录与发送不一致。
+            DayNightController.sendDayNightMode(this, DayNightController.modeForSystemNight(current == 1));
         }
         scheduleNextPoll();
     }

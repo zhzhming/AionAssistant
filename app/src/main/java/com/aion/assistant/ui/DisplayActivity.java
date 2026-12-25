@@ -187,16 +187,16 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         tvGlobalImmersiveState.setTextColor(color(globalOn ? R.color.ios_green : R.color.ios_subtext));
 
         final String policy = DisplayController.readPolicyControl(this);
-        tvPolicyValue.setText("系统 policy_control：" + DisplayController.describePolicyControl(policy)
+        tvPolicyValue.setText("系统栏设置：" + DisplayController.describePolicyControl(policy)
                 + (globalOn ? "（全局沉浸生效中，助手自身已排除）"
                     : DisplayController.containsImmersiveFull(policy)
                     ? "（历史遗留，点全部关闭会自动清理）" : ""));
 
         final String backup = DisplayController.readPolicyBackup(this);
         if (backup == null) {
-            tvPolicyBackup.setText("policy_control 原值备份：尚未备份（首次开启全局沉浸时自动备份）");
+            tvPolicyBackup.setText("系统栏设置原值备份：尚未备份（首次开启全局沉浸时自动备份）");
         } else {
-            tvPolicyBackup.setText("policy_control 原值备份："
+            tvPolicyBackup.setText("系统栏设置原值备份："
                     + DisplayController.describePolicyControl(backup));
         }
 
@@ -273,7 +273,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
                     return;
                 }
                 if (!DisplayController.isAppImmersiveEnabled(this)) {
-                    toastLong("沉浸写入未生效！app_immersive_enabled 未写入");
+                    toastLong("沉浸写入未生效！请检查系统设置权限");
                 } else {
                     applyImmersiveFullscreen();
                     toast("已开启本 App 沉浸（只在本助手内全屏，退出自动恢复）");
@@ -291,7 +291,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("开启全局沉浸？")
-                .setMessage("所有 App 都将隐藏状态栏和导航栏（本助手除外，开关够得着）。\n\n"
+                .setMessage("所有 App 都将隐藏状态栏和导航栏（本助手除外）。\n\n"
                         + "⚠️ 风险：车机底栏（主页/空调）可能一并被隐藏，上滑未必呼得出。\n"
                         + "回不来时：长按悬浮球选「关闭全局沉浸」，或回本页点「全部关闭并恢复」。")
                 .setNegativeButton("取消", null)
@@ -307,7 +307,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
                 return;
             }
             if (!DisplayController.isGlobalImmersiveEnabled(this)) {
-                toastLong("全局沉浸未生效！policy_control="
+                toastLong("全局沉浸未生效！系统栏设置="
                         + DisplayController.describePolicyControl(
                                 DisplayController.readPolicyControl(this)));
                 refreshImmersive();
@@ -318,7 +318,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
             // 延迟复核：厂商可能晚一步回写 policy_control
             handler.postDelayed(() -> {
                 if (!DisplayController.isGlobalImmersiveEnabled(this)) {
-                    toastLong("全局沉浸已被系统覆盖：policy_control="
+                    toastLong("全局沉浸已被系统覆盖：系统栏设置="
                             + DisplayController.describePolicyControl(
                                     DisplayController.readPolicyControl(this)));
                 }
@@ -332,7 +332,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
             if (!success) {
                 toastSettingsFailure("关闭全局沉浸失败（权限不足？）");
             } else if (DisplayController.isGlobalImmersiveEnabled(this)) {
-                toastLong("关闭全局沉浸未生效！policy_control="
+                toastLong("关闭全局沉浸未生效！系统栏设置="
                         + DisplayController.describePolicyControl(
                                 DisplayController.readPolicyControl(this)));
             } else {

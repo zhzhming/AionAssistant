@@ -56,7 +56,7 @@
         android:layout_marginTop="16dp"
         android:background="@drawable/bg_card"
         android:padding="16dp"
-        android:text="这里列出正在后台运行的 App。一键清理能释放内存、让车机更流畅；车机自带的核心服务（语音/导航/桌面/蓝牙等）已自动保护，不会被清掉。"
+        android:text="清理会强制停止选中的应用。语音、导航、桌面、蓝牙等核心服务已保护。"
         android:textColor="@color/ios_subtext"
         android:textSize="16sp" />
 

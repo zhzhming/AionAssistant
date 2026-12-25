@@ -105,7 +105,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="本 App 沉浸：助手页面内从底边快速上滑可临时显示上下系统栏，约 2 秒后恢复；退出自动恢复。全局沉浸：所有 App 都隐藏系统栏（助手自身除外）。其他 App 的边缘手势由车机系统决定。"
+                android:text="本 App 沉浸：底边快速上滑可显示系统栏约 2 秒，退出助手后恢复。全局沉浸：隐藏其他应用的系统栏，手势支持因车机而异。"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
@@ -176,7 +176,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:lineSpacingExtra="3dp"
-                android:text="系统 policy_control：读取中…"
+                android:text="系统栏设置：读取中…"
                 android:textColor="@color/ios_text"
                 android:textSize="17sp" />
 
@@ -187,7 +187,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="3dp"
-                android:text="历史 policy_control 原值备份：读取中…"
+                android:text="原设置备份：读取中…"
                 android:textColor="@color/ios_subtext"
                 android:textSize="16sp" />
 

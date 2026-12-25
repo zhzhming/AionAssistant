@@ -159,7 +159,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="写入系统全局倍率，立即生效（需要 WRITE_SECURE_SETTINGS）"
+                android:text="调整后全车机生效，需系统安全设置权限"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
@@ -175,7 +175,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="窗口动画（window_animation_scale）"
+                    android:text="窗口动画"
                     android:textColor="@color/ios_subtext"
                     android:textSize="16sp" />
 
@@ -201,7 +201,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="过渡动画（transition_animation_scale）"
+                    android:text="过渡动画"
                     android:textColor="@color/ios_subtext"
                     android:textSize="16sp" />
 
@@ -227,7 +227,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="动画时长（animator_duration_scale）"
+                    android:text="动画时长"
                     android:textColor="@color/ios_subtext"
                     android:textSize="16sp" />
 

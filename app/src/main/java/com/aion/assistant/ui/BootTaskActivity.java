@@ -169,9 +169,9 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
     /** 列表为空时的占位提示。 */
     private View buildEmptyView() {
         TextView tv = new TextView(this);
-        tv.setText("还没有开机任务\n\n点下面「添加任务」新建一条，比如：\n"
-                + "· 保持屏幕常亮：svc power stayon true\n"
-                + "· 打开 ADB：setprop persist.adb.tcp.port 5555");
+        tv.setText("暂无开机任务。点击「添加任务」新建。\n"
+                + "命令可能影响车机运行，"
+                + "请仅添加可信命令。");
         tv.setTextColor(getColorCompat(R.color.ios_subtext));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         tv.setLineSpacing(dp(4), 1f);
@@ -301,7 +301,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
 
         container.addView(buildDialogLabel("名称"));
         container.addView(etName);
-        container.addView(buildDialogLabel("命令（由 /system/bin/sh -c 执行，多条命令可用 ; 或 && 连接）"));
+        container.addView(buildDialogLabel("Shell 命令（多条用 ; 或 && 连接）"));
         container.addView(etCommand);
 
         AlertDialog.Builder builder = appCompatImmersiveBuilder()
@@ -389,7 +389,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         TaskRunManager.Snapshot running=mRuns.snapshot("batch");
         if (running!=null && running.active) { mRuns.cancel(running.runId); renderRun(); return; }
         if (mRuns.isBusy()) {
-            Toast.makeText(this, "作业运行中、恢复中或状态 UNKNOWN，未启动新批次", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "作业运行中、恢复中或状态未知，未启动新批次", Toast.LENGTH_SHORT).show();
             return;
         }
         final List<BootTask> tasks = mStore.getEnabledTasks();
@@ -403,7 +403,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
             String log=BootTaskExecutor.executeTasks(tasks,"手动立即执行",BootTaskExecutor.BOOT_TASK_TIMEOUT_MS);
             store.saveLastRunLog(log);
             return log;
-        }, null)) Toast.makeText(this,"已有应用级作业，本次未启动",Toast.LENGTH_SHORT).show();
+        }, null)) Toast.makeText(this,"已有任务，本次未启动",Toast.LENGTH_SHORT).show();
         renderRun();
     }
 
@@ -417,7 +417,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
         boolean own=job!=null && job.active;
         mBtnRunNow.setEnabled(own || !mRuns.isBusy());
         String text=own ? ("CANCEL_REQUESTED".equals(job.state)?"正在取消…":"取消本批次")
-                : mRuns.isQuarantined()?"状态 UNKNOWN":mRuns.isBusy()?"其他作业/恢复中…":"立即执行";
+                : mRuns.isQuarantined()?"状态未知":mRuns.isBusy()?"其他作业/恢复中…":"立即执行";
         if (!text.contentEquals(mBtnRunNow.getText())) mBtnRunNow.setText(text);
         if (job!=null && !job.active && !job.runId.equals(mRenderedRunId)) {
             mRenderedRunId=job.runId; refreshLastRun();

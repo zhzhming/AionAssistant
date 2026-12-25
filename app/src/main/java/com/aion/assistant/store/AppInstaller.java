@@ -75,9 +75,9 @@ public class AppInstaller {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !appContext.getPackageManager().canRequestPackageInstalls()) {
             postFailure(callback, app,
-                    "未被授予安装权限：本应用需 platform 签名并具备 INSTALL_PACKAGES 权限"
-                            + "（manifest 需声明 REQUEST_INSTALL_PACKAGES）；"
-                            + "非平台签名环境可在系统设置中允许本应用安装未知来源应用");
+                    "缺少安装权限。"
+                            + "请在系统设置中允许助手安装未知来源应用，"
+                            + "如无此选项，请联系车机服务方。");
             return;
         }
 

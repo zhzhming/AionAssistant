@@ -98,10 +98,10 @@ public final class DrlController {
     private static final long WRITE_SETTLE_MS = 150L;
 
     // ---- 给界面直接用的白话文案 ----
-    public static final String MSG_CONNECTED = "已连接车机服务（svcarinfo）";
-    public static final String MSG_UNSUPPORTED = "未连接：车机没有 svcarinfo 服务（车型不支持或服务未启动）";
-    public static final String MSG_NOT_CONNECTED = "未连接：车机 svcarinfo 服务还没连上（车型不支持或服务未启动）";
-    public static final String MSG_BIND_TIMEOUT = "未连接：绑定车机服务超时（车型不支持或服务未启动）";
+    public static final String MSG_CONNECTED = "已连接车机服务";
+    public static final String MSG_UNSUPPORTED = "未找到日行灯服务，请确认车型是否支持。";
+    public static final String MSG_NOT_CONNECTED = "尚未连接日行灯服务，请稍后重试。";
+    public static final String MSG_BIND_TIMEOUT = "连接日行灯服务超时，请稍后重试。";
     public static final String MSG_READ_FAILED = "读取日行灯状态失败（车机没有回传数据）";
 
     // =====================================================================
@@ -346,7 +346,7 @@ public final class DrlController {
             // 个别车型给 svcarinfo 加了调用方限制
             Log.w(TAG, "bindService SecurityException: " + e);
             started = false;
-            failMessage = "未连接：没有权限绑定车机 svcarinfo 服务";
+            failMessage = "未连接：没有权限连接车机服务";
         } catch (Throwable t) {
             Log.w(TAG, "bindService failed: " + t);
             started = false;
@@ -463,7 +463,7 @@ public final class DrlController {
                     // flag = 1（FLAG_ONEWAY）：单向调用，reply 传 null
                     sent = b.transact(TRANSACT_SET_VALUES, data, null, FLAG_ONEWAY);
                     if (!sent) {
-                        error = "车机拒绝了" + actionText + "指令（transact 返回 false）";
+                        error = "车机拒绝了" + actionText + "指令";
                     }
                 } catch (RemoteException e) {
                     Log.w(TAG, "setDrl RemoteException: " + e);
@@ -496,7 +496,7 @@ public final class DrlController {
                     // 写指令发出去了，但状态读不回来：如实说，别假装成功
                     message = "已发送「" + actionText + "日行灯」指令，但状态读不回来，请看一眼车灯确认";
                 } else if (actual == (on ? STATE_ON : STATE_OFF)) {
-                    message = "已" + actionText + "日行灯（读回校验：" + describeState(actual) + "）";
+                    message = "已" + actionText + "日行灯（车机确认：" + describeState(actual) + "）";
                 } else {
                     message = "已发送「" + actionText + "日行灯」指令，但读回状态仍是「"
                             + describeState(actual) + "」（该车型可能不支持）";

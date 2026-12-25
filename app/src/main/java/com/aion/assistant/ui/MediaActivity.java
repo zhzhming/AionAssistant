@@ -262,23 +262,23 @@ public class MediaActivity extends ImmersiveBaseActivity {
             case MediaMonitor.PlaybackResult.STATE_NO_SESSION:
                 // 读到了（有权限），但确实没有任何 App 在提供媒体会话
                 showEmpty("暂无播放\n\n"
-                        + "当前没有任何 App 提供媒体会话。\n"
-                        + "打开音乐 App 播放一首歌，再回来点「刷新」。");
+                        + "尚未收到播放信息。\n"
+                        + "请先播放音乐，再点「刷新」。");
                 break;
 
             case MediaMonitor.PlaybackResult.STATE_NO_METADATA:
                 // 有会话，但对方没填歌曲信息（常见于非播放器的会话）
-                showEmpty("读到 " + result.getSessionCount() + " 个媒体会话，但都拿不到歌曲信息\n\n"
-                        + "这些会话没有提供 MediaMetadata（歌曲名 / 歌手 / 专辑）。\n"
-                        + "可能是该 App 没做适配，或者它只是占了个会话、并不真的在放歌。");
+                showEmpty("检测到 " + result.getSessionCount() + " 个播放来源，暂无歌曲信息\n\n"
+                        + "播放器未提供歌名、歌手或专辑信息。"
+                        + "请确认正在播放，或换用其他播放器。");
                 break;
 
             case MediaMonitor.PlaybackResult.STATE_UNAVAILABLE:
             default:
                 // 无权限 / 被系统拒绝 / 读取异常 —— 和「没有会话」是两码事，文案分开
-                showEmpty("读取失败：系统拒绝了 MediaSession 读取\n\n"
-                        + "明明已授权却还是读不到时，多半是通知使用权还没生效：\n"
-                        + "点下方「去授权通知使用权」确认开关是打开的，返回本页重试。");
+                showEmpty("系统拒绝读取播放信息。\n"
+                        + "通知使用权可能尚未生效。"
+                        + "请确认已开启「通知使用权」，返回本页重试。");
                 break;
         }
     }

@@ -64,7 +64,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:text="开机后自动执行「已启用」的 Shell 命令（由 /system/bin/sh -c 执行），同一次开机只执行一轮。点任务可编辑或删除。"
+        android:text="每次开机自动执行一轮已启用的命令。点任务可编辑或删除。请只添加可信命令。"
         android:textColor="@color/ios_subtext"
         android:textSize="15sp" />
 

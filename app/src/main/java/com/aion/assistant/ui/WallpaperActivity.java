@@ -207,7 +207,7 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
     private void doEnable() {
         WallpaperPrefs.setEnabled(this, true);
         boolean ok = WallpaperController.attachSelf(this);
-        toast(ok ? "已接管壁纸（桌面车模模式可见）" : "接管失败：系统拒绝设置壁纸组件");
+        toast(ok ? "已启用壁纸（桌面车模模式可见）" : "系统不允许更换壁纸");
         refreshAll();
     }
 
@@ -251,7 +251,7 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
         updatingUi = false;
 
         tvState.setText("当前：" + (enabled
-                ? (WallpaperController.isOurWallpaper(this) ? "已接管（壁纸服务运行中）" : "已开启，等待系统 bind")
+                ? (WallpaperController.isOurWallpaper(this) ? "已生效" : "已开启，等待系统应用壁纸")
                 : "未启用（原壁纸保留）"));
         tvState.setTextColor(getResources().getColor(enabled
                 ? R.color.ios_green : R.color.ios_subtext));
@@ -283,7 +283,7 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
         float fx = draftFx;
         float fy = draftFy;
         float zoom = draftZoom;
-        tvCropValues.setText(String.format(Locale.US, "fx=%.2f fy=%.2f zoom=%.2f×", fx, fy, zoom));
+        tvCropValues.setText(String.format(Locale.US, "水平 %.2f　垂直 %.2f　缩放 %.2f×", fx, fy, zoom));
         applyPreviewMatrix();
     }
 

@@ -106,7 +106,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="开启后同一网络的设备可用浏览器访问共享目录"
+                        android:text="仅在可信网络开启。共享内容未经加密，请妥善保管 PIN。"
                         android:textColor="@color/ios_subtext"
                         android:textSize="15sp" />
                 </LinearLayout>

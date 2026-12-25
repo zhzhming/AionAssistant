@@ -47,9 +47,9 @@ public class ShellActivity extends ImmersiveBaseActivity {
     /** 终端启动时的欢迎语 */
     private static final String WELCOME =
             "Aion Assistant · Shell 终端\n"
-                    + "命令由 /system/bin/sh -c 执行，stdout 与 stderr 合并显示。\n"
-                    + "默认命令 id 可查看本 App 的运行身份（platform 签名时为 uid=1000 system）。\n"
-                    + "注意：不支持交互式命令（vi、top 这类需要终端的程序），top 请写 top -n 1。\n\n";
+                    + "命令可能影响车机运行，请仅执行可信命令。\n"
+                    + "默认命令 id 可查看当前运行身份。\n"
+                    + "不支持交互式命令，查看进程请用 top -n 1。\n\n";
 
     private EditText mEtCommand;
     private Button mBtnRun;
@@ -162,7 +162,7 @@ public class ShellActivity extends ImmersiveBaseActivity {
         TaskRunManager.Snapshot running = mRuns.snapshot("shell");
         if (running != null && running.active) { mRuns.cancel(running.runId); renderRun(); return; }
         if (mRuns.isBusy()) {
-            Toast.makeText(this, "作业运行中、恢复中或状态 UNKNOWN，未启动新命令", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "作业运行中、恢复中或状态未知，未启动新命令", Toast.LENGTH_SHORT).show();
             return;
         }
         final String command = mEtCommand.getText().toString().trim();
@@ -175,7 +175,7 @@ public class ShellActivity extends ImmersiveBaseActivity {
         hideKeyboard();
         if (!mRuns.submit("shell", () -> BootTaskExecutor.execResult(
                 command, BootTaskExecutor.DEFAULT_TIMEOUT_MS).toDisplayText(), null))
-            Toast.makeText(this, "已有应用级作业，本次未启动", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "已有任务，本次未启动", Toast.LENGTH_SHORT).show();
         renderRun();
     }
 
@@ -190,7 +190,7 @@ public class ShellActivity extends ImmersiveBaseActivity {
         boolean own=job!=null && job.active;
         mBtnRun.setEnabled(own || !mRuns.isBusy());
         String label=own ? ("CANCEL_REQUESTED".equals(job.state) ? "正在取消…" : "取消执行")
-                : mRuns.isQuarantined() ? "状态 UNKNOWN" : mRuns.isBusy() ? "其他作业/恢复中…" : "执行";
+                : mRuns.isQuarantined() ? "状态未知" : mRuns.isBusy() ? "其他作业/恢复中…" : "执行";
         if (!label.contentEquals(mBtnRun.getText())) mBtnRun.setText(label);
         if (job!=null && !job.active && !job.runId.equals(mRenderedRunId)) {
             mRenderedRunId=job.runId;

@@ -155,7 +155,7 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
         rotatePinButton.setOnClickListener(v -> {
             boolean changed = FileShareService.rotatePin();
             refresh();
-            toast(changed ? "PIN 已更换" : "服务尚未监听，无法更换 PIN");
+            toast(changed ? "PIN 已更换" : "服务尚未启动，无法更换 PIN");
         });
 
         bindPermission(swBrowse, PERM_BROWSE);

@@ -220,8 +220,8 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         tvCount.setText("共 " + count + " 个应用");
 
         String subtitle = boot
-                ? "开机自启 · 关掉开关 = 开机/唤醒/校时时不再自己启动"
-                : "桌面图标 · 关掉开关 = 图标从桌面隐藏（不卸载）";
+                ? "关闭自启会强制停止应用"
+                : "隐藏图标不会卸载应用";
         if (modifiedCount > 0) {
             subtitle = subtitle + " · 已改动 " + modifiedCount + " 项";
         }
@@ -357,14 +357,14 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
 
         // ---- 开头：白话解释（用户看不懂术语，这里把话说透） ----
         if (boot) {
-            sb.append("【这是什么】 App 注册的「自启触发项」：车机开机、休眠唤醒解锁、")
-                    .append("校时或 App 升级后，系统都会挨个通知它们，对应的 App 于是自己跑起来。")
-                    .append("把它关掉，这些时机系统就不再通知它 → 这个 App 不会自动启动")
-                    .append("（你手动点开它照样能用；重新打开开关后若提示手动打开一次，照做即可恢复自启）。\n");
+            sb.append("开机、唤醒、校时或应用更新时，")
+                    .append("应用可自动启动。")
+                    .append("关闭后将强制停止应用，仍可手动打开。")
+                    .append("恢复自启后，请按提示打开一次。\n");
         } else {
-            sb.append("【这是什么】 这个 App 在桌面上的图标入口（有的 App 不止一个）。")
-                    .append("把它关掉，桌面就不显示这个图标了；App 并没有被卸载，")
-                    .append("其它 App 或系统服务照样能调用它。\n");
+            sb.append("应用可能有多个桌面图标。")
+                    .append("隐藏图标不会卸载应用，")
+                    .append("其他应用仍可调用它。\n");
         }
         sb.append('\n');
 
@@ -404,9 +404,9 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
 
         // ---- 结尾：开关怎么用 ----
         sb.append(boot
-                ? "【开关怎么用】 打开 = 允许这个 App 在开机/唤醒/校时时自动启动；关闭 = 禁止它自动启动"
-                        + "（能减轻开机卡顿、省点内存）。"
-                : "【开关怎么用】 打开 = 桌面重新显示图标；关闭 = 把图标从桌面藏起来（不卸载 App）。");
+                ? "关闭自启可能影响后台服务。"
+                        + "请按需设置。"
+                : "开启显示图标，关闭则隐藏。");
 
         appCompatImmersiveBuilder()
                 .setTitle(AutoStartManager.titleWithZhName(group.label, group.packageName)

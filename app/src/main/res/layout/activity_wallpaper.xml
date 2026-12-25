@@ -76,7 +76,7 @@
             android:layout_marginTop="14dp"
             android:background="@color/ios_orange"
             android:padding="12dp"
-            android:text="壁纸只在桌面车模模式显示；若当前是地图模式，请在桌面切到车模模式再看效果。"
+            android:text="壁纸仅在桌面「车模模式」显示，请从地图模式切换后查看。"
             android:textColor="@color/ios_card"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -115,7 +115,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="接管系统壁纸组件，开机自动恢复；关闭时还原原壁纸"
+                        android:text="开机自动启用，关闭后恢复原壁纸"
                         android:textColor="@color/ios_subtext"
                         android:textSize="15sp" />
                 </LinearLayout>
@@ -148,7 +148,7 @@
                 android:layout_marginTop="8dp"
                 android:background="@color/ios_orange"
                 android:padding="10dp"
-                android:text="注意：仅在桌面『车模模式』下可见；地图模式会被地图盖住。"
+                android:text="可分别设置日间和夜间壁纸。"
                 android:textColor="@color/ios_card"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -193,7 +193,7 @@
                     android:gravity="center"
                     android:lineSpacingExtra="6dp"
                     android:padding="24dp"
-                    android:text="还没选壁纸 → 点下方『设置日间壁纸』选一张\n（也可以选内置壁纸，直接就能用）\n壁纸只在桌面『车模模式』下可见，地图模式会被地图盖住"
+                    android:text="点击「设置日间壁纸」选择内置或本地图片。"
                     android:textColor="#FFFFFFFF"
                     android:textSize="17sp"
                     android:background="#99000000" />
@@ -249,7 +249,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="fx=0.50 fy=0.50 zoom=1.00×"
+                android:text="水平 0.50　垂直 0.50　缩放 1.00×"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
         </LinearLayout>
@@ -339,7 +339,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:lineSpacingExtra="4dp"
-            android:text="内置壁纸（6 张，代码生成无版权）置顶；本地壁纸递归扫描 /sdcard/Wallpapers、/sdcard/Pictures 与 /sdcard/Download（支持 jpg/jpeg/png/bmp/webp/mp4）。不需要文件管理器或图库。夜间判定：Settings.Secure ui_night_mode=2。"
+            android:text="壁纸随车机昼夜模式切换。可选内置壁纸，或将 JPG、JPEG、PNG、BMP、WebP、MP4 文件放入 /sdcard/ 下的 Wallpapers、Pictures 或 Download 文件夹。"
             android:textColor="@color/ios_subtext"
             android:textSize="14sp" />
     </LinearLayout>
