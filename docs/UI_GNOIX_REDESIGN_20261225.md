@@ -139,6 +139,11 @@ Gnoix 是手机竖屏、近距观看（15sp 正文）；车机是 1920×1080 @16
 - 构建：`build_release.py --execute --bump-version` → **v0.5.25 (75)**，lint 0 error / 317 warnings，HOST_REGRESSIONS_PASS；APK 3,298,238 B，SHA256 `df30a67083ad3831b55cf705b09e027d5d4df9eda86bb065f77e4c7aba573760`，证书 c8a2e9bc…。
 - 模拟器（Android 8.1 / 1920×1024）已验证：概览/系统控制浅色+深色、沉浸展开面板、状态迷你卡 tint、点击状态卡进壁纸页；其余 5 页沿用新材质/新分段（布局未重排）。
 - 未装车、未合 main、未打 tag。
+- **v0.5.26 (76) 第二批（09:55–10:50）**：主人 10:14 确认「全部按此修改；其它主题不要了只留这一版；昼夜模式支持首选和自动跟随车机」。
+  - 其余 5 页全部按 Gnoix 语言重排：应用管理（3 迷你统计卡 + AppRowCard 最近使用 + 管理分组卡）、媒体与壁纸（壁纸分组卡 + 媒体监听 + 昼夜模式行）、快捷操作（文件管理分组卡 + 展开面板 + 使用说明）、任务与终端（Bento 入口 + 常用命令等宽文本）、设置（外观/管理/关于分组卡）。
+  - 单一主题：`ThemeManager.getStyle()` 恒为 `STYLE_SIDEBAR`，旧主题选择弹窗删除；侧栏「主题」按钮改「昼夜」直接打开昼夜模式；`palette()` 改为 Gnoix 瓷白晨雾/深墨曜石（其它 Activity 的 recolor 同步换色）。
+  - 昼夜模式：`自动跟随车机` / `首选浅色` / `首选深色`（存储 0/1/2 不变，新增 `ThemeManager.saveNight`）；模拟器验证自动跟随时改系统 `ui_night_mode=2`，助手自动切深色。
+  - 构建 v0.5.26 (76)：lint 0 error / 318 warnings，HOST_REGRESSIONS_PASS；APK 3,298,238 B，SHA256 `af749a6b1813cfd85dc4ce807d084e9dc258293cf378d9fec70c5af958d5de07`。
 
 ---
 

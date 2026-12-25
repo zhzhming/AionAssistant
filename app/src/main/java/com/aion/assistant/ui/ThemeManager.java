@@ -133,7 +133,11 @@ public final class ThemeManager {
         return new int[]{0xFF7FB2E0, 0xFF3E6FA8};
     }
 
-    // [style][0=昼,1=夜]
+    // Gnoix 单一主题：瓷白晨雾（浅）/ 深墨曜石（深）
+    public static final Palette GNOIX_LIGHT = new Palette(0xFFF5F6FA, 0xFFFFFFFF, 0xFF0F1729, 0x940F1729, 0x110F1729, 0xFF007AFF, false);
+    public static final Palette GNOIX_DARK = new Palette(0xFF0C0C10, 0xFF181A20, 0xFFFFFFFF, 0x99EBEBF5, 0x16FFFFFF, 0xFF0A84FF, true);
+
+    // [style][0=昼,1=夜]（旧主题保留常量仅为兼容旧代码，已不再使用）
     private static final Palette[][] PALETTES = {
             { // A 浅色卡片
                     new Palette(0xFFF2F2F7, 0xFFFFFFFF, 0xFF1C1C1E, 0xFF8E8E93, 0xFFE5E5EA, 0xFF007AFF, false),
@@ -152,11 +156,9 @@ public final class ThemeManager {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /** 只保留 Gnoix 风格这一版主题（旧主题 0/1 已移除）。 */
     public static int getStyle(Context c) {
-        // Only implicit defaults migrate. Explicitly saved legacy styles 0/1 remain selectable.
-        // No repeated override and no night-mode change from homepage migration.
-        int s = prefs(c).getInt(KEY_STYLE, STYLE_SIDEBAR);
-        return (s >= 0 && s <= 2) ? s : STYLE_SIDEBAR;
+        return STYLE_SIDEBAR;
     }
 
     public static int getNightMode(Context c) {
@@ -173,7 +175,12 @@ public final class ThemeManager {
     }
 
     public static void save(Context c, int style, int nightMode) {
-        prefs(c).edit().putInt(KEY_STYLE, style).putInt(KEY_NIGHT, nightMode).apply();
+        saveNight(c, nightMode);
+    }
+
+    /** 保存昼夜模式：0=自动跟随车机 1=首选浅色 2=首选深色。 */
+    public static void saveNight(Context c, int nightMode) {
+        prefs(c).edit().putInt(KEY_STYLE, STYLE_SIDEBAR).putInt(KEY_NIGHT, nightMode).apply();
     }
 
     /** 当前是否夜间：锁定优先，否则跟车机系统。 */
@@ -185,9 +192,7 @@ public final class ThemeManager {
     }
 
     public static Palette palette(Context c) {
-        int style = getStyle(c);
-        if (!isNight(c) && style != STYLE_NIGHT) return SOFT_DAY[getVariant(c)];
-        return PALETTES[style][isNight(c) ? 1 : 0];
+        return isNight(c) ? GNOIX_DARK : GNOIX_LIGHT;
     }
 
     /**

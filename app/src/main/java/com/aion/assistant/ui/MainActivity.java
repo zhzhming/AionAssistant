@@ -171,25 +171,12 @@ public class MainActivity extends ImmersiveBaseActivity {
         super.onCreate(savedInstanceState);
         appContext = getApplicationContext();
         initUiScale();
-        setContentView(ThemeManager.getStyle(this) == ThemeManager.STYLE_SIDEBAR
-                ? R.layout.activity_main_glass : R.layout.activity_main);
+        setContentView(R.layout.activity_main_glass);
         if (savedInstanceState != null) sidebarFilter = Math.max(0, Math.min(6,
                 savedInstanceState.getInt("sidebar_filter", 0)));
 
         // 全屏沉浸（占满屏）
         applyImmersiveFullscreen();
-
-        tvHeaderStatus = findViewById(R.id.tv_header_status);
-
-        // 底部导航栏：返回键 / Home 键（像正常 App 的导航栏）
-        View btnNavBack = findViewById(R.id.btn_nav_back);
-        if (btnNavBack != null) {
-            btnNavBack.setOnClickListener(v -> onBackPressed());
-        }
-        View btnNavHome = findViewById(R.id.btn_nav_home);
-        if (btnNavHome != null) {
-            btnNavHome.setOnClickListener(v -> goHome());
-        }
 
         // B-004：首次安装后第一次打开 App → 自动打开 ADB +「已打开 ADB」Toast（约 2 秒）
         autoEnableAdbOnFirstRun();
@@ -208,14 +195,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         palette = ThemeManager.palette(this);
         View root = ((ViewGroup) findViewById(android.R.id.content)).getChildAt(0);
         ThemeManager.recolor(this, root);
-        if (ThemeManager.getStyle(this) == ThemeManager.STYLE_SIDEBAR) {
-            root.setBackground(new HomeGlassDrawable(palette.night));
-        }
-        View btnTheme = findViewById(R.id.btn_theme);
-        if (btnTheme != null) {
-            btnTheme.setOnClickListener(v -> showThemeDialog());
-        }
-        buildHero();
+        root.setBackground(new HomeGlassDrawable(palette.night));
         buildSections();
         refreshAdbStatus();
     }
@@ -553,18 +533,6 @@ public class MainActivity extends ImmersiveBaseActivity {
         return info;
     }
 
-    private String themeDisplayName() {
-        int style = ThemeManager.getStyle(this);
-        String styleName;
-        if (style == ThemeManager.STYLE_CARD) styleName = "浅色卡片";
-        else if (style == ThemeManager.STYLE_NIGHT) styleName = "深色夜驾";
-        else styleName = "玻璃侧栏";
-        int night = ThemeManager.getNightMode(this);
-        String nightName = night == ThemeManager.NIGHT_LIGHT ? "锁定浅色"
-                : night == ThemeManager.NIGHT_DARK ? "锁定深色" : "跟随车机";
-        return styleName + " · " + nightName;
-    }
-
     /** ADB 状态大卡（主题 A/C）；主题 B 用顶部状态胶囊，不显示大卡。 */
     private void buildHero() {
         LinearLayout hero = findViewById(R.id.ll_hero);
@@ -636,29 +604,11 @@ public class MainActivity extends ImmersiveBaseActivity {
         return gd;
     }
 
-    /** 按主题构建首页：A 三组并排卡片 / B 纵向发光卡片 / C 左导航+列表。 */
+    /** 单一主题（Gnoix 风格）：只构建左导航 + 右侧分组卡片页面。 */
     private void buildSections() {
         LinearLayout container = findViewById(R.id.ll_sections);
         container.removeAllViews();
-        int style = ThemeManager.getStyle(this);
-        if (style == ThemeManager.STYLE_SIDEBAR) {
-            buildSwiftUI(container);
-        } else if (style == ThemeManager.STYLE_CARD) {
-            container.setOrientation(LinearLayout.HORIZONTAL);
-            addSection(container, "系统控制", sysFeatures(), 4, 4.6f);
-            LinearLayout right = new LinearLayout(this);
-            right.setOrientation(LinearLayout.VERTICAL);
-            right.setLayoutParams(new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.MATCH_PARENT, 4.4f));
-            addSection(right, "应用", appFeatures(), 3, 1f, 2f);
-            addSection(right, "任务与终端", taskFeatures(), 2, 1f, 1f);
-            container.addView(right);
-        } else {
-            container.setOrientation(LinearLayout.VERTICAL);
-            addSection(container, "系统控制", sysFeatures(), 8, 0f);
-            addSection(container, "应用", appFeatures(), 5, 0f);
-            addSection(container, "任务与终端", taskFeatures(), 2, 0f);
-        }
+        buildSwiftUI(container);
     }
 
 
@@ -1335,7 +1285,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         navBtns.setPadding(dp(2), dp(10), dp(2), dp(10));
         navBtns.addView(swNavButton("返回", R.drawable.ic_back, -1, this::onBackPressed, 1f));
         navBtns.addView(swNavButton("车机主页", 0, SwGlyph.HOME, this::goHome, 1.15f));
-        LinearLayout themeBtn = swNavButton("主题", 0, SwGlyph.PALETTE, this::showThemeDialog, 0.85f);
+        LinearLayout themeBtn = swNavButton("昼夜", 0, SwGlyph.PALETTE, this::showNightDialog, 0.85f);
         themeBtn.setId(R.id.btn_theme);
         navBtns.addView(themeBtn);
         nav.addView(navBtns);
@@ -1883,8 +1833,8 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     private String swNightText() {
         int mode = ThemeManager.getNightMode(this);
-        String modeName = mode == ThemeManager.NIGHT_LIGHT ? "锁定浅色"
-                : mode == ThemeManager.NIGHT_DARK ? "锁定深色" : "自动跟随";
+        String modeName = mode == ThemeManager.NIGHT_LIGHT ? "首选浅色"
+                : mode == ThemeManager.NIGHT_DARK ? "首选深色" : "自动跟随车机";
         return (ThemeManager.isNight(this) ? "夜间" : "日间") + " · " + modeName;
     }
 
@@ -1957,6 +1907,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             tvDesc.setSingleLine(true);
             tvDesc.setEllipsize(android.text.TextUtils.TruncateAt.END);
             tvDesc.setPadding(0, dp(2), 0, 0);
+            tvDesc.setTag("desc");
             texts.addView(tvDesc);
         }
         row.addView(texts);
@@ -2736,23 +2687,194 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (v instanceof TextView) ((TextView) v).setText(text);
     }
 
+    // ================= 其余页面公共构件（Gnoix 风格） =================
+
+    /** 迷你统计卡（Gnoix statusMiniCard 风格）：soft 图标 + 标题 19 + 值 16 + 箭头；可点击。 */
+    private LinearLayout swMiniStatCard(int iconRes, int color, String title, String valueText, final Runnable action) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(20), dp(10), dp(16), dp(10));
+        card.setBackground(swMiniBg(color, false));
+        card.setClipToOutline(true);
+        if (!swNight()) card.setElevation(dp(2));
+        card.addView(swTileSoft(iconRes, color, 44, 13));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(14);
+        texts.setLayoutParams(tlp);
+        texts.addView(swText(title, 19, gxText(), true));
+        TextView val = swText(valueText, 16, color == SW_GRAY ? gxSub() : gxColor(color), false);
+        val.setSingleLine(true);
+        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        val.setPadding(0, dp(2), 0, 0);
+        val.setTag("value");
+        texts.addView(val);
+        card.addView(texts);
+        TextView chev = swText("›", 28, gxTertiary(), false);
+        chev.setGravity(Gravity.CENTER);
+        card.addView(chev, new LinearLayout.LayoutParams(dp(20), dp(40)));
+        if (action != null) {
+            addRipple(card);
+            card.setContentDescription(title);
+            card.setOnClickListener(v -> action.run());
+        }
+        return card;
+    }
+
+    private void swSetRowValue(View row, String text) {
+        View v = row.findViewWithTag("value");
+        if (v instanceof TextView) ((TextView) v).setText(text);
+    }
+
+    /** Bento 入口卡（Gnoix quickBentoSection）：48 渐变图标 + 箭头 + 标题 22 + 说明 16 + meta 15。 */
+    private LinearLayout swBentoCard(int iconRes, int color, String title, String desc,
+                                     String meta, int metaColor, final Runnable action) {
+        LinearLayout card = swGroupCard();
+        card.setPadding(dp(24), dp(22), dp(24), dp(22));
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(swTile(iconRes, color, 48, 14, true));
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView chev = swText("›", 28, gxTertiary(), false);
+        chev.setGravity(Gravity.CENTER);
+        top.addView(chev, new LinearLayout.LayoutParams(dp(20), dp(40)));
+        card.addView(top);
+        TextView t = swText(title, 22, gxText(), true);
+        t.setPadding(0, dp(14), 0, 0);
+        card.addView(t);
+        TextView d = swText(desc, 16, gxSub(), false);
+        d.setPadding(0, dp(3), 0, 0);
+        d.setSingleLine(true);
+        d.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(d);
+        if (meta != null && !meta.isEmpty()) {
+            TextView m = swText(meta, 15, metaColor, true);
+            m.setPadding(0, dp(10), 0, 0);
+            m.setSingleLine(true);
+            m.setTag("value");
+            card.addView(m);
+        }
+        if (action != null) {
+            addRipple(card);
+            card.setContentDescription(title);
+            card.setOnClickListener(v -> action.run());
+        }
+        return card;
+    }
+
+    /** 应用行（Gnoix AppRowCard）：62 应用图标 + 名称 21 + 状态标签 + 等宽包名 14 + 箭头。 */
+    private LinearLayout swAppRow(android.graphics.drawable.Drawable icon, String name, String pkg,
+                                  String tagText, int tagColor) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(24), dp(10), dp(24), dp(10));
+        row.setMinimumHeight(dp(92));
+        FrameLayout iconWrap = new FrameLayout(this);
+        GradientDrawable ibg = new GradientDrawable();
+        ibg.setCornerRadius(dp(15));
+        ibg.setColor(gxElevated());
+        iconWrap.setBackground(ibg);
+        iconWrap.setClipToOutline(true);
+        if (icon != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(icon);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iconWrap.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        } else {
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(R.drawable.ic_apps);
+            iv.setColorFilter(gxSub());
+            int g = dp(30);
+            iconWrap.addView(iv, new FrameLayout.LayoutParams(g, g, Gravity.CENTER));
+        }
+        row.addView(iconWrap, new LinearLayout.LayoutParams(dp(62), dp(62)));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(16);
+        texts.setLayoutParams(tlp);
+        LinearLayout nameRow = new LinearLayout(this);
+        nameRow.setOrientation(LinearLayout.HORIZONTAL);
+        nameRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tvName = swText(name, 21, gxText(), true);
+        tvName.setSingleLine(true);
+        tvName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        nameRow.addView(tvName);
+        if (tagText != null && !tagText.isEmpty()) {
+            TextView tag = swTag(tagText, tagColor, false);
+            LinearLayout.LayoutParams tglp = new LinearLayout.LayoutParams(-2, dp(28));
+            tglp.leftMargin = dp(9);
+            nameRow.addView(tag, tglp);
+        }
+        texts.addView(nameRow);
+        TextView tvPkg = swText(pkg == null ? "" : pkg, 14, gxSub(), false);
+        tvPkg.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+        tvPkg.setSingleLine(true);
+        tvPkg.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tvPkg.setPadding(0, dp(3), 0, 0);
+        texts.addView(tvPkg);
+        row.addView(texts);
+        TextView chev = swText("›", 30, gxTertiary(), false);
+        chev.setGravity(Gravity.CENTER);
+        row.addView(chev, new LinearLayout.LayoutParams(dp(22), dp(44)));
+        return row;
+    }
+
+    /** 常用命令行：Gnoix 行 + 等宽命令文本（16sp mono）。 */
+    private LinearLayout swCmdRow(int iconRes, int color, String title, String cmd, final Runnable action) {
+        LinearLayout row = swGroupRowBase(iconRes, color, title, cmd, null, null, action);
+        View dv = row.findViewWithTag("desc");
+        if (dv instanceof TextView) ((TextView) dv).setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+        return row;
+    }
+
+    // ---------------- 应用管理页 ----------------
+
     private void buildAppsPage(LinearLayout page) {
         final List<Feature> apps = appFeatures();
-        LinearLayout r1 = swRow(1.05f, 16);
-        final LinearLayout c1 = buildEntryCard(swFeature(apps, "应用管理"), "应用管理", "安装、卸载与管理车机应用", "读取中…");
-        final LinearLayout c2 = buildEntryCard(swFeature(apps, "本地商店"), "本地商店", "浏览本地应用包并安装", "读取中…");
-        final LinearLayout c3 = buildEntryCard(swFeature(apps, "后台管理"), "后台管理", "查看与清理后台进程", "读取中…");
-        swCell(r1, c1, 1f, 16);
-        swCell(r1, c2, 1f, 16);
-        swCell(r1, c3, 1f, 0);
+        LinearLayout r0 = swRow(0.8f, 18);
+        final LinearLayout m1 = swMiniStatCard(R.drawable.ic_apps, SW_GREEN, "已安装应用", "读取中…", this::openApps);
+        final LinearLayout m2 = swMiniStatCard(R.drawable.ic_store, SW_ORANGE, "本地应用包", "读取中…", this::openStore);
+        final LinearLayout m3 = swMiniStatCard(R.drawable.ic_taskmgr, SW_BLUE, "后台进程", "读取中…", this::openTaskMgr);
+        swCell(r0, m1, 1f, 18);
+        swCell(r0, m2, 1f, 18);
+        swCell(r0, m3, 1f, 0);
+        page.addView(r0);
+
+        page.addView(swGroupHead("最近使用", "最近打开或正在运行的应用"));
+
+        LinearLayout r1 = swRow(1.95f, 18);
+        final LinearLayout recentCard = swGroupCard();
+        swCell(r1, recentCard, 1f, 0);
         page.addView(r1);
 
-        page.addView(swSectionHead("最近使用"));
+        page.addView(swGroupHead("管理", null));
 
-        LinearLayout r2 = swRow(1.85f, 0);
-        final LinearLayout recentCard = swCard(0, 0);
-        recentCard.setPadding(0, 0, 0, 0);
-        swCell(r2, recentCard, 1f, 0);
+        LinearLayout r2 = swRow(0.95f, 0);
+        LinearLayout manageCard = swGroupCard();
+        Feature appF = swFeature(apps, "应用管理");
+        Feature storeF = swFeature(apps, "本地商店");
+        Feature taskF = swFeature(apps, "后台管理");
+        final LinearLayout rowApp = swEntryRow(R.drawable.ic_apps, SW_INDIGO, "应用管理",
+                "安装、卸载与管理车机应用", "读取中…",
+                appF != null && appF.action != null ? appF.action : this::openApps);
+        final LinearLayout rowStore = swEntryRow(R.drawable.ic_store, SW_GREEN, "本地商店",
+                "浏览本地应用包并安装", "读取中…",
+                storeF != null && storeF.action != null ? storeF.action : this::openStore);
+        final LinearLayout rowTask = swEntryRow(R.drawable.ic_taskmgr, SW_TEAL, "后台管理",
+                "查看与清理后台进程", "读取中…",
+                taskF != null && taskF.action != null ? taskF.action : this::openTaskMgr);
+        manageCard.addView(rowApp);
+        manageCard.addView(swDivider(84));
+        manageCard.addView(rowStore);
+        manageCard.addView(swDivider(84));
+        manageCard.addView(rowTask);
+        swFillRows(manageCard);
+        swCell(r2, manageCard, 1f, 0);
         page.addView(r2);
 
         final Context ctx = appCtx();
@@ -2775,22 +2897,27 @@ public class MainActivity extends ImmersiveBaseActivity {
             final List<Object[]> recent = swRecentApps();
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                swSetRowDesc(c1, "已安装 " + fInstalled + " 个应用");
-                swSetRowDesc(c2, "本地包 " + fLocal + " 个");
-                swSetRowDesc(c3, "后台进程 " + fRunning + " 个");
+                swSetRowValue(m1, "已安装 " + fInstalled + " 个");
+                swSetRowValue(m2, fLocal + " 个");
+                swSetRowValue(m3, "后台进程 " + fRunning + " 个");
+                swSetRowValue(rowApp, "已安装 " + fInstalled + " 个应用");
+                swSetRowValue(rowStore, "本地包 " + fLocal + " 个");
+                swSetRowValue(rowTask, "后台进程 " + fRunning + " 个");
                 recentCard.removeAllViews();
                 if (recent.isEmpty()) {
-                    recentCard.addView(buildEntryRow(R.drawable.ic_apps, SW_GRAY, "暂无最近使用的应用", "打开过的应用会显示在这里", null, null),
+                    recentCard.addView(swGroupRowBase(R.drawable.ic_apps, SW_GRAY, "暂无最近使用的应用",
+                            "打开过的应用会显示在这里", null, null, null),
                             new LinearLayout.LayoutParams(-1, -1));
                 } else {
-                    int[] colors = {SW_BLUE, SW_PINK, SW_GREEN, SW_ORANGE};
                     for (int i = 0; i < recent.size(); i++) {
                         Object[] item = recent.get(i);
-                        LinearLayout row = buildEntryRowDrawable((android.graphics.drawable.Drawable) item[0], R.drawable.ic_apps,
-                                colors[i % colors.length], String.valueOf(item[1]), String.valueOf(item[2]),
-                                String.valueOf(item[3]), null);
+                        String chip = String.valueOf(item[3]);
+                        int tagColor = "前台运行".equals(chip) ? SW_GREEN
+                                : ("已运行".equals(chip) ? SW_BLUE : SW_GRAY);
+                        LinearLayout row = swAppRow((android.graphics.drawable.Drawable) item[0],
+                                String.valueOf(item[1]), String.valueOf(item[2]), chip, tagColor);
                         recentCard.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
-                        if (i < recent.size() - 1) recentCard.addView(swDivider(20 + 44 + 14));
+                        if (i < recent.size() - 1) recentCard.addView(swDivider(102));
                     }
                 }
             });
@@ -2867,57 +2994,41 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     private void buildMediaPage(LinearLayout page) {
         final List<Feature> sys = sysFeatures();
-        LinearLayout r1 = swRow(2.6f, 16);
-        swCell(r1, buildWallpaperCard(swFeature(sys, "车机壁纸")), 8f, 16);
-        swCell(r1, buildMediaCard(swFeature(sys, "媒体监听")), 4f, 0);
+        LinearLayout r1 = swRow(2.7f, 18);
+        swCell(r1, buildWallpaperCard(swFeature(sys, "车机壁纸")), 1.9f, 18);
+        swCell(r1, buildMediaCard(swFeature(sys, "媒体监听")), 1f, 0);
         page.addView(r1);
 
-        LinearLayout r2 = swRow(0.55f, 0);
-        LinearLayout nightCard = swCard(0, 0);
-        nightCard.setPadding(0, 0, 0, 0);
-        int mode = ThemeManager.getNightMode(this);
-        String chip = mode == ThemeManager.NIGHT_LIGHT ? "锁定浅色" : mode == ThemeManager.NIGHT_DARK ? "锁定深色" : "自动";
-        nightCard.addView(buildEntryRow(R.drawable.ic_display, SW_GRAY, "昼夜跟随",
-                "跟随系统 ui_night_mode，切换时向高德发送昼夜广播", chip, null), new LinearLayout.LayoutParams(-1, -1));
+        page.addView(swGroupHead("外观", "昼夜模式：首选浅色 / 首选深色 / 自动跟随车机"));
+
+        LinearLayout r2 = swRow(0.62f, 0);
+        LinearLayout nightCard = swGroupCard();
+        nightCard.addView(swEntryRow(R.drawable.ic_moon, SW_PURPLE, "昼夜模式",
+                "自动跟随车机，或首选浅色 / 首选深色", swNightText(), this::showNightDialog));
+        swFillRows(nightCard);
         swCell(r2, nightCard, 1f, 0);
         page.addView(r2);
     }
 
-    /** 车机壁纸大卡（8/12）：标题行 + 开关 + 内联设置（预览 / 图源 / 裁剪 / 应用） */
+    /** 车机壁纸卡（Gnoix 分组卡）：标题行 + 开关 + 内联设置（预览 / 图源 / 裁剪 / 应用） */
     private LinearLayout buildWallpaperCard(final Feature f) {
         final int accent = SW_PURPLE;
-        LinearLayout card = swCard(0, 0);
-        card.setPadding(0, 0, 0, 0);
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(22), dp(18), dp(22), dp(18));
-        head.setMinimumHeight(dp(86));
-        head.addView(swTile(R.drawable.ic_wallpaper, accent, 52, 14, false));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
-        tlp.leftMargin = dp(16);
-        texts.setLayoutParams(tlp);
-        texts.addView(swText("车机壁纸", 21, swText(), true));
-        final TextView desc = swText("更换桌面壁纸与主题背景", 15, swSub(), false);
-        desc.setPadding(0, dp(2), 0, 0);
-        texts.addView(desc);
-        head.addView(texts);
+        LinearLayout card = swGroupCard();
+        final TextView val = swText("读取中…", 17, gxSub(), false);
+        val.setSingleLine(true);
+        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        View pill = null;
         if (f != null && f.toggle != null) {
-            head.addView(buildPill(f, accent, (state, busy) -> {
-                if (busy) {
-                    desc.setText("处理中…");
-                } else if (state == ToggleState.ON) {
-                    desc.setText("更换桌面壁纸与主题背景 · 已接管");
-                } else if (state == ToggleState.OFF) {
-                    desc.setText("更换桌面壁纸与主题背景 · 未接管");
-                } else {
-                    desc.setText("更换桌面壁纸与主题背景 · 无法读取");
-                }
-            }));
+            pill = buildPill(f, accent, (state, busy) -> {
+                if (busy) val.setText("处理中…");
+                else if (state == ToggleState.ON) val.setText("已接管");
+                else if (state == ToggleState.OFF) val.setText("未接管");
+                else val.setText("无法读取");
+            });
         }
-        card.addView(head, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout head = swGroupRowBase(R.drawable.ic_wallpaper, accent, "车机壁纸",
+                "更换桌面壁纸与主题背景", val, pill, null);
+        card.addView(head);
         boolean on;
         try {
             on = WallpaperPrefs.isEnabled(appCtx());
@@ -2925,57 +3036,60 @@ public class MainActivity extends ImmersiveBaseActivity {
             on = false;
         }
         if (on) {
-            card.addView(swDivider(22));
+            card.addView(swDivider(24));
             card.addView(buildWallpaperInline(accent), new LinearLayout.LayoutParams(-1, 0, 1f));
         } else {
-            card.addView(swSpacer());
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
-            hlp.setMargins(dp(22), 0, dp(22), dp(22));
-            card.addView(swHintBox("车机壁纸未接管", "打开后这里会展开：壁纸预览、日间 / 夜间图源、裁剪（焦点 / 缩放）与应用按钮。壁纸只在桌面『车模模式』显示。"), hlp);
+            hlp.setMargins(dp(20), 0, dp(20), dp(14));
+            card.addView(swHintBox("车机壁纸未接管",
+                    "打开后这里会展开：壁纸预览、日间 / 夜间图源、裁剪（焦点 / 缩放）与应用按钮。壁纸只在桌面『车模模式』显示。"), hlp);
+            card.addView(swGroupRowBase(R.drawable.ic_wallpaper, SW_PURPLE, "只在桌面「车模模式」显示",
+                    "地图模式下会被高德地图覆盖", null, null, null));
+            card.addView(swDivider(84));
+            card.addView(swGroupRowBase(R.drawable.ic_display, SW_TEAL, "日间 / 夜间双图源",
+                    "分别选择日间与夜间壁纸（含内置壁纸）", null, null, null));
+            card.addView(swDivider(84));
+            card.addView(swGroupRowBase(R.drawable.ic_tools, SW_ORANGE, "焦点与缩放裁剪",
+                    "拖动滑条调整焦点与缩放，松手生效", null, null, null));
+            card.addView(swDivider(84));
+            card.addView(swGroupRowBase(R.drawable.ic_power, SW_GRAY, "恢复原厂壁纸",
+                    "随时恢复系统原厂壁纸", null, null, () -> {
+                        boolean ok = WallpaperController.restoreOriginal(appCtx());
+                        Toast.makeText(MainActivity.this, ok ? "已恢复原厂壁纸" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
+                        rebuildKeepScroll();
+                    }));
         }
+        if (pill != null) bindWholeCardToggle(head, pill, "车机壁纸");
         return card;
     }
 
-    /** 媒体监听卡（4/12）：点击进入媒体页 + 当前播放子面板 */
+    /** 媒体监听卡（Gnoix 分组卡）：标题行（点击进媒体页）+ 当前播放内嵌面板 */
     private LinearLayout buildMediaCard(final Feature f) {
         final int accent = SW_TEAL;
-        LinearLayout card = swCard(20, 18);
-        card.addView(swCardTop(R.drawable.ic_media, accent, "媒体监听", "正在播放的歌名与进度"));
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.HORIZONTAL);
-        bottom.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-        blp.topMargin = dp(14);
-        bottom.setLayoutParams(blp);
-        TextView val = swText("点击进入", 16, swSub(), false);
-        bottom.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView chev = swText("›", 30, swSubDim(), false);
-        chev.setGravity(Gravity.CENTER);
-        bottom.addView(chev, new LinearLayout.LayoutParams(dp(22), dp(44)));
-        card.addView(bottom);
+        LinearLayout card = swGroupCard();
+        card.addView(swGroupRowBase(R.drawable.ic_media, accent, "媒体监听", "正在播放的歌名与进度",
+                swText("点击进入", 17, gxSub(), false), null, this::openMedia));
 
         LinearLayout sub = new LinearLayout(this);
         sub.setOrientation(LinearLayout.VERTICAL);
         sub.setBackground(swInsetBg());
         sub.setPadding(dp(18), dp(16), dp(18), dp(16));
-        TextView stitle = swText("当前播放", 14, swSubDim(), true);
-        stitle.setLetterSpacing(0.07f);
-        sub.addView(stitle);
-        final TextView song = swText("—", 19, swText(), true);
+        sub.addView(swText("当前播放", 15, gxTertiary(), true));
+        final TextView song = swText("—", 21, gxText(), true);
         song.setSingleLine(true);
         song.setEllipsize(android.text.TextUtils.TruncateAt.END);
         song.setPadding(0, dp(8), 0, 0);
         sub.addView(song);
-        final TextView artist = swText("读取中…", 15, swSub(), false);
+        final TextView artist = swText("读取中…", 16, gxSub(), false);
         artist.setSingleLine(true);
         artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
         sub.addView(artist);
         LinearLayout track = new LinearLayout(this);
         track.setOrientation(LinearLayout.HORIZONTAL);
-        track.setBackground(swRound(swNight() ? 0x1FFFFFFF : 0x14000000, 3));
+        track.setBackground(swRound(gxElevated(), 3));
         track.setClipToOutline(true);
         final View fill = new View(this);
-        fill.setBackground(swRound(accent, 3));
+        fill.setBackground(swRound(gxColor(accent), 3));
         final View rest = new View(this);
         track.addView(fill, new LinearLayout.LayoutParams(0, -1, 0.01f));
         track.addView(rest, new LinearLayout.LayoutParams(0, -1, 0.99f));
@@ -2983,13 +3097,15 @@ public class MainActivity extends ImmersiveBaseActivity {
         tlp.topMargin = dp(14);
         sub.addView(track, tlp);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
-        slp.topMargin = dp(16);
+        slp.setMargins(dp(20), 0, dp(20), dp(20));
         card.addView(sub, slp);
-        card.addView(swSpacer());
 
-        addRipple(card);
-        card.setContentDescription("媒体监听，点击进入媒体页");
-        card.setOnClickListener(v -> openMedia());
+        LinearLayout openWrap = new LinearLayout(this);
+        openWrap.setOrientation(LinearLayout.HORIZONTAL);
+        openWrap.setGravity(Gravity.CENTER);
+        openWrap.setPadding(dp(20), 0, dp(20), dp(20));
+        openWrap.addView(swPillButton("打开媒体页", SW_TEAL, true, this::openMedia));
+        card.addView(openWrap, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         final Context ctx = appCtx();
         toggleExecutor.execute(() -> {
@@ -3028,49 +3144,23 @@ public class MainActivity extends ImmersiveBaseActivity {
         final List<Feature> sys = sysFeatures();
         final Feature f = swFeature(sys, "文件管理");
         final int accent = SW_PINK;
-        LinearLayout row = swRow(1f, 0);
-        LinearLayout card = swCard(0, 0);
-        card.setPadding(0, 0, 0, 0);
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(22), dp(18), dp(22), dp(18));
-        head.setMinimumHeight(dp(86));
-        head.addView(swTile(R.drawable.ic_files, accent, 52, 14, false));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
-        tlp.leftMargin = dp(16);
-        texts.setLayoutParams(tlp);
-        texts.addView(swText("文件管理", 21, swText(), true));
-        final TextView desc = swText("局域网内网页浏览 / 传文件（PIN 保护）", 15, swSub(), false);
-        desc.setPadding(0, dp(2), 0, 0);
-        texts.addView(desc);
-        head.addView(texts);
-        final TextView chip = swText("运行中 · 端口 8088", 15, swNight() ? 0xFF6CB6FF : SW_BLUE, false);
-        chip.setGravity(Gravity.CENTER);
-        chip.setSingleLine(true);
-        chip.setPadding(dp(14), 0, dp(14), 0);
-        chip.setBackground(swRound(swNight() ? 0x380A84FF : 0x260A84FF, 17));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, dp(34));
-        clp.rightMargin = dp(14);
-        head.addView(chip, clp);
+        LinearLayout row = swRow(1.95f, 18);
+        LinearLayout card = swGroupCard();
+        final TextView val = swText("读取中…", 17, gxSub(), false);
+        val.setSingleLine(true);
+        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        View pill = null;
         if (f != null && f.toggle != null) {
-            head.addView(buildPill(f, accent, (state, busy) -> {
-                if (busy) {
-                    chip.setText("处理中…");
-                } else if (state == ToggleState.ON) {
-                    chip.setText("运行中 · 端口 8088");
-                    desc.setText("局域网内网页浏览 / 传文件（PIN 保护）");
-                } else if (state == ToggleState.OFF) {
-                    chip.setText("已关闭");
-                    desc.setText("打开后在同一热点 / 局域网用浏览器访问");
-                } else {
-                    chip.setText("无法读取");
-                }
-            }));
+            pill = buildPill(f, accent, (state, busy) -> {
+                if (busy) val.setText("处理中…");
+                else if (state == ToggleState.ON) val.setText("运行中 · 端口 8088");
+                else if (state == ToggleState.OFF) val.setText("已关闭");
+                else val.setText("无法读取");
+            });
         }
-        card.addView(head, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout head = swGroupRowBase(R.drawable.ic_files, accent, "文件管理",
+                "局域网内网页浏览 / 传文件（PIN 保护）", val, pill, null);
+        card.addView(head);
         boolean on;
         try {
             on = FileSharePrefs.isEnabled(appCtx());
@@ -3078,43 +3168,77 @@ public class MainActivity extends ImmersiveBaseActivity {
             on = false;
         }
         if (on) {
-            card.addView(swDivider(22));
+            card.addView(swDivider(24));
             card.addView(buildFileInlinePanel(accent), new LinearLayout.LayoutParams(-1, 0, 1f));
         } else {
-            card.addView(swSpacer());
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
-            hlp.setMargins(dp(22), 0, dp(22), dp(20));
-            card.addView(swHintBox("文件管理已关闭", "打开后这里会展开：访问地址、访问 PIN、共享目录、最近日志，以及网页端权限开关（浏览 / 下载 / 上传 / 删除 / 重命名）。"), hlp);
+            hlp.setMargins(dp(20), 0, dp(20), dp(14));
+            card.addView(swHintBox("文件管理已关闭",
+                    "打开后这里会展开：访问地址、访问 PIN、共享目录、最近日志，以及网页端权限开关（浏览 / 下载 / 上传 / 删除 / 重命名）。"), hlp);
+            card.addView(swInfoRow(R.drawable.ic_files, SW_PINK, "访问地址", "同一热点 / 局域网内浏览器打开", "启动后显示"));
+            card.addView(swDivider(84));
+            card.addView(swInfoRow(R.drawable.ic_perms, SW_YELLOW, "访问 PIN", "每次启动生成，可随时更换", "启动后生成"));
+            card.addView(swDivider(84));
+            String rootPath = "";
+            try { rootPath = FileSharePrefs.getRootPath(appCtx()); } catch (Throwable ignored) { }
+            card.addView(swInfoRow(R.drawable.ic_shell, SW_ORANGE, "共享目录", "网页端可访问的根目录", rootPath == null ? "-" : rootPath));
         }
+        if (pill != null) bindWholeCardToggle(head, pill, "文件管理");
         swCell(row, card, 1f, 0);
         page.addView(row);
+
+        page.addView(swGroupHead("使用说明", "局域网内网页浏览 / 传文件"));
+        LinearLayout r2 = swRow(0.95f, 0);
+        LinearLayout helpCard = swGroupCard();
+        helpCard.addView(swGroupRowBase(R.drawable.ic_files, SW_PINK, "同一热点 / 局域网访问",
+                "用浏览器打开访问地址（默认端口 8088）", null, null, null));
+        helpCard.addView(swDivider(84));
+        helpCard.addView(swGroupRowBase(R.drawable.ic_perms, SW_YELLOW, "PIN 保护",
+                "每次启动可查看或更换访问 PIN", null, null, null));
+        helpCard.addView(swDivider(84));
+        helpCard.addView(swGroupRowBase(R.drawable.ic_tools, SW_ORANGE, "网页端权限",
+                "浏览 / 下载 / 上传 / 删除 / 重命名可分别开关", null, null, null));
+        swFillRows(helpCard);
+        swCell(r2, helpCard, 1f, 0);
+        page.addView(r2);
     }
 
     // ---------------- 任务与终端页 ----------------
 
     private void buildTasksPage(LinearLayout page) {
         final List<Feature> tasks = taskFeatures();
-        LinearLayout r1 = swRow(1.0f, 16);
-        swCell(r1, buildEntryCard(swFeature(tasks, "开机任务"), "开机任务", "自定义开机自动执行任务", "读取中…"), 1f, 16);
-        swCell(r1, buildEntryCard(swFeature(tasks, "Shell 终端"), "Shell 终端", "进入系统 Shell 命令终端", "root · uid 1000"), 1f, 0);
+        LinearLayout r1 = swRow(1.05f, 18);
+        final LinearLayout bentoBoot = swBentoCard(R.drawable.ic_boottask, SW_ORANGE, "开机任务",
+                "自定义开机自动执行任务", "读取中…", gxGreen(), this::openBootTask);
+        final LinearLayout bentoShell = swBentoCard(R.drawable.ic_shell, SW_TEAL, "Shell 终端",
+                "进入系统 Shell 命令终端", "root · uid 1000", gxSub(), this::openShell);
+        swCell(r1, bentoBoot, 1f, 18);
+        swCell(r1, bentoShell, 1f, 0);
         page.addView(r1);
 
-        page.addView(swSectionHead("常用命令"));
+        page.addView(swGroupHead("常用命令", "点击直接进入终端执行"));
 
-        LinearLayout r2 = swRow(1.85f, 0);
-        LinearLayout cmdCard = swCard(0, 0);
-        cmdCard.setPadding(0, 0, 0, 0);
+        LinearLayout r2 = swRow(1.85f, 12);
+        LinearLayout cmdCard = swGroupCard();
         String[][] cmds = {
                 {"查看车机网络状态", "ip addr · dumpsys connectivity"},
                 {"查看高德进程", "ps -A | grep autonavi"},
                 {"抓取主日志", "logcat -d -b main > /sdcard/main.log"}};
+        int[] colors = {SW_TEAL, SW_BLUE, SW_ORANGE};
         for (int i = 0; i < cmds.length; i++) {
-            cmdCard.addView(buildEntryRow(R.drawable.ic_shell, SW_TEAL, cmds[i][0], cmds[i][1], null, this::openShell),
-                    new LinearLayout.LayoutParams(-1, 0, 1f));
-            if (i < cmds.length - 1) cmdCard.addView(swDivider(20 + 44 + 14));
+            cmdCard.addView(swCmdRow(R.drawable.ic_shell, colors[i % colors.length],
+                    cmds[i][0], cmds[i][1], this::openShell));
+            cmdCard.addView(swDivider(84));
         }
+        cmdCard.addView(swCmdRow(R.drawable.ic_shell, SW_GRAY, "自定义命令", "打开终端并手动输入命令", this::openShell));
+        swFillRows(cmdCard);
         swCell(r2, cmdCard, 1f, 0);
         page.addView(r2);
+
+        TextView note = swText("点击任意命令将打开 Shell 终端并自动填入；开机任务在每次车机启动后由后台服务执行。",
+                14, gxTertiary(), false);
+        note.setPadding(dp(6), 0, dp(6), 0);
+        page.addView(note);
 
         final Context ctx = appCtx();
         toggleExecutor.execute(() -> {
@@ -3125,7 +3249,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             final int n = enabled;
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (n >= 0) swSetRowDesc(r1.getChildAt(0), "已启用 " + n + " 项");
+                if (n >= 0) swSetRowValue(bentoBoot, "已启用 " + n + " 项");
             });
         });
     }
@@ -3134,55 +3258,57 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     private void buildSettingsPage(LinearLayout page) {
         final List<Feature> apps = appFeatures();
-        LinearLayout r1 = swRow(1.05f, 16);
 
-        LinearLayout listCard = swCard(0, 0);
-        listCard.setPadding(0, 0, 0, 0);
+        page.addView(swGroupHead("外观", "仅保留 Gnoix 风格这一版主题"));
+        LinearLayout appearance = buildAppearanceCard();
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, 0, 1.25f);
+        alp.bottomMargin = dp(16);
+        page.addView(appearance, alp);
+
+        page.addView(swGroupHead("管理", null));
+        LinearLayout manageCard = swGroupCard();
         Feature permF = swFeature(apps, "权限管理");
         Feature autoF = swFeature(apps, "自启管理");
-        listCard.addView(buildEntryRow(R.drawable.ic_perms, SW_YELLOW, "权限管理", "管理应用的系统权限", null,
-                permF != null ? permF.action : (Runnable) this::openPermissions), new LinearLayout.LayoutParams(-1, 0, 1f));
-        listCard.addView(swDivider(20 + 44 + 14));
-        listCard.addView(buildEntryRow(R.drawable.ic_autostart, SW_GREEN, "自启管理", "设置应用开机自启动", null,
-                autoF != null ? autoF.action : (Runnable) this::openAutoStart), new LinearLayout.LayoutParams(-1, 0, 1f));
-        swCell(r1, listCard, 1f, 16);
-        swCell(r1, buildAppearanceCard(), 1f, 0);
-        page.addView(r1);
+        manageCard.addView(swEntryRow(R.drawable.ic_perms, SW_YELLOW, "权限管理", "管理应用的系统权限", null,
+                permF != null && permF.action != null ? permF.action : this::openPermissions));
+        manageCard.addView(swDivider(84));
+        manageCard.addView(swEntryRow(R.drawable.ic_autostart, SW_GREEN, "自启管理", "设置应用开机自启动", null,
+                autoF != null && autoF.action != null ? autoF.action : this::openAutoStart));
+        swFillRows(manageCard);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, 0, 0.88f);
+        mlp.bottomMargin = dp(16);
+        page.addView(manageCard, mlp);
 
-        LinearLayout r2 = swRow(1.0f, 0);
-        LinearLayout about = swCard(0, 0);
-        about.setPadding(0, 0, 0, 0);
-        about.addView(buildEntryRow(R.drawable.ic_info, SW_BLUE, "Aion Assistant",
+        page.addView(swGroupHead("关于", null));
+        LinearLayout aboutCard = swGroupCard();
+        aboutCard.addView(swEntryRow(R.drawable.ic_info, SW_BLUE, "Aion Assistant",
                 "车机控制中心 · 版本 v" + com.aion.assistant.BuildConfig.VERSION_NAME
-                        + " (" + com.aion.assistant.BuildConfig.VERSION_CODE + ")", "已是最新", null),
-                new LinearLayout.LayoutParams(-1, 0, 1f));
-        about.addView(swDivider(20 + 44 + 14));
-        about.addView(buildEntryRow(R.drawable.ic_info, SW_GRAY, "开源与致谢", "开源组件 / 项目仓库 / 版本信息",
-                null, this::showThanksDialog), new LinearLayout.LayoutParams(-1, 0, 1f));
-        swCell(r2, about, 1f, 0);
-        page.addView(r2);
+                        + " (" + com.aion.assistant.BuildConfig.VERSION_CODE + ")", "已是最新", null));
+        aboutCard.addView(swDivider(84));
+        aboutCard.addView(swEntryRow(R.drawable.ic_info, SW_GRAY, "开源与致谢",
+                "开源组件 / 项目仓库 / 版本信息", null, this::showThanksDialog));
+        swFillRows(aboutCard);
+        page.addView(aboutCard, new LinearLayout.LayoutParams(-1, 0, 0.88f));
     }
 
-    /** 昼夜模式卡（半宽）：跟随系统 / 锁定浅色 / 锁定深色 分段（写 ThemeManager 后 recreate 生效）；样式选择在侧栏「主题」按钮 */
+    /** 外观卡（Gnoix 分组卡）：昼夜模式胶囊分段（自动跟随车机 / 首选浅色 / 首选深色）+ 当前外观 + 主题风格 */
     private LinearLayout buildAppearanceCard() {
         final int accent = SW_PURPLE;
-        LinearLayout card = swCard(22, 20);
-        card.addView(swCardTop(R.drawable.ic_display, accent, "昼夜模式", "跟随系统 / 锁定浅色 / 锁定深色"));
-        Feature synthetic = new Feature("", "外观", "", R.color.ios_purple, R.drawable.ic_display, null,
+        LinearLayout card = swGroupCard();
+        Feature synthetic = new Feature("", "外观", "", R.color.ios_purple, R.drawable.ic_moon, null,
                 MOD_SETTINGS, null, nightModeOptions);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
-        slp.topMargin = dp(18);
-        card.addView(buildSegmented(synthetic, accent), slp);
-        TextView cur = swText("当前：" + swNightText() + "（ui_night_mode = "
-                + (ThemeManager.isNight(this) ? 2 : 1) + "）", 15, swSub(), false);
-        cur.setPadding(0, dp(14), 0, 0);
-        card.addView(cur);
+        card.addView(swStackSegRow(synthetic, R.drawable.ic_moon, accent, "昼夜模式",
+                "自动跟随车机 / 首选浅色 / 首选深色"));
+        card.addView(swDivider(24));
+        card.addView(swInfoRow(R.drawable.ic_display, SW_GRAY, "当前外观", "由上面的昼夜模式决定", swNightText()));
+        card.addView(swDivider(84));
+        card.addView(swInfoRow(R.drawable.ic_info, SW_BLUE, "主题风格", "瓷白晨雾 / 深墨曜石 · 仅此一版", "Gnoix"));
         return card;
     }
 
     /** 昼夜模式选项（昼夜模式卡的分段控件）：读 ThemeManager，写完 recreate 生效 */
     private final Options nightModeOptions = new Options() {
-        private final String[] labels = {"跟随系统", "锁定浅色", "锁定深色"};
+        private final String[] labels = {"自动跟随车机", "首选浅色", "首选深色"};
 
         @Override public String[] labels() { return labels; }
 
@@ -3191,7 +3317,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
 
         @Override public void select(int index, IndexCallback callback) {
-            ThemeManager.save(MainActivity.this, ThemeManager.getStyle(MainActivity.this), index);
+            ThemeManager.saveNight(MainActivity.this, index);
             callback.onResult(index, null);
             mainHandler.post(() -> recreate());
         }
@@ -3952,25 +4078,15 @@ public class MainActivity extends ImmersiveBaseActivity {
         return cell;
     }
 
-    private void showThemeDialog() {
-        final String[] styles = {"浅色卡片", "深色夜驾", "玻璃侧栏"};
-        final int[] picked = {ThemeManager.getStyle(this)};
-        immersiveBuilder()
-                .setTitle("选择主题")
-                .setSingleChoiceItems(styles, picked[0], (d, which) -> picked[0] = which)
-                .setPositiveButton("下一步", (d, which) -> showNightDialog(picked[0]))
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    private void showNightDialog(final int style) {
-        final String[] modes = {"跟随车机系统", "锁定浅色", "锁定深色"};
+    /** 昼夜模式：自动跟随车机 / 首选浅色 / 首选深色（只保留 Gnoix 风格这一版主题）。 */
+    private void showNightDialog() {
+        final String[] modes = {"自动跟随车机", "首选浅色", "首选深色"};
         final int[] picked = {ThemeManager.getNightMode(this)};
         immersiveBuilder()
                 .setTitle("昼夜模式")
                 .setSingleChoiceItems(modes, picked[0], (d, which) -> picked[0] = which)
                 .setPositiveButton("应用", (d, which) -> {
-                    ThemeManager.save(this, style, picked[0]);
+                    ThemeManager.saveNight(this, picked[0]);
                     recreate();
                 })
                 .setNegativeButton("取消", null)
