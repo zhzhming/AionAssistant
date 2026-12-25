@@ -22,6 +22,7 @@ try:
     call('wallpaper-restore',[sys.executable,str(TESTS/'wallpaper/restore.py')])
     call('fileshare-labels',[sys.executable,str(TESTS/'fileshare/labels.py')])
     call('apps-preview',[sys.executable,str(TESTS/'ui/apps_preview.py')])
+    call('stats-page',[sys.executable,str(TESTS/'ui/stats_page.py')])
     call('pill-retry',[sys.executable,str(TESTS/'ui/pill_retry.py')])
     call('daynight',[sys.executable,str(TESTS/'daynight/run.py')])
     call('network',['sh',str(TESTS/'network/run.sh'),str(ROOT),'strict','16'],240)

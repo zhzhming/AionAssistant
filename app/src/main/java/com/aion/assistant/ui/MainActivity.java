@@ -605,8 +605,17 @@ public class MainActivity extends ImmersiveBaseActivity {
         return gd;
     }
 
+    // 仅用于概览和应用的展示统计。主线程更换标记，工作线程不访问 View。
+    private volatile Object statsPage;
+
+    @Override protected void onDestroy() {
+        statsPage = null;
+        super.onDestroy();
+    }
+
     /** 单一主题（Gnoix 风格）：只构建左导航 + 右侧分组卡片页面。 */
     private void buildSections() {
+        statsPage = new Object();
         LinearLayout container = findViewById(R.id.ll_sections);
         if (navItems == null) {
             buildSwiftUI(container);
@@ -2437,7 +2446,9 @@ public class MainActivity extends ImmersiveBaseActivity {
             if (r == 0) card.addView(swHLine());
         }
         final Context ctx = appCtx();
+        final Object pageToken = statsPage;
         toggleExecutor.execute(() -> {
+            if (pageToken == null || pageToken != statsPage) return;
             final String[] texts = new String[4];
             final String[] units = new String[4];
             final float[] fracs = new float[4];
@@ -2491,8 +2502,9 @@ public class MainActivity extends ImmersiveBaseActivity {
                 texts[3] = "-";
                 units[3] = "";
             }
+            if (pageToken != statsPage) return;
             mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                if (pageToken != statsPage || isFinishing() || isDestroyed()) return;
                 for (int i = 0; i < 4; i++) swStatApply(cells[i], texts[i] == null ? "-" : texts[i],
                         units[i] == null ? "" : units[i], fracs[i]);
             });
@@ -3090,7 +3102,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         page.addView(r2);
 
         final Context ctx = appCtx();
+        final Object pageToken = statsPage;
         toggleExecutor.execute(() -> {
+            if (pageToken == null || pageToken != statsPage) return;
             int installed = -1, local = -1;
             List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running = null;
             try {
@@ -3109,8 +3123,9 @@ public class MainActivity extends ImmersiveBaseActivity {
             final String storeText = local < 0 ? "读取失败" : (local == 0 ? "暂无条目" : "目录 " + local + " 项");
             final String taskText = running == null ? "读取失败" : (running.isEmpty() ? "暂无条目" : "列出 " + running.size() + " 个应用");
             final List<Object[]> recent = swAppPreview(ctx, running);
+            if (pageToken != statsPage) return;
             mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                if (pageToken != statsPage || isFinishing() || isDestroyed()) return;
                 swSetRowValue(m1, installedText);
                 swSetRowValue(m2, storeText);
                 swSetRowValue(m3, taskText);

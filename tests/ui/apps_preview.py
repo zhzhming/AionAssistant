@@ -88,6 +88,7 @@ class Panel {
  Context appCtx(){return new Context();}
  static class Queue {void execute(Runnable r){r.run();} void post(Runnable r){r.run();}}
  Queue toggleExecutor=new Queue(), mainHandler=new Queue();
+ Object statsPage=new Object();
  void run(){
 ''' + worker + '''
  String overview(){
@@ -113,7 +114,8 @@ class Panel {
  }
 }
 '''
-with TemporaryDirectory() as d:
-    (Path(d)/'Panel.java').write_text(java)
-    sp.run(['javac','-encoding','UTF-8','Panel.java'], cwd=d, check=True)
-    sp.run(['java','-ea','Panel'], cwd=d, check=True)
+if __name__ == '__main__':
+    with TemporaryDirectory() as d:
+        (Path(d)/'Panel.java').write_text(java)
+        sp.run(['javac','-encoding','UTF-8','Panel.java'], cwd=d, check=True)
+        sp.run(['java','-ea','Panel'], cwd=d, check=True)
