@@ -45,6 +45,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class FileShareServer {
 
+    /** M2：认证 PIN 由服务实例提供不可变快照；轮换只替换快照，不修改共享数组。 */
+    public interface PinProvider {
+        String getPinSnapshot();
+    }
+
     /** M5：五项开关由外部实现，每请求动态调用，改 pref 后即时生效。 */
     public interface PermissionProvider {
         boolean browse();
@@ -86,7 +91,7 @@ public final class FileShareServer {
 
     private final File rootDir;
     private final String rootCanonical;
-    private final char[] pin;
+    private final PinProvider pinProvider;
     private final PermissionProvider perm;
     private final LogSink log;
     private final TransferCallback transferCb;
@@ -130,12 +135,26 @@ public final class FileShareServer {
         }
     };
 
+    /** 保留旧构造器接口；旧调用方得到一次性的不可变 PIN 快照。 */
     public FileShareServer(File rootDir, char[] pin, PermissionProvider perm, LogSink log, TransferCallback cb) {
+        this(rootDir, immutablePinProvider(pin), perm, log, cb);
+    }
+
+    /** 新服务内部工厂：认证通过实例提供者读取当前不可变快照。 */
+    public static FileShareServer withPinProvider(File rootDir, PinProvider pinProvider,
+                                                   PermissionProvider perm, LogSink log,
+                                                   TransferCallback cb) {
+        return new FileShareServer(rootDir, pinProvider, perm, log, cb);
+    }
+
+    private FileShareServer(File rootDir, PinProvider pinProvider, PermissionProvider perm,
+                            LogSink log, TransferCallback cb) {
         if (rootDir == null) {
             throw new IllegalArgumentException("rootDir is null");
         }
-        if (pin == null || pin.length == 0) {
-            throw new IllegalArgumentException("pin is empty");
+        String initialPin = pinProvider == null ? null : pinProvider.getPinSnapshot();
+        if (initialPin == null || initialPin.isEmpty()) {
+            throw new IllegalArgumentException("pin provider is empty");
         }
         this.rootDir = rootDir;
         try {
@@ -143,9 +162,7 @@ public final class FileShareServer {
         } catch (IOException e) {
             throw new IllegalArgumentException("invalid rootDir", e);
         }
-        // M2：PIN 仅在内存持有，不写文件、不进日志。必须与 Service 的 sPin 共享同一引用：
-        // 「更换 PIN」时 Service 会原地改写该数组内容，服务端要立刻用上新 PIN，故不能 copyOf。
-        this.pin = pin;
+        this.pinProvider = pinProvider;
         this.perm = perm;
         this.log = log == null ? new LogSink() {
             @Override
@@ -153,6 +170,19 @@ public final class FileShareServer {
             }
         } : log;
         this.transferCb = cb == null ? NOOP_CALLBACK : cb;
+    }
+
+    private static PinProvider immutablePinProvider(char[] pin) {
+        if (pin == null || pin.length == 0) {
+            throw new IllegalArgumentException("pin is empty");
+        }
+        final String snapshot = new String(pin);
+        return new PinProvider() {
+            @Override
+            public String getPinSnapshot() {
+                return snapshot;
+            }
+        };
     }
 
     /** 绑定到指定端口；失败抛 IOException，由调用方处理，不自动跳端口。 */
@@ -505,7 +535,11 @@ public final class FileShareServer {
         String user = pair.substring(0, colon);
         String supplied = pair.substring(colon + 1);
         // M2：用户名必须是 aion，PIN 用 MessageDigest.isEqual 常量时间比对。
-        byte[] expected = new String(pin).getBytes(UTF8);
+        String expectedPin = pinProvider.getPinSnapshot();
+        if (expectedPin == null) {
+            return false;
+        }
+        byte[] expected = expectedPin.getBytes(UTF8);
         byte[] actual = supplied.getBytes(UTF8);
         return "aion".equals(user) && MessageDigest.isEqual(expected, actual);
     }

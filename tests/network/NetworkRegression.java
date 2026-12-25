@@ -36,6 +36,43 @@ public final class NetworkRegression {
             require(Arrays.equals(actual, content), tag + " bytes=" + actual.length + " expected=" + content.length);
         } finally { Files.deleteIfExists(tmp); }
     }
+    static void authSnapshotAndNegatives(Path root) throws Exception {
+        char[] callerPin = "482163".toCharArray();
+        FileShareServer legacy = new FileShareServer(root.toFile(), callerPin,
+                AuditNetwork.ALL, line -> {}, null);
+        callerPin[0] = '9';
+        java.util.function.Function<String, Boolean> legacyCheck = encoded -> {
+            Map<String,String> h = new HashMap<>();
+            if (encoded != null) h.put("authorization", encoded);
+            try { return (Boolean) invoke(legacy, "checkBasicAuth", new Class[]{Map.class}, h); }
+            catch (Exception e) { throw new RuntimeException(e); }
+        };
+        require(legacyCheck.apply("Basic " + Base64.getEncoder().encodeToString(b("aion:482163"))),
+                "legacy constructor snapshots caller PIN immutably");
+        require(!legacyCheck.apply("Basic " + Base64.getEncoder().encodeToString(b("aion:982163"))),
+                "mutating caller PIN cannot change server credential");
+        require(!legacyCheck.apply("Basic " + Base64.getEncoder().encodeToString(b("other:482163"))),
+                "wrong username rejected");
+        require(!legacyCheck.apply("Basic " + Base64.getEncoder().encodeToString(b("aion:000000"))),
+                "wrong PIN rejected");
+        require(!legacyCheck.apply("Basic !!!"), "malformed base64 rejected");
+        require(!legacyCheck.apply(null), "missing authorization rejected");
+
+        final java.util.concurrent.atomic.AtomicReference<String> current =
+                new java.util.concurrent.atomic.AtomicReference<>("482163");
+        FileShareServer dynamic = FileShareServer.withPinProvider(root.toFile(), current::get,
+                AuditNetwork.ALL, line -> {}, null);
+        java.util.function.Function<String, Boolean> dynamicCheck = encoded -> {
+            Map<String,String> h = new HashMap<>(); h.put("authorization", encoded);
+            try { return (Boolean) invoke(dynamic, "checkBasicAuth", new Class[]{Map.class}, h); }
+            catch (Exception e) { throw new RuntimeException(e); }
+        };
+        current.set("739105");
+        require(!dynamicCheck.apply("Basic " + Base64.getEncoder().encodeToString(b("aion:482163"))),
+                "rotated PIN immediately rejects prior credential");
+        require(dynamicCheck.apply("Basic " + Base64.getEncoder().encodeToString(b("aion:739105"))),
+                "rotated PIN immediately accepts new credential");
+    }
     static void multipart(Path root) throws Exception {
         FileShareServer s = server(root);
         byte[] content = b("alpha beta"), wire = b(HEAD + "alpha beta" + TAIL);
@@ -265,6 +302,7 @@ public final class NetworkRegression {
         Path root=Paths.get(args[0]); Files.createDirectories(root);
         int rounds=args.length>1?Integer.parseInt(args[1]):64;
         require(rounds>0 && rounds<=10000,"rounds must be 1..10000");
+        test("N02_auth_snapshot_and_negative_credentials",()->authSnapshotAndNegatives(root.resolve("auth")));
         test("N02_multipart_all_split_positions",()->multipart(root.resolve("multipart")));
         test("N03_boundary_prefix_payload",()->prefixes(root.resolve("prefixes")));
         test("N03_missing_terminal_boundary",()->missingTerminator(root.resolve("incomplete")));

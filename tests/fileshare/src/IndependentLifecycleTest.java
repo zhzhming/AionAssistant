@@ -16,18 +16,18 @@ public class IndependentLifecycleTest {
  static FileShareService running() throws Exception { FileShareService s=create(new Plan(Outcome.SUCCESS,false)); join(s); check("RUNNING".equals(FileShareService.getRuntimeState()),"current RUNNING"); return s; }
  static void state(String s) { check(s.equals(FileShareService.getRuntimeState()),"state remains "+s); }
  static void identity(FileShareService b,FileShareServer bs,char[] pin) throws Exception {
-  state("RUNNING"); check(FileShareService.getCurrentPin()==pin,"B PIN array identity unchanged");
-  check(Arrays.equals(pin,bs.pin),"B server shares current PIN content");
+  state("RUNNING"); check(Arrays.equals(pin,bs.pinProvider.getPinSnapshot().toCharArray()),"B server provider exposes current PIN snapshot");
   check(field(b,"server")==bs && bs.running,"B published server unchanged and running");
   check(bs.stopCalls.get()==0,"B server never stopped");
   check(b.stopSelfCalls.get()==0,"B stopSelf never called");
   check(field(null,"currentInstance")==b,"B still current instance");
+  check(FileShareService.getCurrentPin()!=pin,"UI receives a defensive PIN snapshot copy");
  }
  static void stale(Outcome outcome,boolean destroyFirst,boolean ctorGate,boolean stopThrows) throws Exception {
   Plan p=new Plan(outcome,!ctorGate,ctorGate); p.stopThrows=stopThrows;
   FileShareService a=create(p);
   if(ctorGate) check(p.ctorEntered.await(3,TimeUnit.SECONDS),"A constructor paused after PIN capture"); else entered(p);
-  char[] ap=FileShareService.getCurrentPin(); check(p.instance.pin==ap,"A holds original own PIN reference");
+  char[] ap=FileShareService.getCurrentPin(); check(Arrays.equals(ap,p.instance.pinProvider.getPinSnapshot().toCharArray()),"A holds its own PIN snapshot");
   if(destroyFirst) { a.onDestroy(); state("STOPPED"); check(FileShareService.getCurrentPin()==null,"A destruction clears own PIN"); }
   FileShareService b=running(); char[] bp=FileShareService.getCurrentPin(); char[] snapshot=bp.clone();
   FileShareServer bs=(FileShareServer)field(b,"server");
@@ -35,7 +35,7 @@ public class IndependentLifecycleTest {
   if(!destroyFirst) { a.onDestroy(); identity(b,bs,bp); check(a.foregroundStops.get()==1,"old foreground detach invoked once"); }
   int logs=FileSharePrefs.logs.size();
   p.release.countDown(); p.ctorRelease.countDown(); join(a);
-  identity(b,bs,bp); check(Arrays.equals(snapshot,bp),"late A does not mutate B PIN contents");
+  check(Arrays.equals(snapshot,bs.pinProvider.getPinSnapshot().toCharArray()),"late A does not mutate B PIN snapshot");
   check(a.stopSelfCalls.get()==0,"stale A stopSelf never called");
   check(field(a,"server")==null,"A did not publish stale candidate");
   check(!p.instance.running && p.instance.stopCalls.get()==1,"unpublished A candidate closed exactly once");
@@ -54,6 +54,7 @@ public class IndependentLifecycleTest {
   FileShareService a=running(); FileShareServer as=(FileShareServer)field(a,"server"); char[] ap=FileShareService.getCurrentPin();
   FileShareService b=running(); FileShareServer bs=(FileShareServer)field(b,"server"); char[] bp=FileShareService.getCurrentPin();
   check(ap!=bp,"overlapping running instances have separate PIN arrays"); a.onDestroy();
+  check(as.pinProvider.getPinSnapshot()==null,"superseded instance PIN invalidated on destroy");
   check(as.stopCalls.get()==1 && !as.running,"A destroys only own published server"); identity(b,bs,bp);
   b.onDestroy(); check(bs.stopCalls.get()==1,"B own server closed by B destroy");
  }
@@ -76,9 +77,13 @@ public class IndependentLifecycleTest {
   a.onDestroy(); state("STOPPED");
  }
  static void pinRotate() throws Exception {
-  FileShareService a=running(); char[] ap=FileShareService.getCurrentPin(); FileShareServer as=(FileShareServer)field(a,"server");
-  FileShareService.rotatePin(); check(FileShareService.getCurrentPin()==ap && as.pin==ap,"rotate preserves live server PIN reference");
-  check(ap.length==6,"PIN length six"); for(char c:ap) check(c>='0' && c<='9',"PIN character numeric");
+  FileShareService a=running(); char[] before=FileShareService.getCurrentPin(); FileShareServer as=(FileShareServer)field(a,"server");
+  for(int i=0;i<20 && Arrays.equals(before,FileShareService.getCurrentPin());i++) FileShareService.rotatePin();
+  char[] after=FileShareService.getCurrentPin();
+  check(!Arrays.equals(before,after),"rotate publishes a distinct PIN snapshot");
+  check(as.pinProvider.getPinSnapshot().equals(new String(after)),"running server authenticates against rotated PIN snapshot");
+  check(!as.pinProvider.getPinSnapshot().equals(new String(before)),"running server rejects pre-rotation PIN snapshot");
+  check(before.length==6,"PIN length six"); for(char c:after) check(c>='0' && c<='9',"PIN character numeric");
   a.onDestroy(); FileShareService.rotatePin(); check(FileShareService.getCurrentPin()==null,"rotate while off does not generate PIN");
  }
  static void initialLock() throws Exception {
@@ -90,7 +95,7 @@ public class IndependentLifecycleTest {
   CountDownLatch done=new CountDownLatch(1); Thread createB=new Thread(()->{b.onCreate();done.countDown();}); createB.start();
   check(!done.await(100,TimeUnit.MILLISECONDS),"B onCreate cannot interleave PIN capture locked region");
   FileSharePrefs.readRelease.countDown(); check(done.await(3,TimeUnit.SECONDS),"B create resumes after capture unlock"); createB.join(); join(a); join(b);
-  check(p.instance.pin!=q.instance.pin,"old captured PIN is not B new PIN");
+  check(!Arrays.equals(p.instance.pinProvider.getPinSnapshot().toCharArray(),q.instance.pinProvider.getPinSnapshot().toCharArray()),"overlapping services retain independent PIN snapshots");
   char[] bp=FileShareService.getCurrentPin(); FileShareServer bs=(FileShareServer)field(b,"server"); identity(b,bs,bp);
   a.onDestroy(); identity(b,bs,bp); b.onDestroy();
  }
@@ -107,7 +112,8 @@ public class IndependentLifecycleTest {
   check(a.stopSelfCalls.get()==0,"successful startup diagnostic failure does not call stopSelf");
   check(field(a,"server")==p.instance && p.instance.running,"successful startup remains published and running after diagnostic failure");
   check(p.instance.stopCalls.get()==0,"running published server is not prematurely stopped");
-  check(FileShareService.getCurrentPin()==pin && Arrays.equals(snapshot,pin) && p.instance.pin==pin,"successful diagnostic failure preserves live PIN identity and content");
+  check(Arrays.equals(FileShareService.getCurrentPin(),pin) && Arrays.equals(snapshot,pin)
+          && p.instance.pinProvider.getPinSnapshot().equals(new String(pin)),"successful diagnostic failure preserves PIN snapshot and provider");
   check(field(null,"currentInstance")==a,"successful diagnostic failure preserves current owner");
   check(FileSharePrefs.logAttempts.get()==1 && FileSharePrefs.logs.isEmpty(),"success diagnostic was attempted once and failed without failure re-publication");
   a.onDestroy(); state("STOPPED");

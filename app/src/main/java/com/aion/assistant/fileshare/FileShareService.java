@@ -53,8 +53,8 @@ public class FileShareService extends Service {
     /** WakeLock 超时：5 分钟，防止异常时永久持锁 */
     private static final long WAKELOCK_TIMEOUT_MS = 5L * 60L * 1000L;
 
-    /** M2：PIN 仅进程内存，Service 内静态持有，绝不持久化 */
-    private static char[] sPin;
+    /** M2：PIN 只在内存中，以不可变 String 快照按服务实例发布。 */
+    private volatile String pinSnapshot;
     private static final SecureRandom PIN_RANDOM = new SecureRandom();
 
     private FileShareServer server;
@@ -85,9 +85,9 @@ public class FileShareService extends Service {
             return;
         }
         FileSharePrefs.setEnabled(context, false);
-        // M2：关服务即让当前 PIN 失效，下次开启（或 START_STICKY 重建且进程已重启）会生成新 PIN
+        // 服务实例只向自己绑定的认证提供者发布不可变快照。
         synchronized (serverLifecycleLock) {
-            sPin = null;
+            if (currentInstance != null) currentInstance.pinSnapshot = null;
         }
         try {
             context.stopService(new Intent(context, FileShareService.class));
@@ -131,37 +131,21 @@ public class FileShareService extends Service {
         return pin;
     }
 
-    /**
-     * UI 读取当前 PIN 用于显示（只读用途）。
-     * 进程内首次启动服务时生成；关服务或 onDestroy 后返回 null。
-     */
+    /** UI 每次读取拿到独立副本，避免读到正在轮换的半截 PIN。 */
     public static char[] getCurrentPin() {
-        synchronized (serverLifecycleLock) { return sPin; }
+        synchronized (serverLifecycleLock) {
+            if (currentInstance == null || currentInstance.pinSnapshot == null) return null;
+            return currentInstance.pinSnapshot.toCharArray();
+        }
     }
 
-    /**
-     * 「更换 PIN」按钮：生成新 PIN（不落盘）。
-     * 服务已在运行时必须原地改写 sPin 的内容 —— FileShareServer 持有的是同一个 char[] 引用，
-     * 若直接换成新数组，UI 显示新 PIN 而服务端仍校验旧 PIN。
-     */
+    /** 原子发布新 PIN 快照；同一服务的 Server 在下一次认证时立即使用该值。 */
     public static void rotatePin() {
-        // 服务关闭时不生成 PIN，避免关着也显示新 PIN（服务停止时 sPin 被清空）。
         synchronized (serverLifecycleLock) {
-            if (sPin == null) return;
-            for (int i = 0; i < sPin.length; i++) {
-                sPin[i] = (char) (48 + PIN_RANDOM.nextInt(10)); // 48 = ASCII 0
-            }
+            if (currentInstance == null || currentInstance.pinSnapshot == null) return;
+            currentInstance.pinSnapshot = new String(newPin());
             Log.i(TAG, "PIN rotated");
         }
-    }
-
-    /** 取当前 PIN，进程内首次使用时惰性生成（START_STICKY 重建且进程未死则复用） */
-    private static char[] ensurePin() {
-        if (sPin == null) {
-            sPin = newPin();
-            Log.i(TAG, "PIN generated for this process session");
-        }
-        return sPin;
     }
 
     // ------------------------------------------------------------------
@@ -175,7 +159,7 @@ public class FileShareService extends Service {
         synchronized (serverLifecycleLock) {
             destroyed = false;
             currentInstance = this;
-            sPin = newPin();
+            pinSnapshot = new String(newPin());
             runtimeState = "STARTING";
         }
 
@@ -218,10 +202,15 @@ public class FileShareService extends Service {
         FileShareServer candidate = null;
         boolean published = false;
         try {
-            final char[] pin;
+            final FileShareServer.PinProvider pinProvider = new FileShareServer.PinProvider() {
+                @Override
+                public String getPinSnapshot() {
+                    return pinSnapshot;
+                }
+            };
             synchronized (serverLifecycleLock) {
                 if (destroyed || currentInstance != this || !FileSharePrefs.isEnabled(this)) return;
-                pin = ensurePin();
+                if (pinSnapshot == null) return;
             }
             // M5：权限即时生效 —— 每次请求 PermissionProvider 都重新读 FileSharePrefs
             FileShareServer.PermissionProvider perm = new FileShareServer.PermissionProvider() {
@@ -270,7 +259,7 @@ public class FileShareService extends Service {
             };
 
             File root = new File(FileSharePrefs.getRootPath(this));
-            candidate = new FileShareServer(root, pin, perm, logSink, transferCb);
+            candidate = FileShareServer.withPinProvider(root, pinProvider, perm, logSink, transferCb);
             candidate.start(PORT);
             synchronized (serverLifecycleLock) {
                 if (destroyed || currentInstance != this || !FileSharePrefs.isEnabled(this)) return;
@@ -360,9 +349,9 @@ public class FileShareService extends Service {
         synchronized (serverLifecycleLock) {
             destroyed = true;
             stopping = server; server = null;
+            pinSnapshot = null;
             if (currentInstance == this) {
                 currentInstance = null;
-                sPin = null;
                 if (!"FAILED".equals(runtimeState)) runtimeState = "STOPPED";
             }
         }
@@ -381,7 +370,6 @@ public class FileShareService extends Service {
         } finally {
             wakeLock = null;
         }
-        // PIN was cleared above only if this instance still owned it.
         // 移除常驻通知（compileSdk 31 / targetSdk 28 下 stopForeground(true) 是标准写法）
         stopForeground(true);
         super.onDestroy();
