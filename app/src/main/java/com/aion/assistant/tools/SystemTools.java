@@ -162,9 +162,17 @@ public final class SystemTools {
         return result;
     }
 
-    /** 当前运行的应用进程数量。 */
+    /** 当前可见的应用进程数。-1 表示列表不可用，避免将未知显示为 0。 */
     public static int countRunningProcesses(Context context) {
-        return listRunningProcesses(context).size();
+        ActivityManager am = getActivityManager(context);
+        if (am == null) return -1;
+        List<ActivityManager.RunningAppProcessInfo> processes = am.getRunningAppProcesses();
+        if (processes == null) return -1;
+        int count = 0;
+        for (ActivityManager.RunningAppProcessInfo info : processes) {
+            if (info != null && info.processName != null && !info.processName.isEmpty()) count++;
+        }
+        return count;
     }
 
     // =====================================================================

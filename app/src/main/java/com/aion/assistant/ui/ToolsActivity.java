@@ -7,7 +7,10 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AppCompatActivity;
+import com.aion.assistant.tools.NetworkReader;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import com.aion.assistant.R;
 import com.aion.assistant.display.DisplayController;
@@ -16,11 +19,11 @@ import com.aion.assistant.tools.SystemTools;
 /**
  * 「系统工具」页面 —— 车机调优用的工具集合。
  *
- * 卡片（12-24 UI 去重后）：内存、动画速度、屏幕信息。
+ * 卡片：网络诊断、内存、动画速度、屏幕信息。
  * 「清理后台」并入 应用管理→后台管理；自动旋转并入 系统控制→屏幕旋转方向；
  * 设备信息并入 概览设备卡。
  *
- * 所有业务逻辑都在 {@link SystemTools} 里，本类只负责「读 → 显示 → 响应点击」。
+ * 系统信息由 SystemTools 和 NetworkReader 提供，本类只负责「读 → 显示 → 响应点击」。
  */
 public class ToolsActivity extends ImmersiveBaseActivity {
     /** 内存 / 进程数的自动刷新周期（毫秒） */
@@ -43,14 +46,12 @@ public class ToolsActivity extends ImmersiveBaseActivity {
     /** 主线程 Handler：用于周期性刷新内存 */
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    /** 周期刷新任务：每 2 秒重读一次内存与进程数（只在页面可见时运行） */
-    private final Runnable periodicRefresh = new Runnable() {
-        @Override
-        public void run() {
-            refreshMemory();
-            handler.postDelayed(this, REFRESH_INTERVAL_MS);
-        }
-    };
+    // One worker; schedule the next poll only after the previous result is rendered.
+    private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 10,
+            TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+    private int generation;
+    private boolean visible;
+    private TextView network, check;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -68,15 +69,17 @@ public class ToolsActivity extends ImmersiveBaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        // 回到页面时全量刷新一次（用户在别处改了动画也能立刻反映出来）
+        visible = true;
+        check.setEnabled(true);
+        refreshNetwork();
         refreshAll();
-        // 启动周期刷新
-        handler.removeCallbacks(periodicRefresh);
-        handler.postDelayed(periodicRefresh, REFRESH_INTERVAL_MS);
     }
 
     @Override
     protected void onPause() {
+        visible = false;
+        generation++;
+        worker.getQueue().clear();
         super.onPause();
         // 页面不可见时停掉所有回调，避免后台空转和内存泄漏
         handler.removeCallbacksAndMessages(null);
@@ -85,6 +88,7 @@ public class ToolsActivity extends ImmersiveBaseActivity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        worker.shutdownNow();
         super.onDestroy();
     }
 
@@ -93,6 +97,9 @@ public class ToolsActivity extends ImmersiveBaseActivity {
     // =====================================================================
 
     private void bindViews() {
+        network = findViewById(R.id.network_report);
+        check = findViewById(R.id.network_check);
+        check.setOnClickListener(v -> refreshNetwork());
         tvMemoryPercent = findViewById(R.id.tv_memory_percent);
         tvMemoryDetail = findViewById(R.id.tv_memory_detail);
         tvProcessCount = findViewById(R.id.tv_process_count);
@@ -127,19 +134,55 @@ public class ToolsActivity extends ImmersiveBaseActivity {
         refreshScreenInfo();
     }
 
-    /** 内存 + 运行进程数：每次都实时向系统查询。 */
-    private void refreshMemory() {
-        SystemTools.MemorySnapshot memory = SystemTools.readMemory(this);
+    private void refreshNetwork() {
+        if (!visible || !check.isEnabled()) return;
+        final int token = generation;
+        check.setEnabled(false);
+        network.setText("正在读取网络设置…");
+        worker.execute(() -> {
+            String result = NetworkReader.read(getApplicationContext());
+            handler.post(() -> {
+                if (!visible || token != generation) return;
+                network.setText(result);
+                check.setEnabled(true);
+            });
+        });
+    }
 
+    private void refreshMemory() {
+        if (!visible) return;
+        final int token = generation;
+        worker.execute(() -> {
+            SystemTools.MemorySnapshot snapshot = null;
+            int count = -1;
+            try { snapshot = SystemTools.readMemory(getApplicationContext()); }
+            catch (RuntimeException ignored) { /* Leave unavailable, not zero. */ }
+            try { count = SystemTools.countRunningProcesses(getApplicationContext()); }
+            catch (RuntimeException ignored) { /* Keep memory result. */ }
+            final SystemTools.MemorySnapshot memory = snapshot;
+            final int processes = count;
+            handler.post(() -> {
+                if (!visible || token != generation) return;
+                tvProcessCount.setText(processes < 0 ? "进程数未知" : "可见进程：" + processes + " 个");
+                renderMemory(memory);
+                handler.postDelayed(this::refreshMemory, REFRESH_INTERVAL_MS);
+            });
+        });
+    }
+
+    private void renderMemory(SystemTools.MemorySnapshot memory) {
+        if (memory == null || memory.totalMem <= 0) {
+            tvMemoryPercent.setText("—");
+            tvMemoryDetail.setText("内存信息暂不可用");
+            pbMemory.setProgress(0);
+            return;
+        }
         tvMemoryPercent.setText(memory.usedPercent + "%");
         pbMemory.setProgress(memory.usedPercent);
         tvMemoryDetail.setText("已用 " + SystemTools.formatBytes(memory.usedMem)
                 + " / 总量 " + SystemTools.formatBytes(memory.totalMem)
                 + "，可用 " + SystemTools.formatBytes(memory.availMem)
                 + (memory.lowMemory ? "（系统低内存）" : ""));
-
-        int processCount = SystemTools.countRunningProcesses(this);
-        tvProcessCount.setText("运行进程：" + processCount + " 个");
     }
 
     /** 三档系统动画倍率：读回真实值显示，避免「看着改了其实没改」。 */
@@ -172,7 +215,9 @@ public class ToolsActivity extends ImmersiveBaseActivity {
      * 所以 Toast 和读回刷新都放进回调里做。
      */
     private void applyAnimationScale(final float scale) {
+        final int token = generation;
         SystemTools.setAllAnimationScales(this, scale, success -> {
+            if (!visible || token != generation || isFinishing() || isDestroyed()) return;
             if (success) {
                 Toast.makeText(this, "系统动画已设为 " + SystemTools.formatScale(scale),
                         Toast.LENGTH_SHORT).show();

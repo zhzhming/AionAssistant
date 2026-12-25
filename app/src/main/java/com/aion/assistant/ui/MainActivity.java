@@ -471,7 +471,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         List<Feature> sys = new ArrayList<>();
         sys.add(new Feature("⚙", "ADB 开关", "仅连接可信设备，用后请关闭", R.color.ios_blue, R.drawable.ic_adb, this::showAdbDialog,
                 MOD_SYSTEM, adbToggle));
-        sys.add(new Feature("⚒", "系统工具", "内存与动画速度", R.color.ios_teal, R.drawable.ic_tools, this::openTools,
+        sys.add(new Feature("⚒", "系统工具", "网络诊断与性能设置", R.color.ios_teal, R.drawable.ic_tools, this::openTools,
                 MOD_SYSTEM, null));
         sys.add(new Feature("♪", "媒体监听", "正在播放的歌名与进度", R.color.ios_orange, R.drawable.ic_media, this::openMedia,
                 MOD_MEDIA, null));
@@ -2534,7 +2534,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         swAddBlock(left, swGroupHead("更多", null), 0, 0);
         LinearLayout moreCard = swGroupCard();
         moreCard.addView(swEntryRow(R.drawable.ic_tools, SW_ORANGE, "系统工具",
-                "内存、动画速度与屏幕信息", null, this::openTools));
+                "网络诊断、内存、动画与屏幕", null, this::openTools));
         moreCard.addView(swDivider(84));
         moreCard.addView(swEntryRow(R.drawable.ic_shell, SW_GRAY, "Shell 终端",
                 "执行系统命令", "谨慎操作", this::openShell));
