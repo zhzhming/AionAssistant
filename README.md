@@ -3,8 +3,9 @@
 > 让每位车友都能自己开 ADB、自己装 App。
 > 从零编写的原生 Android App，开源。
 
-当前源码：**v0.5.30（80）候选版**，未在实车验收。见 [1.0 路线与验收标准](docs/STABILITY_ROADMAP.md)。正式制品以 [Releases](https://github.com/zhzhming/AionAssistant/releases) 为准。
+当前源码：**v0.5.31（81）候选版**，未在实车验收。见 [1.0 路线与验收标准](docs/STABILITY_ROADMAP.md)。正式制品以 [Releases](https://github.com/zhzhming/AionAssistant/releases) 为准。
 
+- 首页只在顶部光晕可能可见的区域绘制第二层。API 27 模拟器上可[复测像素和绘制面积](tests/home-glass/README.md)，尚无实车帧率结论。
 - 布局文字集中为字符串资源，首页、开关与悬浮球复用绘制对象。驻车只读验收见 [采样说明](docs/parked-sample.md)，不自动连接车机。
 - 系统工具 → 网络诊断：进入页面或点「重新检查」时读取默认网络、Android 联网验证及代理状态。只读，不请求外部网址，不保存或显示代理地址。系统未验证并不等于断网；有代理也不代表代理故障。若多个应用同时无法加载，请核对热点及代理服务；更改全局设置前先确认用途并记录原值。
 - 工具页内存和进程查询改为后台串行执行，页面暂停时取消排队任务，舍弃过期结果。无新增权限。
