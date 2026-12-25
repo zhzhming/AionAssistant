@@ -1015,6 +1015,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         private String label;      // 非空时显示文字（处理中 / 无法读取），不画白钮
         private OnChange listener;
         private Runnable retryRead;
+        private View.OnKeyListener retryKeysGuard;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF track = new RectF();
         private final Paint.FontMetrics metrics = new Paint.FontMetrics();
@@ -1064,6 +1065,12 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             setMeasuredDimension(Math.round(62 * unit), Math.round(36 * unit));
+        }
+
+        // 禁用期间 View 跳过 OnKeyListener；也要记住此时送达的确认键按下。
+        @Override public boolean dispatchKeyEvent(KeyEvent event) {
+            if (retryKeysGuard != null && retryKeysGuard.onKey(this, event.getKeyCode(), event)) return true;
+            return super.dispatchKeyEvent(event);
         }
 
         @Override public boolean performClick() {
@@ -1815,9 +1822,7 @@ public class MainActivity extends ImmersiveBaseActivity {
 
             boolean blocked() { return !sw.isEnabled() || sw.label != null; }
 
-            void retryIfNeeded() {
-                if (sw.isEnabled() && sw.label != null) sw.performClick();
-            }
+            boolean needsRetry() { return sw.isEnabled() && sw.label != null; }
 
             @Override public boolean onTouch(View v, MotionEvent e) {
                 int action = e.getActionMasked();
@@ -1835,7 +1840,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                     if (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop) tap = false;
                     if (action == MotionEvent.ACTION_UP) {
                         captured = false;
-                        if (tap) retryIfNeeded();
+                        if (tap && needsRetry()) pill.performClick();
                     }
                 }
                 return true;
@@ -1864,14 +1869,15 @@ public class MainActivity extends ImmersiveBaseActivity {
                     boolean retry = (retryKeys & bit) != 0;
                     capturedKeys &= ~bit;
                     retryKeys &= ~bit;
-                    if (retry && !e.isCanceled()) retryIfNeeded();
+                    if (retry && !e.isCanceled() && needsRetry()) pill.performClick();
                 }
                 return true;
             }
         }
         Guard guard = new Guard();
         target.setOnTouchListener(guard);
-        target.setOnKeyListener(guard);
+        if (target == sw) sw.retryKeysGuard = guard;
+        else target.setOnKeyListener(guard);
     }
 
     /** 入口行：44dp 图标块 + 标题/说明 + 可选 chip + 右箭头 */

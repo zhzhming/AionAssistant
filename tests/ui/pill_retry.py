@@ -26,7 +26,7 @@ public class MainActivity {
  }
  static class KeyEvent {
     static final int KEYCODE_DPAD_CENTER=23,KEYCODE_ENTER=66,KEYCODE_SPACE=62,KEYCODE_NUMPAD_ENTER=160,ACTION_DOWN=0,ACTION_UP=1;
-    int a;boolean cancel;KeyEvent(int a,boolean c){this.a=a;cancel=c;}
+    int a,k;int getKeyCode(){return k;}boolean cancel;KeyEvent(int a,boolean c){this.a=a;cancel=c;}
     boolean isCanceled(){return cancel;}int getAction(){return a;}int getRepeatCount(){return 0;}
  }
  static class ViewConfiguration {static ViewConfiguration get(Object c){return new ViewConfiguration();}int getScaledTouchSlop(){return 8;}}
@@ -45,10 +45,14 @@ public class MainActivity {
     }
     void flush(){if(posted){posted=false;performClick();}}
     void confirm(int k,int a,boolean cancel){
-        if(!enabled)return;
-        if(key!=null&&key.onKey(this,k,new KeyEvent(a,cancel)))return;
-        if(a==0)pressed=true;
-        else if(pressed){pressed=false;if(!cancel)performClick();}
+        KeyEvent e=new KeyEvent(a,cancel);e.k=k;dispatchKeyEvent(e);
+    }
+    public boolean dispatchKeyEvent(KeyEvent e){
+        if(!enabled)return true;
+        if(key!=null&&key.onKey(this,e.k,e))return true;
+        if(e.a==0)pressed=true;
+        else if(pressed){pressed=false;if(!e.cancel)performClick();}
+        return true;
     }
     Runnable load; boolean enabled=true,attached=true; String desc; java.util.function.Consumer<View> click;
     public boolean performClick(){if(click!=null)click.accept(this);return click!=null;}
@@ -60,7 +64,7 @@ public class MainActivity {
  static class SwSwitch extends View {
     '''+section('interface OnChange {','private final Paint paint')+'''
     SwSwitch(Object c,int i){} void invalidate(){} void setAlpha(float f){} void setChecked(boolean b){checked=b;}
-    '''+section('void setOnChange(OnChange','/** 仅改变外观')+section('void setLabel(String text)','@Override protected void onDetached').replace('android.text.TextUtils.equals','java.util.Objects.equals')+section('@Override public boolean performClick()', '@Override protected void onDraw')+'''
+    '''+section('void setOnChange(OnChange','/** 仅改变外观')+section('void setLabel(String text)','@Override protected void onDetached').replace('android.text.TextUtils.equals','java.util.Objects.equals')+section('@Override public boolean dispatchKeyEvent(', '@Override protected void onDraw')+'''
  }
  static class Toast {static int count,LENGTH_SHORT; static Toast makeText(Object a,String b,int c){return new Toast();}void show(){count++;}}
  boolean finishing,dead; boolean isFinishing(){return finishing;} boolean isDestroyed(){return dead;}
@@ -154,6 +158,9 @@ public class MainActivity {
             new MainActivity().race(card,mode,st);
         for(int mode:new int[]{2,3,4,5})new MainActivity().cancel(card,mode);
     }
+    MainActivity d=new MainActivity();d.sw.performClick();d.sw.confirm(66,0,false);
+    d.f.reply(0,ToggleState.ON);d.sw.confirm(62,0,false);d.sw.confirm(66,1,false);d.sw.confirm(62,1,true);
+    assert d.writes==0&&d.f.reads.size()==1;
     MainActivity b=new MainActivity();b.sw.performClick();
     b.card.event(0,12);b.card.confirm(66,0,false);b.f.reply(0,ToggleState.OFF);
     b.card.event(1,12);b.card.flush();b.card.confirm(66,1,false);
