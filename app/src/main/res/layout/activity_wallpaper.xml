@@ -39,7 +39,7 @@
                 android:paddingTop="10dp"
                 android:paddingEnd="18dp"
                 android:paddingBottom="10dp"
-                android:text="‹ 返回"
+                android:text="@string/common_back_arrow"
                 android:textColor="@color/ios_blue"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -54,7 +54,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="车机壁纸"
+                    android:text="@string/wallpaper_title"
                     android:textColor="@color/ios_text"
                     android:textSize="34sp"
                     android:textStyle="bold" />
@@ -63,7 +63,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="内置壁纸 · 本地图源 · 昼夜自动 · 裁剪预览"
+                    android:text="@string/wallpaper_subtitle"
                     android:textColor="@color/ios_subtext"
                     android:textSize="17sp" />
             </LinearLayout>
@@ -76,7 +76,7 @@
             android:layout_marginTop="14dp"
             android:background="@color/ios_orange"
             android:padding="12dp"
-            android:text="壁纸仅在桌面「车模模式」显示，请从地图模式切换后查看。"
+            android:text="@string/wallpaper_scope"
             android:textColor="@color/ios_card"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -106,7 +106,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="启用车机壁纸"
+                        android:text="@string/wallpaper_enable"
                         android:textColor="@color/ios_text"
                         android:textSize="19sp"
                         android:textStyle="bold" />
@@ -115,7 +115,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="开机自动启用，关闭后恢复原壁纸"
+                        android:text="@string/wallpaper_help"
                         android:textColor="@color/ios_subtext"
                         android:textSize="15sp" />
                 </LinearLayout>
@@ -138,7 +138,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:lineSpacingExtra="3dp"
-                android:text="当前：未启用"
+                android:text="@string/wallpaper_disabled"
                 android:textColor="@color/ios_text"
                 android:textSize="16sp" />
 
@@ -148,7 +148,7 @@
                 android:layout_marginTop="8dp"
                 android:background="@color/ios_orange"
                 android:padding="10dp"
-                android:text="可分别设置日间和夜间壁纸。"
+                android:text="@string/wallpaper_hint"
                 android:textColor="@color/ios_card"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -167,7 +167,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="预览与裁剪"
+                android:text="@string/wallpaper_crop"
                 android:textColor="@color/ios_text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
@@ -182,7 +182,7 @@
                     android:id="@+id/iv_preview"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:contentDescription="壁纸预览"
+                    android:contentDescription="@string/wallpaper_preview"
                     android:scaleType="matrix" />
 
                 <!-- 空状态引导：未选壁纸时覆盖黑色预览区，告诉用户下一步做什么 -->
@@ -193,7 +193,7 @@
                     android:gravity="center"
                     android:lineSpacingExtra="6dp"
                     android:padding="24dp"
-                    android:text="点击「设置日间壁纸」选择内置或本地图片。"
+                    android:text="@string/wallpaper_select"
                     android:textColor="#FFFFFFFF"
                     android:textSize="17sp"
                     android:background="#99000000" />
@@ -203,7 +203,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:text="焦点 X（左 → 右）"
+                android:text="@string/wallpaper_focus_x"
                 android:textColor="@color/ios_text"
                 android:textSize="16sp" />
 
@@ -218,7 +218,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="焦点 Y（上 → 下）"
+                android:text="@string/wallpaper_focus_y"
                 android:textColor="@color/ios_text"
                 android:textSize="16sp" />
 
@@ -233,7 +233,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="缩放（0.05× → 6×）"
+                android:text="@string/wallpaper_zoom"
                 android:textColor="@color/ios_text"
                 android:textSize="16sp" />
 
@@ -249,7 +249,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="水平 0.50　垂直 0.50　缩放 1.00×"
+                android:text="@string/wallpaper_position"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
         </LinearLayout>
@@ -267,7 +267,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="图源（本地文件）"
+                android:text="@string/wallpaper_source"
                 android:textColor="@color/ios_text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
@@ -276,7 +276,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="设置日间壁纸（点击选取，含内置壁纸）"
+                android:text="@string/wallpaper_day"
                 android:textColor="@color/ios_text"
                 android:textSize="16sp" />
 
@@ -290,7 +290,7 @@
                 android:focusable="true"
                 android:foreground="?android:attr/selectableItemBackground"
                 android:padding="12dp"
-                android:text="未选择（点击选取）"
+                android:text="@string/wallpaper_unselected"
                 android:textColor="@color/ios_blue"
                 android:textSize="15sp" />
 
@@ -298,7 +298,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="设置夜间壁纸（点击选取，含内置壁纸）"
+                android:text="@string/wallpaper_night"
                 android:textColor="@color/ios_text"
                 android:textSize="16sp" />
 
@@ -312,7 +312,7 @@
                 android:focusable="true"
                 android:foreground="?android:attr/selectableItemBackground"
                 android:padding="12dp"
-                android:text="未选择（点击选取）"
+                android:text="@string/wallpaper_unselected"
                 android:textColor="@color/ios_blue"
                 android:textSize="15sp" />
 
@@ -327,7 +327,7 @@
                 android:foreground="?android:attr/selectableItemBackground"
                 android:gravity="center"
                 android:padding="12dp"
-                android:text="应用并刷新壁纸"
+                android:text="@string/wallpaper_apply"
                 android:textColor="@color/ios_blue"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -339,7 +339,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:lineSpacingExtra="4dp"
-            android:text="壁纸随车机昼夜模式切换。可选内置壁纸，或将 JPG、JPEG、PNG、BMP、WebP、MP4 文件放入 /sdcard/ 下的 Wallpapers、Pictures 或 Download 文件夹。"
+            android:text="@string/wallpaper_formats"
             android:textColor="@color/ios_subtext"
             android:textSize="14sp" />
     </LinearLayout>

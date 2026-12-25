@@ -19,7 +19,6 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Point;
 import android.graphics.Typeface;
@@ -558,6 +557,7 @@ public class BackKeyService extends Service {
     private class OrbView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
+        private LinearGradient orbGradient;
         private boolean pressedVisual = false;
         private boolean draggingVisual = false;
 
@@ -583,8 +583,17 @@ public class BackKeyService extends Service {
         }
 
         @Override
+        protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+            super.onSizeChanged(w, h, oldW, oldH);
+            float r = Math.min(w, h) / 2f - dp(3);
+            orbGradient = r > 0 ? new LinearGradient(w / 2f, h / 2f - r, w / 2f, h / 2f + r,
+                    0xFF3A4E6B, 0xFF16202F, Shader.TileMode.CLAMP) : null;
+        }
+
+        @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            if (orbGradient == null) return;
             float w = getWidth();
             float h = getHeight();
             float cx = w / 2f;
@@ -600,15 +609,14 @@ public class BackKeyService extends Service {
 
             // 暗底柔和球：深蓝灰纵向渐变（参照主人认可的悬浮 home 键）
             paint.setAlpha(255);
-            paint.setShader(new LinearGradient(cx, cy - r, cx, cy + r,
-                    0xFF3A4E6B, 0xFF16202F, Shader.TileMode.CLAMP));
+            paint.setShader(orbGradient);
             canvas.drawCircle(cx, cy, r, paint);
             paint.setShader(null);
 
             // 顶部柔光（大而淡，不做硬高光块）
             paint.setColor(0x1FFFFFFF);
-            canvas.drawOval(new RectF(cx - r * 0.72f, cy - r * 0.92f,
-                    cx + r * 0.72f, cy - r * 0.18f), paint);
+            canvas.drawOval(cx - r * 0.72f, cy - r * 0.92f,
+                    cx + r * 0.72f, cy - r * 0.18f, paint);
 
             // 边缘细描边 + 顶部边缘提亮弧（home 键的标志性 rim light）
             paint.setStyle(Paint.Style.STROKE);
@@ -619,8 +627,8 @@ public class BackKeyService extends Service {
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setColor(0xB3DCE9F7);
             float rimInset = paint.getStrokeWidth() / 2f + 0.5f;
-            canvas.drawArc(new RectF(cx - r + rimInset, cy - r + rimInset,
-                    cx + r - rimInset, cy + r - rimInset), 195f, 150f, false, paint);
+            canvas.drawArc(cx - r + rimInset, cy - r + rimInset,
+                    cx + r - rimInset, cy + r - rimInset, 195f, 150f, false, paint);
 
             // 图标外淡圆环（圆形图标感）
             paint.setStrokeWidth(Math.max(1f, dp(1)));

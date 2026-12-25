@@ -33,7 +33,7 @@
             android:paddingTop="10dp"
             android:paddingEnd="18dp"
             android:paddingBottom="10dp"
-            android:text="‹ 返回"
+            android:text="@string/common_back_arrow"
             android:textColor="@color/ios_blue"
             android:textSize="17sp"
             android:textStyle="bold" />
@@ -43,7 +43,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="20dp"
             android:layout_weight="1"
-            android:text="后台管理"
+            android:text="@string/taskmgr_title"
             android:textColor="@color/ios_text"
             android:textSize="34sp"
             android:textStyle="bold" />
@@ -56,7 +56,7 @@
         android:layout_marginTop="16dp"
         android:background="@drawable/bg_card"
         android:padding="16dp"
-        android:text="清理会强制停止选中的应用。语音、导航、桌面、蓝牙等核心服务已保护。"
+        android:text="@string/taskmgr_warning"
         android:textColor="@color/ios_subtext"
         android:textSize="16sp" />
 
@@ -73,7 +73,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="运行中：读取中…"
+            android:text="@string/taskmgr_status"
             android:textColor="@color/ios_text"
             android:textSize="17sp" />
 
@@ -89,7 +89,7 @@
             android:paddingTop="10dp"
             android:paddingEnd="20dp"
             android:paddingBottom="10dp"
-            android:text="一键清理"
+            android:text="@string/taskmgr_clean"
             android:textColor="@color/ios_blue"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -100,7 +100,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="正在读取运行中的 App…"
+        android:text="@string/taskmgr_reading_apps"
         android:textColor="@color/ios_subtext"
         android:textSize="15sp" />
 

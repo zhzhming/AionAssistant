@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Hermetic fixtures. Child processes are forbidden, including adb."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+import parked_sample as s
+
+BASE = '0,100,8000100,\n0,200,20000200,'
+MORE = '0,300,10000300,\n0,400,30000400,'
+HEAD = '** Graphics info for pid 9876 [com.aion.assistant] **\nStats since: 300ns\nJanky frames: 99%\n'
+ARGS = ['--serial', 'hidden:5559', '--port', '5037', '--parked-confirmed']
+
+
+def win(rows, name='private-window'):
+    return f'Window: {name}\n---PROFILEDATA---\nFlags,IntendedVsync,FrameCompleted,\n{rows}\n---PROFILEDATA---\n'
+
+
+A = HEAD + win(BASE)
+B = HEAD + win(BASE + '\n' + MORE)
+
+
+class Test(unittest.TestCase):
+    def test_delta(self):
+        d = s.delta(A, B)
+        self.assertEqual((d['status'], d['n'], d['p50_ms'], d['p95_ms']), ('ok', 2, 10, 30))
+        self.assertEqual(s.delta(A, A)['status'], 'no_new_frames')
+        self.assertEqual(s.delta(A, HEAD+win(''))['status'], 'empty_or_invalid')
+        self.assertNotIn('p95_ms', s.delta(A, HEAD+win(MORE)))
+        self.assertTrue(s.delta(A, B.replace(BASE, BASE.splitlines()[1]))['history_evicted'])
+
+    def test_flags(self):
+        rows = ['1,0,0,']*9 + ['2,0,0,']*14 + [f'0,{x},{x+10},' for x in range(91,182)]
+        d = s.delta(HEAD+win('\n'.join(rows[:25])), HEAD+win('\n'.join(rows)))
+        self.assertEqual((d['status'], d['after'], d['n']), ('ok', 91, 89))
+        self.assertEqual((d['excluded_before'], d['excluded_after'], d['invalid_after']), (23,23,0))
+
+    def test_corrupt(self):
+        bad = '-1,500,501,\n0,600,600,\n0,700,9223372036854775807,\n0,800,x,'
+        d = s.delta(A, B.replace(MORE, MORE+'\n'+bad))
+        self.assertEqual((d['status'], d['invalid_after'], d['n']), ('partial', 4, 2))
+        self.assertEqual(s.delta(A, B.replace('8000100', '8000101'))['status'], 'inconsistent_rows')
+
+    def test_refuse(self):
+        for text, why in [(None, 'missing'), (HEAD, 'missing_profile'), ('noise', 'unknown_process'),
+                          (B[:-5], 'truncated'), (B.replace(MORE, '0,1'), 'truncated'),
+                          (B.replace('9876', '9877'), 'process_restarted'),
+                          (B.replace('300ns', '333ns'), 'stats_reset'),
+                          (B.replace('private', 'other'), 'window_changed'),
+                          (B+win(BASE), 'ambiguous_window')]:
+            with self.subTest(why=why), self.assertRaisesRegex(ValueError, why):
+                s.delta(A, text)
+        with self.assertRaisesRegex(ValueError, 'ambiguous_window'):
+            s.delta(A+win(BASE,'two'), B+win(MORE,'two'))
+
+    def test_identity(self):
+        for sdk, model, dev, emu in [('26','G6SA-r8a7796','g6sa',False), ('27','G6SA-r8a7796','g6sa',True),
+                                     ('27','fakeG6SA-r8a7796','g6sa',False), ('27','x','redroid8_arm64',False),
+                                     ('27','x','redroid8_arm64x',True)]:
+            with self.assertRaisesRegex(ValueError, 'target_rejected'):
+                s.verify(iter_get([sdk,model,dev]), emu)
+        with self.assertRaisesRegex(ValueError, 'package_unverified'):
+            s.verify(iter_get(['27','x','redroid8_arm64',None]), True)
+        s.verify(iter_get(['27','x','redroid8_arm64','package:/hidden/base.apk']), True)
+
+    def test_state(self):
+        service = '* ServiceRecord{abc u0 com.aion.assistant/.daynight.LampObserverService}\nprivate'
+        d = s.snapshot(iter_get(['9876',service,'2']), 'wake-after')
+        self.assertEqual(d, dict(phase='wake-after', process='present', lamp_service='record_seen', ui_night_mode=2))
+        d = s.snapshot(iter_get([None,'denied','null']), 'day-before')
+        self.assertEqual((d['process'],d['lamp_service'],d['ui_night_mode']), ('unknown','unknown',None))
+
+    def test_cli(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            for args in [[], ARGS[:-1], ARGS+['--emulator'], ARGS+['--port','65536']]:
+                with self.assertRaises(SystemExit):
+                    s.main(args+['frames'])
+        probes = ['27','G6SA-r8a7796','g6sa','package:/hidden/base.apk']
+        buf = io.StringIO()
+        with patch.object(s,'read',side_effect=probes+[A]+probes+[B]) as read, \
+                patch.object(s.time,'sleep'), contextlib.redirect_stdout(buf):
+            self.assertEqual(s.main(ARGS+['frames']), 0)
+        self.assertEqual(json.loads(buf.getvalue())['n'], 2)
+        self.assertNotRegex(buf.getvalue(), 'private|9876|hidden|5559|99%')
+        self.assertEqual(read.call_args[0], ('hidden:5559',5037,'dumpsys','gfxinfo',s.PKG,'framestats'))
+
+
+def iter_get(values):
+    items = iter(values)
+    return lambda *args: next(items)
+
+
+if __name__ == '__main__':
+    with patch.object(s.subprocess, 'run', side_effect=AssertionError('child process forbidden')):
+        unittest.main(verbosity=2)

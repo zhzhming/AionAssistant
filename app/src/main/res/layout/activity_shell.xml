@@ -31,7 +31,7 @@
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
             android:paddingBottom="8dp"
-            android:text="‹ 返回"
+            android:text="@string/common_back_arrow"
             android:textColor="@color/ios_blue"
             android:textSize="17sp" />
 
@@ -39,7 +39,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
-            android:text="Shell 终端"
+            android:text="@string/shell_title"
             android:textColor="@color/ios_text"
             android:textSize="28sp"
             android:textStyle="bold" />
@@ -54,7 +54,7 @@
             android:minHeight="48dp"
             android:focusable="true"
             android:gravity="end|center_vertical"
-            android:text="作业与设置诊断 ›"
+            android:text="@string/shell_diagnostics"
             android:textColor="@color/ios_blue"
             android:textSize="17sp" />
     </LinearLayout>
@@ -77,12 +77,12 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:hint="输入命令，例如 id"
+            android:hint="@string/shell_hint"
             android:imeOptions="actionSend"
             android:inputType="textNoSuggestions"
             android:maxLines="1"
             android:singleLine="true"
-            android:text="id"
+            android:text="@string/shell_example"
             android:textColor="@color/ios_text"
             android:textColorHint="@color/ios_subtext"
             android:textSize="16sp"
@@ -95,7 +95,7 @@
             android:layout_marginStart="10dp"
             android:backgroundTint="@color/ios_blue"
             android:minWidth="88dp"
-            android:text="执行"
+            android:text="@string/shell_run"
             android:textColor="#FFFFFF"
             android:textSize="17sp" />
 
@@ -106,7 +106,7 @@
             android:layout_marginStart="8dp"
             android:backgroundTint="@color/ios_divider"
             android:minWidth="88dp"
-            android:text="清空"
+            android:text="@string/shell_clear"
             android:textColor="@color/ios_text"
             android:textSize="17sp" />
     </LinearLayout>

@@ -938,6 +938,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     private static class SwGlyph extends View {
         static final int CAR = 0, HOME = 1, PALETTE = 2;
         private final int kind;
+        private final Path glyphPath = new Path();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float unit;
 
@@ -959,7 +960,8 @@ public class MainActivity extends ImmersiveBaseActivity {
             canvas.translate((w - 24f * s) / 2f, (h - 24f * s) / 2f);
             canvas.scale(s, s);
             paint.setStrokeWidth(1.8f);
-            Path p = new Path();
+            Path p = glyphPath;
+            p.rewind();
             if (kind == CAR) {
                 p.moveTo(5f, 11f);
                 p.lineTo(6.6f, 6.8f);
@@ -968,7 +970,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                 p.quadTo(17.0f, 5.5f, 17.4f, 6.8f);
                 p.lineTo(19f, 11f);
                 canvas.drawPath(p, paint);
-                canvas.drawRoundRect(new RectF(3f, 11f, 21f, 17f), 2f, 2f, paint);
+                canvas.drawRoundRect(3f, 11f, 21f, 17f, 2f, 2f, paint);
                 canvas.drawCircle(7f, 17.5f, 1.6f, paint);
                 canvas.drawCircle(17f, 17.5f, 1.6f, paint);
             } else if (kind == HOME) {
@@ -1011,6 +1013,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         private String label;      // 非空时显示文字（处理中 / 无法读取），不画白钮
         private OnChange listener;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF track = new RectF();
+        private final Paint.FontMetrics metrics = new Paint.FontMetrics();
         private final float unit;
         private ValueAnimator animator;
 
@@ -1072,7 +1076,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             float w = getWidth(), h = getHeight();
             float trackW = Math.min(w, 62 * unit), trackH = Math.min(h, 36 * unit);
             float left = (w - trackW) / 2f, top = (h - trackH) / 2f;
-            RectF track = new RectF(left, top, left + trackW, top + trackH);
+            track.set(left, top, left + trackW, top + trackH);
             if (label != null) {
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(0x61787880);
@@ -1080,8 +1084,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                 paint.setColor(0xFFFFFFFF);
                 paint.setTextSize(trackH * 0.34f);
                 paint.setTextAlign(Paint.Align.CENTER);
-                Paint.FontMetrics fm = paint.getFontMetrics();
-                float baseY = top + trackH / 2f - (fm.ascent + fm.descent) / 2f;
+                paint.getFontMetrics(metrics);
+                float baseY = top + trackH / 2f - (metrics.ascent + metrics.descent) / 2f;
                 canvas.drawText(label, left + trackW / 2f, baseY, paint);
                 paint.setTextAlign(Paint.Align.LEFT);
                 return;
@@ -1141,13 +1145,13 @@ public class MainActivity extends ImmersiveBaseActivity {
             float cy = h / 2f;
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(trackColor);
-            canvas.drawRoundRect(new RectF(pad, cy - trackH / 2f, w - pad, cy + trackH / 2f),
+            canvas.drawRoundRect(pad, cy - trackH / 2f, w - pad, cy + trackH / 2f,
                     trackH / 2f, trackH / 2f, paint);
             float frac = max <= 0 ? 0f : Math.max(0f, Math.min(1f, progress / (float) max));
             float x = pad + frac * Math.max(1f, w - 2 * pad);
             paint.setColor(accent);
             if (x > pad + trackH / 2f) {
-                canvas.drawRoundRect(new RectF(pad, cy - trackH / 2f, x, cy + trackH / 2f),
+                canvas.drawRoundRect(pad, cy - trackH / 2f, x, cy + trackH / 2f,
                         trackH / 2f, trackH / 2f, paint);
             }
             paint.setColor(0x33000000);

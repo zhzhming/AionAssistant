@@ -41,7 +41,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="10dp"
             android:paddingBottom="2dp"
-            android:text="用户"
+            android:text="@string/common_user"
             android:textColor="@color/ios_green"
             android:textSize="13sp" />
     </LinearLayout>
@@ -83,7 +83,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
-            android:text="已停用"
+            android:text="@string/item_app_disabled"
             android:textColor="@color/ios_orange"
             android:textSize="15sp"
             android:visibility="gone" />

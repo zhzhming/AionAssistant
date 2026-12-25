@@ -31,7 +31,7 @@
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
             android:paddingBottom="8dp"
-            android:text="‹ 返回"
+            android:text="@string/common_back_arrow"
             android:textColor="@color/ios_blue"
             android:textSize="17sp" />
 
@@ -40,7 +40,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:layout_weight="1"
-            android:text="开机任务"
+            android:text="@string/boot_task_title"
             android:textColor="@color/ios_text"
             android:textSize="28sp"
             android:textStyle="bold" />
@@ -54,7 +54,7 @@
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
             android:paddingBottom="8dp"
-            android:text="共 0 项"
+            android:text="@string/boot_task_count"
             android:textColor="@color/ios_subtext"
             android:textSize="15sp" />
     </LinearLayout>
@@ -64,7 +64,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:text="每次开机自动执行一轮已启用的命令。点任务可编辑或删除。请只添加可信命令。"
+        android:text="@string/boot_task_hint"
         android:textColor="@color/ios_subtext"
         android:textSize="15sp" />
 
@@ -79,7 +79,7 @@
         android:paddingTop="10dp"
         android:paddingEnd="16dp"
         android:paddingBottom="10dp"
-        android:text="上次执行：暂无记录"
+        android:text="@string/boot_task_last"
         android:textColor="@color/ios_subtext"
         android:textSize="15sp" />
 
@@ -113,7 +113,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:backgroundTint="@color/ios_blue"
-            android:text="添加任务"
+            android:text="@string/boot_task_add"
             android:textColor="#FFFFFF"
             android:textSize="17sp" />
 
@@ -124,7 +124,7 @@
             android:layout_marginStart="16dp"
             android:layout_weight="1"
             android:backgroundTint="@color/ios_green"
-            android:text="立即执行"
+            android:text="@string/boot_task_run"
             android:textColor="#FFFFFF"
             android:textSize="17sp" />
     </LinearLayout>

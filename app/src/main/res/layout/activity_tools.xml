@@ -41,7 +41,7 @@
                 android:paddingTop="10dp"
                 android:paddingEnd="18dp"
                 android:paddingBottom="10dp"
-                android:text="‹ 返回"
+                android:text="@string/common_back_arrow"
                 android:textColor="@color/ios_blue"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -56,7 +56,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="系统工具"
+                    android:text="@string/tools_title"
                     android:textColor="@color/ios_text"
                     android:textSize="34sp"
                     android:textStyle="bold" />
@@ -65,7 +65,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="网络 · 内存 · 动画 · 屏幕"
+                    android:text="@string/tools_subtitle"
                     android:textColor="@color/ios_subtext"
                     android:textSize="17sp" />
             </LinearLayout>
@@ -90,7 +90,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="网络诊断"
+                    android:text="@string/tools_network_title"
                     android:textColor="@color/ios_text"
                     android:textSize="19sp"
                     android:textStyle="bold" />
@@ -102,7 +102,7 @@
                     android:layout_marginTop="8dp"
                     android:lineSpacingExtra="4dp"
                     android:minLines="2"
-                    android:text="正在读取网络设置…"
+                    android:text="@string/tools_network_loading"
                     android:textColor="@color/ios_subtext"
                     android:textSize="17sp" />
             </LinearLayout>
@@ -118,7 +118,7 @@
                 android:gravity="center"
                 android:minHeight="52dp"
                 android:padding="12dp"
-                android:text="重新检查"
+                android:text="@string/tools_network_refresh"
                 android:textColor="@color/ios_blue"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -144,7 +144,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="内存"
+                    android:text="@string/tools_memory"
                     android:textColor="@color/ios_text"
                     android:textSize="19sp"
                     android:textStyle="bold" />
@@ -153,7 +153,7 @@
                     android:id="@+id/tv_memory_percent"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="--%"
+                    android:text="@string/tools_percent"
                     android:textColor="@color/ios_green"
                     android:textSize="19sp"
                     android:textStyle="bold" />
@@ -175,7 +175,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:text="读取中…"
+                android:text="@string/common_reading"
                 android:textColor="@color/ios_text"
                 android:textSize="17sp" />
 
@@ -184,7 +184,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="运行进程：读取中…"
+                android:text="@string/tools_processes"
                 android:textColor="@color/ios_subtext"
                 android:textSize="16sp" />
 
@@ -203,7 +203,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="系统动画速度"
+                android:text="@string/tools_animation"
                 android:textColor="@color/ios_text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
@@ -212,7 +212,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="调整后全车机生效，需系统安全设置权限"
+                android:text="@string/tools_warning"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
@@ -228,7 +228,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="窗口动画"
+                    android:text="@string/tools_window"
                     android:textColor="@color/ios_subtext"
                     android:textSize="16sp" />
 
@@ -236,7 +236,7 @@
                     android:id="@+id/tv_scale_window"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="--"
+                    android:text="@string/tools_placeholder"
                     android:textColor="@color/ios_text"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -254,7 +254,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="过渡动画"
+                    android:text="@string/tools_transition"
                     android:textColor="@color/ios_subtext"
                     android:textSize="16sp" />
 
@@ -262,7 +262,7 @@
                     android:id="@+id/tv_scale_transition"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="--"
+                    android:text="@string/tools_placeholder"
                     android:textColor="@color/ios_text"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -280,7 +280,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="动画时长"
+                    android:text="@string/tools_duration"
                     android:textColor="@color/ios_subtext"
                     android:textSize="16sp" />
 
@@ -288,7 +288,7 @@
                     android:id="@+id/tv_scale_animator"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="--"
+                    android:text="@string/tools_placeholder"
                     android:textColor="@color/ios_text"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -313,7 +313,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="关闭 0x"
+                    android:text="@string/tools_zero"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -331,7 +331,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="0.5x"
+                    android:text="@string/tools_half"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -349,7 +349,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="1x"
+                    android:text="@string/tools_normal"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -367,7 +367,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="1.5x"
+                    android:text="@string/tools_faster"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -387,7 +387,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="屏幕信息"
+                android:text="@string/tools_screen"
                 android:textColor="@color/ios_text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
@@ -398,7 +398,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:lineSpacingExtra="4dp"
-                android:text="读取中…"
+                android:text="@string/common_reading"
                 android:textColor="@color/ios_text"
                 android:textSize="17sp" />
         </LinearLayout>

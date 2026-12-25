@@ -43,7 +43,7 @@
                 android:paddingTop="10dp"
                 android:paddingEnd="18dp"
                 android:paddingBottom="10dp"
-                android:text="‹ 返回"
+                android:text="@string/common_back_arrow"
                 android:textColor="@color/ios_blue"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -58,7 +58,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="日行灯"
+                    android:text="@string/drl_title"
                     android:textColor="@color/ios_text"
                     android:textSize="34sp"
                     android:textStyle="bold" />
@@ -67,7 +67,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="仅部分车型支持"
+                    android:text="@string/drl_subtitle"
                     android:textColor="@color/ios_subtext"
                     android:textSize="17sp" />
             </LinearLayout>
@@ -94,7 +94,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="车机服务连接"
+                    android:text="@string/drl_connection"
                     android:textColor="@color/ios_text"
                     android:textSize="19sp"
                     android:textStyle="bold" />
@@ -103,7 +103,7 @@
                     android:id="@+id/tv_conn_state"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="连接中…"
+                    android:text="@string/drl_connecting"
                     android:textColor="@color/ios_subtext"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -113,7 +113,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="连接后可查看和切换日行灯"
+                android:text="@string/drl_help"
                 android:textColor="@color/ios_subtext"
                 android:textSize="14sp" />
 
@@ -123,7 +123,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="18dp"
-                android:text="日行灯：未知"
+                android:text="@string/drl_unknown"
                 android:textColor="@color/ios_subtext"
                 android:textSize="26sp"
                 android:textStyle="bold" />
@@ -134,7 +134,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="3dp"
-                android:text="读取中…"
+                android:text="@string/common_reading"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
@@ -157,7 +157,7 @@
                     android:gravity="center"
                     android:paddingTop="16dp"
                     android:paddingBottom="16dp"
-                    android:text="开启日行灯"
+                    android:text="@string/drl_enable"
                     android:textColor="@color/ios_blue"
                     android:textSize="19sp"
                     android:textStyle="bold" />
@@ -175,7 +175,7 @@
                     android:gravity="center"
                     android:paddingTop="16dp"
                     android:paddingBottom="16dp"
-                    android:text="关闭日行灯"
+                    android:text="@string/drl_disable"
                     android:textColor="@color/ios_blue"
                     android:textSize="19sp"
                     android:textStyle="bold" />
@@ -194,7 +194,7 @@
                 android:gravity="center"
                 android:paddingTop="12dp"
                 android:paddingBottom="12dp"
-                android:text="刷新状态 / 重试连接"
+                android:text="@string/drl_retry"
                 android:textColor="@color/ios_blue"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -213,7 +213,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="说明"
+                android:text="@string/drl_note"
                 android:textColor="@color/ios_text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
@@ -223,7 +223,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:lineSpacingExtra="4dp"
-                android:text="仅部分车型（如埃安 S Plus）支持。未连接时，请重试。"
+                android:text="@string/drl_compatibility"
                 android:textColor="@color/ios_text"
                 android:textSize="17sp" />
 
@@ -232,7 +232,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:lineSpacingExtra="4dp"
-                android:text="切换后会重新读取状态。若无法确认，请停车后查看实际灯光。"
+                android:text="@string/drl_verify"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
         </LinearLayout>

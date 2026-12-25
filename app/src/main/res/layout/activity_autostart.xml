@@ -34,7 +34,7 @@
             android:paddingTop="10dp"
             android:paddingEnd="18dp"
             android:paddingBottom="10dp"
-            android:text="‹ 返回"
+            android:text="@string/common_back_arrow"
             android:textColor="@color/ios_blue"
             android:textSize="18sp" />
 
@@ -48,7 +48,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="开机自启管理"
+                android:text="@string/autostart_title"
                 android:textColor="@color/ios_text"
                 android:textSize="34sp"
                 android:textStyle="bold" />
@@ -60,7 +60,7 @@
                 android:layout_marginTop="4dp"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="自启触发项 · 关闭后开机/唤醒/校时都不会自己启动"
+                android:text="@string/autostart_subtitle"
                 android:textColor="@color/ios_subtext"
                 android:textSize="17sp" />
         </LinearLayout>
@@ -74,7 +74,7 @@
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
             android:paddingBottom="8dp"
-            android:text="扫描中…"
+            android:text="@string/common_scanning"
             android:textColor="@color/ios_subtext"
             android:textSize="15sp" />
 
@@ -91,7 +91,7 @@
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
             android:paddingBottom="8dp"
-            android:text="一键恢复"
+            android:text="@string/autostart_restore"
             android:textColor="@color/ios_blue"
             android:textSize="16sp" />
     </LinearLayout>
@@ -121,7 +121,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="本页能干什么"
+                android:text="@string/autostart_help"
                 android:textColor="@color/ios_text"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -130,7 +130,7 @@
                 android:id="@+id/tv_guide_toggle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="收起说明 ▴"
+                android:text="@string/autostart_collapse"
                 android:textColor="@color/ios_blue"
                 android:textSize="14sp" />
         </LinearLayout>
@@ -142,7 +142,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:lineSpacingExtra="2dp"
-            android:text="关闭自启会强制停止应用，并阻止它通过开机、唤醒、校时或更新自启。仍可手动打开；恢复自启后，请按提示打开一次。\n隐藏桌面图标不会卸载应用。「一键恢复」仅还原本页改动。\n「系统」为车机自带应用，修改前会再次确认；「已改」表示已在本页修改。"
+            android:text="@string/autostart_instructions"
             android:textColor="@color/ios_subtext"
             android:textSize="14sp" />
     </LinearLayout>
@@ -165,7 +165,7 @@
             android:paddingTop="10dp"
             android:paddingEnd="24dp"
             android:paddingBottom="10dp"
-            android:text="开机自启"
+            android:text="@string/autostart_boot"
             android:textColor="@color/ios_blue"
             android:textSize="17sp" />
 
@@ -180,7 +180,7 @@
             android:paddingTop="10dp"
             android:paddingEnd="24dp"
             android:paddingBottom="10dp"
-            android:text="桌面图标"
+            android:text="@string/autostart_desktop"
             android:textColor="@color/ios_subtext"
             android:textSize="17sp" />
     </LinearLayout>
@@ -210,7 +210,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="正在查找「会开机自启」的 App…"
+            android:text="@string/autostart_searching"
             android:textColor="@color/ios_subtext"
             android:textSize="17sp" />
 
@@ -220,7 +220,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="没有找到相关应用"
+            android:text="@string/autostart_empty"
             android:textColor="@color/ios_subtext"
             android:textSize="17sp"
             android:visibility="gone" />

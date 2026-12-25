@@ -14,6 +14,7 @@ def call(name,args,timeout=180):
     rows.append({'suite':name,'exit':p.returncode,'evidence_layer':'host-JVM / framework stubs or loopback sockets; NOT Android/system/car'})
     if p.returncode: raise RuntimeError(name+' FAILED')
 try:
+    call('parked-sample',[sys.executable,'-B',str(TESTS/'parked-sample/run.py')])
     call('network-report',[sys.executable,str(TESTS/'network-report/run.py')])
     call('daynight',[sys.executable,str(TESTS/'daynight/run.py')])
     call('network',['sh',str(TESTS/'network/run.sh'),str(ROOT),'strict','16'],240)

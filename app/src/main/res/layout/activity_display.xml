@@ -45,7 +45,7 @@
                 android:paddingTop="10dp"
                 android:paddingEnd="18dp"
                 android:paddingBottom="10dp"
-                android:text="返回"
+                android:text="@string/common_back"
                 android:textColor="@color/ios_blue"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -60,7 +60,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="显示调优"
+                    android:text="@string/display_title"
                     android:textColor="@color/ios_text"
                     android:textSize="34sp"
                     android:textStyle="bold" />
@@ -69,7 +69,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="沉浸 · 旋转 · 熄屏"
+                    android:text="@string/display_subtitle"
                     android:textColor="@color/ios_subtext"
                     android:textSize="17sp" />
             </LinearLayout>
@@ -95,7 +95,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="沉浸模式"
+                    android:text="@string/display_immersive"
                     android:textColor="@color/ios_text"
                     android:textSize="19sp"
                     android:textStyle="bold" />
@@ -105,7 +105,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="本 App 沉浸：底边快速上滑可显示系统栏约 2 秒，退出助手后恢复。全局沉浸：隐藏其他应用的系统栏，手势支持因车机而异。"
+                android:text="@string/display_local"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
@@ -120,7 +120,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="本 App 沉浸"
+                    android:text="@string/display_local_help"
                     android:textColor="@color/ios_text"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -129,7 +129,7 @@
                     android:id="@+id/tv_immersive_state"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="读取中…"
+                    android:text="@string/common_reading"
                     android:textColor="@color/ios_subtext"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -146,7 +146,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="全局沉浸（所有 App）"
+                    android:text="@string/display_global"
                     android:textColor="@color/ios_text"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -155,7 +155,7 @@
                     android:id="@+id/tv_global_immersive_state"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="读取中…"
+                    android:text="@string/common_reading"
                     android:textColor="@color/ios_subtext"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -165,7 +165,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="注意：全局沉浸可能连车机底栏（主页/空调）一起隐藏，上滑未必呼得出。回不来时：长按悬浮球选「关闭全局沉浸」，或回本页点「全部关闭并恢复」。"
+                android:text="@string/display_warning"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
@@ -176,7 +176,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:lineSpacingExtra="3dp"
-                android:text="系统栏设置：读取中…"
+                android:text="@string/display_bars"
                 android:textColor="@color/ios_text"
                 android:textSize="17sp" />
 
@@ -187,7 +187,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="3dp"
-                android:text="原设置备份：读取中…"
+                android:text="@string/display_backup"
                 android:textColor="@color/ios_subtext"
                 android:textSize="16sp" />
 
@@ -211,7 +211,7 @@
                     android:minHeight="56dp"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="开启本 App 沉浸"
+                    android:text="@string/display_enable_local"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -230,7 +230,7 @@
                     android:minHeight="56dp"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="开启全局沉浸"
+                    android:text="@string/display_enable_global"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -249,7 +249,7 @@
                     android:minHeight="56dp"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="全部关闭并恢复"
+                    android:text="@string/display_reset"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -269,7 +269,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="屏幕旋转"
+                android:text="@string/display_rotation"
                 android:textColor="@color/ios_text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
@@ -291,7 +291,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="自动旋转"
+                        android:text="@string/display_automatic"
                         android:textColor="@color/ios_text"
                         android:textSize="18sp" />
 
@@ -299,7 +299,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="跟随重力传感器"
+                        android:text="@string/display_gravity"
                         android:textColor="@color/ios_subtext"
                         android:textSize="14sp" />
                 </LinearLayout>
@@ -322,7 +322,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:lineSpacingExtra="3dp"
-                android:text="读取中…"
+                android:text="@string/common_reading"
                 android:textColor="@color/ios_text"
                 android:textSize="17sp" />
 
@@ -345,7 +345,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="0°"
+                    android:text="@string/display_deg0"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -363,7 +363,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="90°"
+                    android:text="@string/display_deg90"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -381,7 +381,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="180°"
+                    android:text="@string/display_deg180"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -399,7 +399,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="270°"
+                    android:text="@string/display_deg270"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -409,7 +409,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="点角度即锁定该方向"
+                android:text="@string/display_lock_help"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
         </LinearLayout>
@@ -434,7 +434,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="熄屏时间"
+                    android:text="@string/display_timeout"
                     android:textColor="@color/ios_text"
                     android:textSize="19sp"
                     android:textStyle="bold" />
@@ -443,7 +443,7 @@
                     android:id="@+id/tv_timeout_current"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="读取中…"
+                    android:text="@string/common_reading"
                     android:textColor="@color/ios_blue"
                     android:textSize="17sp"
                     android:textStyle="bold" />
@@ -453,7 +453,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="无操作后自动熄屏"
+                android:text="@string/display_idle"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
@@ -476,7 +476,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="30 秒"
+                    android:text="@string/display_sec30"
                     android:textColor="@color/ios_blue"
                     android:textSize="16sp"
                     android:textStyle="bold" />
@@ -494,7 +494,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="1 分钟"
+                    android:text="@string/display_min1"
                     android:textColor="@color/ios_blue"
                     android:textSize="16sp"
                     android:textStyle="bold" />
@@ -512,7 +512,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="2 分钟"
+                    android:text="@string/display_min2"
                     android:textColor="@color/ios_blue"
                     android:textSize="16sp"
                     android:textStyle="bold" />
@@ -530,7 +530,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="5 分钟"
+                    android:text="@string/display_min5"
                     android:textColor="@color/ios_blue"
                     android:textSize="16sp"
                     android:textStyle="bold" />
@@ -548,7 +548,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="10 分钟"
+                    android:text="@string/display_min10"
                     android:textColor="@color/ios_blue"
                     android:textSize="16sp"
                     android:textStyle="bold" />
@@ -566,7 +566,7 @@
                     android:gravity="center"
                     android:paddingTop="12dp"
                     android:paddingBottom="12dp"
-                    android:text="不熄屏"
+                    android:text="@string/display_never"
                     android:textColor="@color/ios_blue"
                     android:textSize="16sp"
                     android:textStyle="bold" />

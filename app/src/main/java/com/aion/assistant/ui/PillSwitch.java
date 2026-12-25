@@ -18,6 +18,7 @@ import androidx.appcompat.widget.SwitchCompat;
 public class PillSwitch extends SwitchCompat {
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF track = new RectF();
     private float pos; // 0=关 1=开
     private ValueAnimator animator;
 
@@ -72,7 +73,7 @@ public class PillSwitch extends SwitchCompat {
         float trackW = dp(84), trackH = dp(44);
         float left = (getWidth() - trackW) / 2f;
         float top = (getHeight() - trackH) / 2f;
-        RectF track = new RectF(left, top, left + trackW, top + trackH);
+        track.set(left, top, left + trackW, top + trackH);
         int offColor = (p.divider & 0x00FFFFFF) | 0xCC000000;
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(androidx.core.graphics.ColorUtils.blendARGB(offColor, p.accent, pos));

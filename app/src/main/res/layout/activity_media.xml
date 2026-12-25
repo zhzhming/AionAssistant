@@ -34,7 +34,7 @@
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
             android:paddingBottom="8dp"
-            android:text="‹ 返回"
+            android:text="@string/common_back_arrow"
             android:textColor="@color/ios_blue"
             android:textSize="17sp" />
 
@@ -43,7 +43,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:layout_weight="1"
-            android:text="媒体监听"
+            android:text="@string/media_title"
             android:textColor="@color/ios_text"
             android:textSize="28sp"
             android:textStyle="bold" />
@@ -57,7 +57,7 @@
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
             android:paddingBottom="8dp"
-            android:text="未授权"
+            android:text="@string/media_denied"
             android:textColor="@color/ios_orange"
             android:textSize="15sp" />
     </LinearLayout>
@@ -67,7 +67,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:text="显示当前播放信息。需系统媒体访问权限或「通知使用权」，授权后返回本页自动刷新。"
+        android:text="@string/media_help"
         android:textColor="@color/ios_subtext"
         android:textSize="15sp" />
 
@@ -102,7 +102,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="当前播放"
+                    android:text="@string/media_playing"
                     android:textColor="@color/ios_subtext"
                     android:textSize="14sp" />
 
@@ -114,7 +114,7 @@
                     android:layout_marginTop="6dp"
                     android:ellipsize="end"
                     android:maxLines="2"
-                    android:text="未知歌曲"
+                    android:text="@string/media_unknown_song"
                     android:textColor="@color/ios_text"
                     android:textSize="24sp"
                     android:textStyle="bold" />
@@ -127,7 +127,7 @@
                     android:layout_marginTop="4dp"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="未知歌手"
+                    android:text="@string/media_unknown_artist"
                     android:textColor="@color/ios_subtext"
                     android:textSize="18sp" />
 
@@ -149,7 +149,7 @@
                     <TextView
                         android:layout_width="72dp"
                         android:layout_height="wrap_content"
-                        android:text="专辑"
+                        android:text="@string/media_album"
                         android:textColor="@color/ios_subtext"
                         android:textSize="15sp" />
 
@@ -160,7 +160,7 @@
                         android:layout_weight="1"
                         android:ellipsize="end"
                         android:maxLines="2"
-                        android:text="—"
+                        android:text="@string/media_dash"
                         android:textColor="@color/ios_text"
                         android:textSize="16sp" />
                 </LinearLayout>
@@ -176,7 +176,7 @@
                     <TextView
                         android:layout_width="72dp"
                         android:layout_height="wrap_content"
-                        android:text="来源"
+                        android:text="@string/media_source"
                         android:textColor="@color/ios_subtext"
                         android:textSize="15sp" />
 
@@ -187,7 +187,7 @@
                         android:layout_weight="1"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:text="—"
+                        android:text="@string/media_dash"
                         android:textColor="@color/ios_text"
                         android:textSize="15sp"
                         android:typeface="monospace" />
@@ -204,7 +204,7 @@
                     <TextView
                         android:layout_width="72dp"
                         android:layout_height="wrap_content"
-                        android:text="状态"
+                        android:text="@string/media_state"
                         android:textColor="@color/ios_subtext"
                         android:textSize="15sp" />
 
@@ -213,7 +213,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="—"
+                        android:text="@string/media_dash"
                         android:textColor="@color/ios_text"
                         android:textSize="16sp" />
                 </LinearLayout>
@@ -231,7 +231,7 @@
                 android:paddingTop="28dp"
                 android:paddingEnd="28dp"
                 android:paddingBottom="28dp"
-                android:text="暂无播放"
+                android:text="@string/media_empty"
                 android:textColor="@color/ios_subtext"
                 android:textSize="16sp" />
         </LinearLayout>
@@ -250,7 +250,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:backgroundTint="@color/ios_blue"
-            android:text="刷新"
+            android:text="@string/media_refresh"
             android:textColor="#FFFFFF"
             android:textSize="17sp" />
 
@@ -261,7 +261,7 @@
             android:layout_marginStart="16dp"
             android:layout_weight="1"
             android:backgroundTint="@color/ios_orange"
-            android:text="去授权通知使用权"
+            android:text="@string/media_grant"
             android:textColor="#FFFFFF"
             android:textSize="17sp" />
     </LinearLayout>

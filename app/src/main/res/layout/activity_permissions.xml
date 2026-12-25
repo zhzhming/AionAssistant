@@ -37,7 +37,7 @@
             android:paddingTop="10dp"
             android:paddingEnd="18dp"
             android:paddingBottom="10dp"
-            android:text="‹ 返回"
+            android:text="@string/common_back_arrow"
             android:textColor="@color/ios_blue"
             android:textSize="18sp" />
 
@@ -54,7 +54,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="权限管理"
+                android:text="@string/permissions_title"
                 android:textColor="@color/ios_text"
                 android:textSize="34sp"
                 android:textStyle="bold" />
@@ -66,7 +66,7 @@
                 android:layout_marginTop="4dp"
                 android:ellipsize="middle"
                 android:maxLines="1"
-                android:text="按 App 单独允许 / 禁止它的权限，点开关就生效"
+                android:text="@string/permissions_subtitle"
                 android:textColor="@color/ios_subtext"
                 android:textSize="17sp" />
         </LinearLayout>
@@ -83,7 +83,7 @@
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
             android:paddingBottom="8dp"
-            android:text="筛选：仅含权限"
+            android:text="@string/permissions_filter"
             android:textColor="@color/ios_blue"
             android:textSize="15sp" />
 
@@ -98,7 +98,7 @@
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
             android:paddingBottom="8dp"
-            android:text="扫描中…"
+            android:text="@string/common_scanning"
             android:textColor="@color/ios_subtext"
             android:textSize="15sp" />
     </LinearLayout>
@@ -120,7 +120,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="这个页面能干什么？"
+            android:text="@string/permissions_help"
             android:textColor="@color/ios_text"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -131,7 +131,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:lineSpacingExtra="2dp"
-            android:text="按应用管理相机、麦克风、定位等危险权限，以及悬浮窗、修改系统设置、安装未知来源应用等特殊权限。\n列表显示申请和已允许的数量。桌面、系统设置、输入法等关键应用已锁定，不能修改。"
+            android:text="@string/permissions_description"
             android:textColor="@color/ios_subtext"
             android:textSize="15sp" />
     </LinearLayout>
@@ -162,7 +162,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="正在扫描已安装应用…"
+            android:text="@string/common_scanning_apps"
             android:textColor="@color/ios_subtext"
             android:textSize="17sp" />
     </FrameLayout>
@@ -236,7 +236,7 @@
                 android:paddingTop="6dp"
                 android:paddingEnd="14dp"
                 android:paddingBottom="6dp"
-                android:text="用户应用"
+                android:text="@string/permissions_user_apps"
                 android:textColor="@color/ios_green"
                 android:textSize="14sp" />
         </LinearLayout>
@@ -250,7 +250,7 @@
             android:lineSpacingExtra="2dp"
             android:paddingStart="4dp"
             android:paddingEnd="4dp"
-            android:text="开启即允许，关闭即禁止。请先查看各项权限的用途和影响。"
+            android:text="@string/permissions_note"
             android:textColor="@color/ios_subtext"
             android:textSize="15sp" />
 
@@ -285,7 +285,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
-                android:text="这个 App 没有可管理的权限"
+                android:text="@string/permissions_empty"
                 android:textColor="@color/ios_subtext"
                 android:textSize="17sp"
                 android:visibility="gone" />

@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="apps_subtitle">已安装应用 · 强制停止 / 清除数据 / 停用 / 卸载</string>
+    <string name="apps_title">应用管理</string>
+
+    <string name="autostart_boot">开机自启</string>
+    <string name="autostart_collapse">收起说明 ▴</string>
+    <string name="autostart_desktop">桌面图标</string>
+    <string name="autostart_empty">没有找到相关应用</string>
+    <string name="autostart_help">本页能干什么</string>
+    <string name="autostart_instructions">关闭自启会强制停止应用，并阻止它通过开机、唤醒、校时或更新自启。仍可手动打开；恢复自启后，请按提示打开一次。\n隐藏桌面图标不会卸载应用。「一键恢复」仅还原本页改动。\n「系统」为车机自带应用，修改前会再次确认；「已改」表示已在本页修改。</string>
+    <string name="autostart_restore">一键恢复</string>
+    <string name="autostart_searching">正在查找「会开机自启」的 App…</string>
+    <string name="autostart_subtitle">自启触发项 · 关闭后开机/唤醒/校时都不会自己启动</string>
+    <string name="autostart_title">开机自启管理</string>
+
+    <string name="boot_task_add">添加任务</string>
+    <string name="boot_task_count">共 0 项</string>
+    <string name="boot_task_hint">每次开机自动执行一轮已启用的命令。点任务可编辑或删除。请只添加可信命令。</string>
+    <string name="boot_task_last">上次执行：暂无记录</string>
+    <string name="boot_task_run">立即执行</string>
+    <string name="boot_task_title">开机任务</string>
+
+    <string name="common_back">返回</string>
+    <string name="common_back_arrow">‹ 返回</string>
+    <string name="common_no">关</string>
+    <string name="common_off">已关闭</string>
+    <string name="common_reading">读取中…</string>
+    <string name="common_scanning">扫描中…</string>
+    <string name="common_scanning_apps">正在扫描已安装应用…</string>
+    <string name="common_user">用户</string>
+    <string name="common_yes">开</string>
+
+    <string name="display_automatic">自动旋转</string>
+    <string name="display_backup">原设置备份：读取中…</string>
+    <string name="display_bars">系统栏设置：读取中…</string>
+    <string name="display_deg0">0°</string>
+    <string name="display_deg180">180°</string>
+    <string name="display_deg270">270°</string>
+    <string name="display_deg90">90°</string>
+    <string name="display_enable_global">开启全局沉浸</string>
+    <string name="display_enable_local">开启本 App 沉浸</string>
+    <string name="display_global">全局沉浸（所有 App）</string>
+    <string name="display_gravity">跟随重力传感器</string>
+    <string name="display_idle">无操作后自动熄屏</string>
+    <string name="display_immersive">沉浸模式</string>
+    <string name="display_local">本 App 沉浸：底边快速上滑可显示系统栏约 2 秒，退出助手后恢复。全局沉浸：隐藏其他应用的系统栏，手势支持因车机而异。</string>
+    <string name="display_local_help">本 App 沉浸</string>
+    <string name="display_lock_help">点角度即锁定该方向</string>
+    <string name="display_min1">1 分钟</string>
+    <string name="display_min10">10 分钟</string>
+    <string name="display_min2">2 分钟</string>
+    <string name="display_min5">5 分钟</string>
+    <string name="display_never">不熄屏</string>
+    <string name="display_reset">全部关闭并恢复</string>
+    <string name="display_rotation">屏幕旋转</string>
+    <string name="display_sec30">30 秒</string>
+    <string name="display_subtitle">沉浸 · 旋转 · 熄屏</string>
+    <string name="display_timeout">熄屏时间</string>
+    <string name="display_title">显示调优</string>
+    <string name="display_warning">注意：全局沉浸可能连车机底栏（主页/空调）一起隐藏，上滑未必呼得出。回不来时：长按悬浮球选「关闭全局沉浸」，或回本页点「全部关闭并恢复」。</string>
+
+    <string name="drl_compatibility">仅部分车型（如埃安 S Plus）支持。未连接时，请重试。</string>
+    <string name="drl_connecting">连接中…</string>
+    <string name="drl_connection">车机服务连接</string>
+    <string name="drl_disable">关闭日行灯</string>
+    <string name="drl_enable">开启日行灯</string>
+    <string name="drl_help">连接后可查看和切换日行灯</string>
+    <string name="drl_note">说明</string>
+    <string name="drl_retry">刷新状态 / 重试连接</string>
+    <string name="drl_subtitle">仅部分车型支持</string>
+    <string name="drl_title">日行灯</string>
+    <string name="drl_unknown">日行灯：未知</string>
+    <string name="drl_verify">切换后会重新读取状态。若无法确认，请停车后查看实际灯光。</string>
+
+    <string name="file_manager_address">访问地址</string>
+    <string name="file_manager_browse">浏览目录</string>
+    <string name="file_manager_clear">清空日志</string>
+    <string name="file_manager_delete">删除文件</string>
+    <string name="file_manager_download">下载文件</string>
+    <string name="file_manager_empty">暂无日志</string>
+    <string name="file_manager_enable">启用本地 HTTP 服务</string>
+    <string name="file_manager_idle">当前：未启动</string>
+    <string name="file_manager_immediate">运行中切换即时生效</string>
+    <string name="file_manager_instructions">手机连同一网络后，用浏览器打开以下地址并输入 PIN；点击或长按可复制。</string>
+    <string name="file_manager_log">访问日志</string>
+    <string name="file_manager_permissions">访问权限</string>
+    <string name="file_manager_pin">访问 PIN</string>
+    <string name="file_manager_regenerate">更换 PIN</string>
+    <string name="file_manager_rename">重命名文件</string>
+    <string name="file_manager_root">共享根目录</string>
+    <string name="file_manager_scope">仅开放此目录，文件放在这里才能通过网页访问。</string>
+    <string name="file_manager_stopped">未启动</string>
+    <string name="file_manager_subtitle">局域网 HTTP 共享 · PIN 访问 · 权限开关</string>
+    <string name="file_manager_title">本地文件管理</string>
+    <string name="file_manager_upload">上传文件</string>
+    <string name="file_manager_warning">仅在可信网络开启。共享内容未经加密，请妥善保管 PIN。</string>
+
+    <string name="item_app_disabled">已停用</string>
+
+    <string name="main_home">主页</string>
+    <string name="main_loading">系统状态 · 加载中</string>
+    <string name="main_subtitle">车机助手 · 快捷控制中心</string>
+    <string name="main_theme">主题</string>
+
+    <string name="media_album">专辑</string>
+    <string name="media_dash">—</string>
+    <string name="media_denied">未授权</string>
+    <string name="media_empty">暂无播放</string>
+    <string name="media_grant">去授权通知使用权</string>
+    <string name="media_help">显示当前播放信息。需系统媒体访问权限或「通知使用权」，授权后返回本页自动刷新。</string>
+    <string name="media_playing">当前播放</string>
+    <string name="media_refresh">刷新</string>
+    <string name="media_source">来源</string>
+    <string name="media_state">状态</string>
+    <string name="media_title">媒体监听</string>
+    <string name="media_unknown_artist">未知歌手</string>
+    <string name="media_unknown_song">未知歌曲</string>
+
+    <string name="permissions_description">按应用管理相机、麦克风、定位等危险权限，以及悬浮窗、修改系统设置、安装未知来源应用等特殊权限。\n列表显示申请和已允许的数量。桌面、系统设置、输入法等关键应用已锁定，不能修改。</string>
+    <string name="permissions_empty">这个 App 没有可管理的权限</string>
+    <string name="permissions_filter">筛选：仅含权限</string>
+    <string name="permissions_help">这个页面能干什么？</string>
+    <string name="permissions_note">开启即允许，关闭即禁止。请先查看各项权限的用途和影响。</string>
+    <string name="permissions_subtitle">按 App 单独允许 / 禁止它的权限，点开关就生效</string>
+    <string name="permissions_title">权限管理</string>
+    <string name="permissions_user_apps">用户应用</string>
+
+    <string name="shell_clear">清空</string>
+    <string name="shell_diagnostics">作业与设置诊断 ›</string>
+    <string name="shell_example">id</string>
+    <string name="shell_hint">输入命令，例如 id</string>
+    <string name="shell_run">执行</string>
+    <string name="shell_title">Shell 终端</string>
+
+    <string name="store_empty">没有匹配的应用</string>
+    <string name="store_loading">加载中…</string>
+    <string name="store_loading_apps">正在读取内置应用清单…</string>
+    <string name="store_search">搜索应用名称</string>
+    <string name="store_subtitle">内置离线清单 · 点击条目查看详情并下载安装</string>
+    <string name="store_title">本地商店</string>
+
+    <string name="taskmgr_clean">一键清理</string>
+    <string name="taskmgr_reading_apps">正在读取运行中的 App…</string>
+    <string name="taskmgr_status">运行中：读取中…</string>
+    <string name="taskmgr_title">后台管理</string>
+    <string name="taskmgr_warning">清理会强制停止选中的应用。语音、导航、桌面、蓝牙等核心服务已保护。</string>
+
+    <string name="tools_animation">系统动画速度</string>
+    <string name="tools_duration">动画时长</string>
+    <string name="tools_faster">1.5x</string>
+    <string name="tools_half">0.5x</string>
+    <string name="tools_memory">内存</string>
+    <string name="tools_network_loading">正在读取网络设置…</string>
+    <string name="tools_network_refresh">重新检查</string>
+    <string name="tools_network_title">网络诊断</string>
+    <string name="tools_normal">1x</string>
+    <string name="tools_percent">--%</string>
+    <string name="tools_placeholder">--</string>
+    <string name="tools_processes">运行进程：读取中…</string>
+    <string name="tools_screen">屏幕信息</string>
+    <string name="tools_subtitle">网络 · 内存 · 动画 · 屏幕</string>
+    <string name="tools_title">系统工具</string>
+    <string name="tools_transition">过渡动画</string>
+    <string name="tools_warning">调整后全车机生效，需系统安全设置权限</string>
+    <string name="tools_window">窗口动画</string>
+    <string name="tools_zero">关闭 0x</string>
+
+    <string name="wallpaper_apply">应用并刷新壁纸</string>
+    <string name="wallpaper_crop">预览与裁剪</string>
+    <string name="wallpaper_day">设置日间壁纸（点击选取，含内置壁纸）</string>
+    <string name="wallpaper_disabled">当前：未启用</string>
+    <string name="wallpaper_enable">启用车机壁纸</string>
+    <string name="wallpaper_focus_x">焦点 X（左 → 右）</string>
+    <string name="wallpaper_focus_y">焦点 Y（上 → 下）</string>
+    <string name="wallpaper_formats">壁纸随车机昼夜模式切换。可选内置壁纸，或将 JPG、JPEG、PNG、BMP、WebP、MP4 文件放入 /sdcard/ 下的 Wallpapers、Pictures 或 Download 文件夹。</string>
+    <string name="wallpaper_help">开机自动启用，关闭后恢复原壁纸</string>
+    <string name="wallpaper_hint">可分别设置日间和夜间壁纸。</string>
+    <string name="wallpaper_night">设置夜间壁纸（点击选取，含内置壁纸）</string>
+    <string name="wallpaper_position">水平 0.50　垂直 0.50　缩放 1.00×</string>
+    <string name="wallpaper_preview">壁纸预览</string>
+    <string name="wallpaper_scope">壁纸仅在桌面「车模模式」显示，请从地图模式切换后查看。</string>
+    <string name="wallpaper_select">点击「设置日间壁纸」选择内置或本地图片。</string>
+    <string name="wallpaper_source">图源（本地文件）</string>
+    <string name="wallpaper_subtitle">内置壁纸 · 本地图源 · 昼夜自动 · 裁剪预览</string>
+    <string name="wallpaper_title">车机壁纸</string>
+    <string name="wallpaper_unselected">未选择（点击选取）</string>
+    <string name="wallpaper_zoom">缩放（0.05× → 6×）</string>
+</resources>

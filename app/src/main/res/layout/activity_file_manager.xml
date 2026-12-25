@@ -40,7 +40,7 @@
                 android:paddingTop="10dp"
                 android:paddingEnd="18dp"
                 android:paddingBottom="10dp"
-                android:text="‹ 返回"
+                android:text="@string/common_back_arrow"
                 android:textColor="@color/ios_blue"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -56,7 +56,7 @@
                     android:id="@+id/tv_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="本地文件管理"
+                    android:text="@string/file_manager_title"
                     android:textColor="@color/ios_text"
                     android:textSize="34sp"
                     android:textStyle="bold" />
@@ -66,7 +66,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="局域网 HTTP 共享 · PIN 访问 · 权限开关"
+                    android:text="@string/file_manager_subtitle"
                     android:textColor="@color/ios_subtext"
                     android:textSize="17sp" />
             </LinearLayout>
@@ -97,7 +97,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="启用本地 HTTP 服务"
+                        android:text="@string/file_manager_enable"
                         android:textColor="@color/ios_text"
                         android:textSize="19sp"
                         android:textStyle="bold" />
@@ -106,7 +106,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="仅在可信网络开启。共享内容未经加密，请妥善保管 PIN。"
+                        android:text="@string/file_manager_warning"
                         android:textColor="@color/ios_subtext"
                         android:textSize="15sp" />
                 </LinearLayout>
@@ -116,7 +116,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="12dp"
-                    android:text="已关闭"
+                    android:text="@string/common_off"
                     android:textColor="@color/ios_subtext"
                     android:textSize="18sp"
                     android:textStyle="bold" />
@@ -132,8 +132,8 @@
                     android:track="@drawable/switch_track_big"
                     android:thumb="@drawable/switch_thumb_big"
                     android:showText="false"
-                    android:textOn="开"
-                    android:textOff="关"
+                    android:textOn="@string/common_yes"
+                    android:textOff="@string/common_no"
                     android:textSize="16sp" />
             </LinearLayout>
 
@@ -142,7 +142,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="当前：未启动"
+                android:text="@string/file_manager_idle"
                 android:textColor="@color/ios_subtext"
                 android:textSize="16sp" />
         </LinearLayout>
@@ -160,7 +160,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="访问 PIN"
+                android:text="@string/file_manager_pin"
                 android:textColor="@color/ios_text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
@@ -173,7 +173,7 @@
                 android:fontFamily="monospace"
                 android:gravity="center"
                 android:padding="12dp"
-                android:text="未启动"
+                android:text="@string/file_manager_stopped"
                 android:textColor="@color/ios_blue"
                 android:textSize="30sp"
                 android:textStyle="bold" />
@@ -190,7 +190,7 @@
                 android:gravity="center"
                 android:paddingTop="12dp"
                 android:paddingBottom="12dp"
-                android:text="更换 PIN"
+                android:text="@string/file_manager_regenerate"
                 android:textColor="@color/ios_blue"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -209,7 +209,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="访问地址"
+                android:text="@string/file_manager_address"
                 android:textColor="@color/ios_text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
@@ -218,7 +218,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="手机连同一网络后，用浏览器打开以下地址并输入 PIN；点击或长按可复制。"
+                android:text="@string/file_manager_instructions"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
@@ -243,7 +243,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="访问权限"
+                android:text="@string/file_manager_permissions"
                 android:textColor="@color/ios_text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
@@ -252,7 +252,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="运行中切换即时生效"
+                android:text="@string/file_manager_immediate"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
@@ -267,7 +267,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="浏览目录"
+                    android:text="@string/file_manager_browse"
                     android:textColor="@color/ios_text"
                     android:textSize="17sp" />
 
@@ -276,7 +276,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="12dp"
-                    android:text="已关闭"
+                    android:text="@string/common_off"
                     android:textColor="@color/ios_subtext"
                     android:textSize="18sp"
                     android:textStyle="bold" />
@@ -292,8 +292,8 @@
                     android:track="@drawable/switch_track_big"
                     android:thumb="@drawable/switch_thumb_big"
                     android:showText="false"
-                    android:textOn="开"
-                    android:textOff="关"
+                    android:textOn="@string/common_yes"
+                    android:textOff="@string/common_no"
                     android:textSize="16sp" />
             </LinearLayout>
 
@@ -308,7 +308,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="下载文件"
+                    android:text="@string/file_manager_download"
                     android:textColor="@color/ios_text"
                     android:textSize="17sp" />
 
@@ -317,7 +317,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="12dp"
-                    android:text="已关闭"
+                    android:text="@string/common_off"
                     android:textColor="@color/ios_subtext"
                     android:textSize="18sp"
                     android:textStyle="bold" />
@@ -333,8 +333,8 @@
                     android:track="@drawable/switch_track_big"
                     android:thumb="@drawable/switch_thumb_big"
                     android:showText="false"
-                    android:textOn="开"
-                    android:textOff="关"
+                    android:textOn="@string/common_yes"
+                    android:textOff="@string/common_no"
                     android:textSize="16sp" />
             </LinearLayout>
 
@@ -349,7 +349,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="上传文件"
+                    android:text="@string/file_manager_upload"
                     android:textColor="@color/ios_text"
                     android:textSize="17sp" />
 
@@ -358,7 +358,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="12dp"
-                    android:text="已关闭"
+                    android:text="@string/common_off"
                     android:textColor="@color/ios_subtext"
                     android:textSize="18sp"
                     android:textStyle="bold" />
@@ -374,8 +374,8 @@
                     android:track="@drawable/switch_track_big"
                     android:thumb="@drawable/switch_thumb_big"
                     android:showText="false"
-                    android:textOn="开"
-                    android:textOff="关"
+                    android:textOn="@string/common_yes"
+                    android:textOff="@string/common_no"
                     android:textSize="16sp" />
             </LinearLayout>
 
@@ -390,7 +390,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="删除文件"
+                    android:text="@string/file_manager_delete"
                     android:textColor="@color/ios_text"
                     android:textSize="17sp" />
 
@@ -399,7 +399,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="12dp"
-                    android:text="已关闭"
+                    android:text="@string/common_off"
                     android:textColor="@color/ios_subtext"
                     android:textSize="18sp"
                     android:textStyle="bold" />
@@ -415,8 +415,8 @@
                     android:track="@drawable/switch_track_big"
                     android:thumb="@drawable/switch_thumb_big"
                     android:showText="false"
-                    android:textOn="开"
-                    android:textOff="关"
+                    android:textOn="@string/common_yes"
+                    android:textOff="@string/common_no"
                     android:textSize="16sp" />
             </LinearLayout>
 
@@ -431,7 +431,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="重命名文件"
+                    android:text="@string/file_manager_rename"
                     android:textColor="@color/ios_text"
                     android:textSize="17sp" />
 
@@ -440,7 +440,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="12dp"
-                    android:text="已关闭"
+                    android:text="@string/common_off"
                     android:textColor="@color/ios_subtext"
                     android:textSize="18sp"
                     android:textStyle="bold" />
@@ -456,8 +456,8 @@
                     android:track="@drawable/switch_track_big"
                     android:thumb="@drawable/switch_thumb_big"
                     android:showText="false"
-                    android:textOn="开"
-                    android:textOff="关"
+                    android:textOn="@string/common_yes"
+                    android:textOff="@string/common_no"
                     android:textSize="16sp" />
             </LinearLayout>
         </LinearLayout>
@@ -475,7 +475,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="共享根目录"
+                android:text="@string/file_manager_root"
                 android:textColor="@color/ios_text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
@@ -493,7 +493,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="仅开放此目录，文件放在这里才能通过网页访问。"
+                android:text="@string/file_manager_scope"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
         </LinearLayout>
@@ -511,7 +511,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="访问日志"
+                android:text="@string/file_manager_log"
                 android:textColor="@color/ios_text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
@@ -522,7 +522,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:lineSpacingExtra="3dp"
-                android:text="暂无日志"
+                android:text="@string/file_manager_empty"
                 android:textColor="@color/ios_subtext"
                 android:textSize="15sp" />
 
@@ -538,7 +538,7 @@
                 android:gravity="center"
                 android:paddingTop="12dp"
                 android:paddingBottom="12dp"
-                android:text="清空日志"
+                android:text="@string/file_manager_clear"
                 android:textColor="@color/ios_red"
                 android:textSize="17sp"
                 android:textStyle="bold" />
