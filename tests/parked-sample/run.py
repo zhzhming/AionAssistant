@@ -35,6 +35,40 @@ class Test(unittest.TestCase):
         self.assertNotIn('p95_ms', s.delta(A, HEAD+win(MORE)))
         self.assertTrue(s.delta(A, B.replace(BASE, BASE.splitlines()[1]))['history_evicted'])
 
+    def test_window_continuity(self):
+        def stamp(text, value):
+            return text.replace(s.MARK, 'Stats since: '+value+'ns\n'+s.MARK, 1)
+        a, b = stamp(A, '700'), stamp(B, '700')
+        self.assertEqual(s.delta(a, b)['status'], 'ok')
+        for end, reason in [(B, 'window_stats_reset'), (stamp(B, '800'), 'window_stats_reset'),
+                            (stamp(B, 'bad'), 'invalid_stats_since'), (stamp(b, '700'), 'invalid_stats_since'),
+                            (b+win(BASE,'dialog'), 'window_changed')]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                s.delta(a, end)
+        old = HEAD+win(BASE+'\n'+MORE.splitlines()[0])
+        gap = B.replace(BASE, BASE.splitlines()[0])
+        self.assertEqual(s.delta(old, gap)['status'], 'inconsistent_rows')
+        self.assertNotIn('p95_ms', s.delta(old, gap))
+
+    def test_main_with_untitled_window(self):
+        def stamped(rows, name, epoch):
+            return win(rows,name).replace(s.MARK, f'Stats since: {epoch}ns\n'+s.MARK, 1)
+        main = stamped(BASE, s.MAIN, 700)
+        next_main = stamped(BASE+'\n'+MORE, s.MAIN, 700)
+        extra = stamped(BASE, '', 800)
+        old = HEAD+main+extra
+        new = HEAD+extra+next_main
+        d = s.delta(old, new)
+        self.assertEqual((d['status'],d['window_count'],d['main_activity'],d['n']), ('ok',2,True,2))
+        self.assertEqual(s.delta(old, HEAD+main+stamped(MORE,'',800))['status'], 'no_new_frames')
+        for end, reason in [(new.replace('800ns','801ns'), 'window_stats_reset'),
+                            (HEAD+next_main+win(BASE,''), 'window_stats_reset'),
+                            (new+extra,'ambiguous_window'), (HEAD+next_main,'window_changed')]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                s.delta(old, end)
+        with self.assertRaisesRegex(ValueError, 'ambiguous_window'):
+            s.delta(HEAD+extra,HEAD+extra)
+
     def test_flags(self):
         rows = ['1,0,0,']*9 + ['2,0,0,']*14 + [f'0,{x},{x+10},' for x in range(91,182)]
         d = s.delta(HEAD+win('\n'.join(rows[:25])), HEAD+win('\n'.join(rows)))
@@ -49,7 +83,7 @@ class Test(unittest.TestCase):
 
     def test_refuse(self):
         for text, why in [(None, 'missing'), (HEAD, 'missing_profile'), ('noise', 'unknown_process'),
-                          (B[:-5], 'truncated'), (B.replace(MORE, '0,1'), 'truncated'),
+                          (B[:-5], 'truncated'), (B+'Window: unfinished', 'truncated'), (B.replace(MORE, '0,1'), 'truncated'),
                           (B.replace('9876', '9877'), 'process_restarted'),
                           (B.replace('300ns', '333ns'), 'stats_reset'),
                           (B.replace('private', 'other'), 'window_changed'),

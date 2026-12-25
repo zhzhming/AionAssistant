@@ -8,6 +8,7 @@ import subprocess
 import time
 
 PKG = 'com.aion.assistant'
+MAIN = PKG + '/' + PKG + '.ui.MainActivity'
 LAMP = '.daynight.LampObserverService'
 MARK = '---PROFILEDATA---'
 LIMIT = 2**63 - 1
@@ -53,6 +54,16 @@ def snapshot(get, phase):
                 ui_night_mode=int(mode) if mode in ('0', '1', '2') else None)
 
 
+def stats_since(section):
+    # API 27 emits separate process and per-window clocks.
+    values = re.findall(r'(?m)^[ \t]*Stats since:[ \t]*([^\n]*)', section)
+    if not values:
+        return None
+    if len(values) != 1 or not re.fullmatch(r'[0-9]+(?:ns)?', values[0].strip()):
+        raise ValueError('invalid_stats_since')
+    return values[0].strip().rstrip('ns')
+
+
 def parse(text):
     if not text:
         raise ValueError('missing')
@@ -61,12 +72,18 @@ def parse(text):
     pid = re.findall(r'Graphics info for pid (\d+) \[' + re.escape(PKG) + r'\]', text)
     if len(pid) != 1:
         raise ValueError('unknown_process')
-    epoch = re.search(r'Stats since:\s*(\d+)', text)
+    epoch = stats_since(re.split(r'(?m)^[ \t]*Window:', text, maxsplit=1)[0])
     windows = {}
     parts = text.split(MARK)
+    if len(parts) > 1 and re.search(r'(?m)^[ \t]*Window:', parts[-1]):
+        raise ValueError('truncated')
     for i in range(1, len(parts), 2):
-        names = re.findall(r'(?m)^\s*Window:\s*([^\r\n]+)', parts[i-1])
-        if len(names) != 1 or names[0] in windows:
+        section = re.split(r'(?m)^[ \t]*Window:', parts[i-1])
+        if len(section) != 2:
+            raise ValueError('ambiguous_window')
+        name, _, detail = section[1].partition('\n')
+        name = name.strip()
+        if name in windows:
             raise ValueError('ambiguous_window')
         lines = parts[i].strip().splitlines()
         if not lines:
@@ -93,10 +110,10 @@ def parse(text):
                 invalid += 1
                 continue
             rows[start] = end
-        windows[names[0]] = rows, invalid, excluded
+        windows[name] = rows, invalid, excluded, stats_since(detail)
     if not windows:
         raise ValueError('missing_profile')
-    return pid[0], epoch and epoch[1], windows
+    return pid[0], epoch, windows
 
 
 def delta(first, second):
@@ -106,19 +123,33 @@ def delta(first, second):
         raise ValueError('process_restarted')
     if t != u:
         raise ValueError('stats_reset')
-    common = a.keys() & b.keys()
-    if len(common) != 1:
-        raise ValueError('window_changed' if not common else 'ambiguous_window')
-    name = common.pop()
-    old, bad0, skip0 = a[name]
-    new, bad1, skip1 = b[name]
-    out = dict(invalid_before=bad0, invalid_after=bad1, before=len(old), after=len(new),
+    if a.keys() != b.keys():
+        raise ValueError('window_changed')
+    if len(a) == 1 and '' not in a:
+        name = next(iter(a))
+    elif a.keys() == {MAIN, ''}:
+        # API 27: one untitled overlay alongside the activity. Never pool their frames.
+        name = MAIN
+        if any(a[k][3] is None or a[k][3] != b[k][3] for k in a):
+            raise ValueError('window_stats_reset')
+    else:
+        raise ValueError('ambiguous_window')
+    old, bad0, skip0, start0 = a[name]
+    new, bad1, skip1, start1 = b[name]
+    if start0 != start1:
+        raise ValueError('window_stats_reset')
+    out = dict(window_count=len(a), main_activity=name == MAIN,
+               invalid_before=bad0, invalid_after=bad1, before=len(old), after=len(new),
                excluded_before=skip0, excluded_after=skip1)
     if not old or not new:
         return dict(out, status='empty_or_invalid')
     overlap = old.keys() & new.keys()
     if not overlap or max(old) not in overlap:
         return dict(out, status='possible_truncation_or_reset')
+    # A rolling history can evict a prefix, not a hole within retained rows.
+    earliest = min(overlap)
+    if any(k > earliest for k in old.keys() - overlap):
+        return dict(out, status='inconsistent_rows')
     added = new.keys() - old.keys()
     if any(old[k] != new[k] for k in overlap) or any(k <= max(old) for k in added):
         return dict(out, status='inconsistent_rows')
