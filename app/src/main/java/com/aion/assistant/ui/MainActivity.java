@@ -362,7 +362,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             } else {
                 com.aion.assistant.fileshare.FileShareService.stop(getApplicationContext());
             }
-            return on ? "文件管理已开启" : "文件管理已关闭";
+            return on ? "已请求启动文件管理，请查看服务状态" : "已请求停止文件管理";
         }
     };
 
@@ -2507,7 +2507,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         } else if ("车机壁纸".equals(title)) {
             text = on ? "已开启" : "未开启";
         } else if ("文件管理".equals(title)) {
-            text = on ? "运行中 · :8088" : "已关闭";
+            text = on ? "开关已打开" : "开关已关闭";
         } else {
             text = on ? "已开启" : "已关闭";
         }
@@ -3262,8 +3262,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (f != null && f.toggle != null) {
             pill = buildPill(f, accent, (state, busy) -> {
                 if (busy) val.setText("处理中…");
-                else if (state == ToggleState.ON) val.setText("运行中 · 端口 8088");
-                else if (state == ToggleState.OFF) val.setText("已关闭");
+                else if (state == ToggleState.ON) val.setText("开关已打开");
+                else if (state == ToggleState.OFF) val.setText("开关已关闭");
                 else val.setText("无法读取");
             });
         }
@@ -3282,7 +3282,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         } else {
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
             hlp.setMargins(dp(20), 0, dp(20), dp(14));
-            card.addView(swHintBox("文件管理已关闭",
+            card.addView(swHintBox("文件管理开关已关闭",
                     "仅在可信网络开启。请妥善保管 PIN，按需开放上传和删除权限。"), hlp);
             card.addView(swInfoRow(R.drawable.ic_files, SW_PINK, "访问地址", "同一热点 / 局域网内浏览器打开", "启动后显示"));
             card.addView(swDivider(84));
