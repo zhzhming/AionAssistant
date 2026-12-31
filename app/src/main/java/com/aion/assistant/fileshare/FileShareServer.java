@@ -544,11 +544,9 @@ public final class FileShareServer {
         return "aion".equals(user) && MessageDigest.isEqual(expected, actual);
     }
 
-    /** M2：全局失败指数退避 —— 全局失败越多，所有来源统一最短请求间隔越大。 */
+    /** M2：全局失败轻限流 —— 仅限制未鉴权高频试探，上限 1 秒，避免其他设备输错 PIN 锁死车主。 */
     private String globalBackoffDecision(String clientIp) {
         synchronized (authLock) {
-            // 修4：窗口衰减 —— 距最近一次全局失败超过 10 分钟，清零计数与退避表，
-            // 主人自己输错 PIN 后等 10 分钟即可恢复，不再被永久锁死。
             long nowCheck = System.currentTimeMillis();
             if (globalFailures > 0 && lastGlobalFailureAt > 0L
                     && nowCheck - lastGlobalFailureAt > GLOBAL_BACKOFF_DECAY_MS) {
@@ -560,15 +558,13 @@ public final class FileShareServer {
             if (failures < 5) {
                 return null;
             }
-            // 修4：窗口衰减清零后只需重算 now（下方按新 now 计算退避）。
             nowCheck = System.currentTimeMillis();
             Long until = globalRetryAfter.get(clientIp);
             if (until != null && nowCheck < until.longValue()) {
                 return "retry-after";
             }
-            // 指数退避：500ms * 2^(min(failures-5, 10))，上限约 512s。
-            int exponent = Math.min(failures - 5, 10);
-            long backoff = GLOBAL_BACKOFF_BASE_MS << exponent;
+            // 全局轻限流封顶 1000ms（单 IP 连续失败由 ipFailureDecision 封禁 60 秒）。
+            long backoff = Math.min(GLOBAL_BACKOFF_BASE_MS << Math.min(failures - 5, 1), 1000L);
             long next = nowCheck + backoff;
             globalRetryAfter.put(clientIp, Long.valueOf(next));
             // 清理过期表项，防止长期运行内存增长。
@@ -633,12 +629,13 @@ public final class FileShareServer {
         }
     }
 
-    /** M2：成功认证清零该 IP 计数。 */
+    /** M2：成功认证清零该 IP 计数，并解除全局轻限流以免车主受其他 IP 输错影响。 */
     private void clearFailure(String clientIp) {
         synchronized (authLock) {
             failuresByIp.remove(clientIp);
-            globalRetryAfter.remove(clientIp);
-            // 全局退避按失败次数指数增长，不在每次成功时递减，避免互相抵消削弱防护。
+            globalRetryAfter.clear();
+            globalFailures = 0;
+            lastGlobalFailureAt = 0L;
         }
     }
 
@@ -837,7 +834,7 @@ public final class FileShareServer {
         SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
         for (File child : entries) {
             String name = child.getName();
-            String shown = html(name) + (isSymlink(child) && !isInsideRootQuiet(child) ? " (链接)" : "");
+            String shown = html(name) + (isSymlink(child) && isOutsideRootQuiet(child) ? " (链接)" : "");
             String childPath = relativePath(child);
             String encoded = urlEncode(childPath);
             sb.append("<li>");
@@ -1422,7 +1419,7 @@ public final class FileShareServer {
     }
 
     /** 非阻塞观察：只标注 canonical 越界的链接；/sdcard fuse 软链仍在 root 内，不误标。 */
-    private boolean isInsideRootQuiet(File file) {
+    private boolean isOutsideRootQuiet(File file) {
         try {
             return !isInsideRoot(file.getCanonicalPath());
         } catch (Throwable t) {

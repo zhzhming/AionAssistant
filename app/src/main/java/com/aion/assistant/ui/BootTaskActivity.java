@@ -388,6 +388,24 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
     private void runEnabledTasksNow() {
         TaskRunManager.Snapshot running=mRuns.snapshot("batch");
         if (running!=null && running.active) { mRuns.cancel(running.runId); renderRun(); return; }
+        if (mRuns.isQuarantined() && !BootTaskExecutor.isShellQuarantined()) {
+            appCompatImmersiveBuilder()
+                    .setTitle("解除异常锁定")
+                    .setMessage("检测到上次任务因断电或异常中断进入保护锁定状态（旧任务不会自动重跑）。\n\n是否解除锁定并恢复正常使用？")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("解除锁定", new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface dialog, int which) {
+                            boolean ok = mRuns.resetQuarantine();
+                            Toast.makeText(BootTaskActivity.this,
+                                    ok ? "已解除锁定，可再次点击立即执行" : "当前仍有未结束进程，请重启车机后再试",
+                                    Toast.LENGTH_SHORT).show();
+                            renderRun();
+                        }
+                    })
+                    .show();
+            return;
+        }
         if (mRuns.isBusy()) {
             Toast.makeText(this, "作业运行中、恢复中或状态未知，未启动新批次", Toast.LENGTH_SHORT).show();
             return;
@@ -415,9 +433,10 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
     private void renderRun() {
         TaskRunManager.Snapshot job=mRuns.snapshot("batch");
         boolean own=job!=null && job.active;
-        mBtnRunNow.setEnabled(own || !mRuns.isBusy());
+        boolean resettable=mRuns.isQuarantined() && !BootTaskExecutor.isShellQuarantined();
+        mBtnRunNow.setEnabled(own || resettable || !mRuns.isBusy());
         String text=own ? ("CANCEL_REQUESTED".equals(job.state)?"正在取消…":"取消本批次")
-                : mRuns.isQuarantined()?"状态未知":mRuns.isBusy()?"其他作业/恢复中…":"立即执行";
+                : resettable?"解除锁定":mRuns.isQuarantined()?"状态未知":mRuns.isBusy()?"其他作业/恢复中…":"立即执行";
         if (!text.contentEquals(mBtnRunNow.getText())) mBtnRunNow.setText(text);
         if (job!=null && !job.active && !job.runId.equals(mRenderedRunId)) {
             mRenderedRunId=job.runId; refreshLastRun();

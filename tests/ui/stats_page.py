@@ -14,7 +14,7 @@ stats = loader[loader.index('        final Context ctx'):loader.rindex('    }\n'
 for pkg in ['com.aion.assistant.taskmgr.', 'android.app.', 'android.os.']:
     stats = stats.replace(pkg, '')
 j = java[:java.index(' public static void main')]
-j = j.replace(' Object statsPage=new Object();', field + " Runnable mediaPreviewRefresh; int mediaPreviewGeneration;").replace(' Queue toggleExecutor=new Queue(), mainHandler=new Queue();',executor)
+j = j.replace(' Object statsPage=new Object();', field + " Runnable mediaPreviewRefresh; int mediaPreviewGeneration;").replace(' Queue toggleExecutor=new Queue(), statsExecutor=new Queue(), mainHandler=new Queue();',executor)
 j = j.replace('void post(Runnable r){r.run();}', 'void post(Runnable r){pending.add(r);}')
 j = j.replace('scans++;', 'scans++; if(blockScan) gate();')
 j = j.replace('static class ActivityManager {','''static class ActivityManager {
@@ -42,6 +42,7 @@ j = 'import java.util.concurrent.*;\n' + j + '''
   try {release.await();}catch(InterruptedException e){throw new RuntimeException(e);}
  }
  static void drain() throws Exception {
+  statsExecutor.submit(()->{}).get(5,TimeUnit.SECONDS);
   toggleExecutor.submit(()->{}).get(5,TimeUnit.SECONDS);
   while(!pending.isEmpty())pending.remove().run();
  }
@@ -51,10 +52,10 @@ j = 'import java.util.concurrent.*;\n' + j + '''
   for(boolean apps:new boolean[]{true,false})for(int stage=0;stage<3;stage++)for(int end=0;end<3;end++){
    Panel a=new Panel(),b=new Panel();scans=0;
    entered=new CountDownLatch(1);release=new CountDownLatch(1);blockScan=stage==1;
-   if(stage==0)toggleExecutor.execute(Panel::gate);
+   if(stage==0)statsExecutor.execute(Panel::gate);
    a.start(apps);
    if(stage!=2)assert entered.await(5,TimeUnit.SECONDS);
-   else {toggleExecutor.execute(Panel::gate);assert entered.await(5,TimeUnit.SECONDS);assert pending.size()==1;}
+   else {statsExecutor.execute(Panel::gate);assert entered.await(5,TimeUnit.SECONDS);assert pending.size()==1;}
    if(end==0)a.destroy();
    if(end==1)a.rebuild(); // different page, no stats
    if(end==2)for(int i=0;i<11;i++)a.start(apps);
@@ -63,6 +64,7 @@ j = 'import java.util.concurrent.*;\n' + j + '''
    assert scans==1+(stage==0?0:1)+(end==2?1:0):scans;
    assert a.drawn()==(end==2?4:0) && b.drawn()==4;
   }
+  statsExecutor.shutdown();
   toggleExecutor.shutdown();
   System.out.println("PASS stats: 2 panels x queued/in-flight/posted x destroy/switch/12 rebuilds; independent activity survives");
  }

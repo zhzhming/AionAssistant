@@ -49,7 +49,7 @@ public class FileShareService extends Service {
     private static final int NOTIFICATION_ID = 20261223;
 
     /** 固定监听端口：绑定失败不跳端口，直接记日志并 stopSelf */
-    private static final int PORT = 8088;
+    public static final int PORT = 8088;
     /** WakeLock 超时：5 分钟，防止异常时永久持锁 */
     private static final long WAKELOCK_TIMEOUT_MS = 5L * 60L * 1000L;
 
@@ -188,6 +188,7 @@ public class FileShareService extends Service {
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aion:fileshare_transfer");
+            wakeLock.setReferenceCounted(false);
             // 不在这里 acquire：只在传输期间持锁（见 TransferCallback）
         }
 
@@ -336,17 +337,15 @@ public class FileShareService extends Service {
         catch (Throwable ignored) { /* A failed diagnostic must not abort stopSelf(). */ }
     }
 
-    /** M7：仅传输期间持 PARTIAL_WAKE_LOCK，5 分钟超时兜底；引用计数并发安全。 */
+    /** M7：仅传输期间持 PARTIAL_WAKE_LOCK，5 分钟超时兜底；每次传输开始刷新超时，引用计数归零才释放。 */
     private synchronized void acquireWakeLock() {
         wakeLockRefCount++;
         if (wakeLock == null) {
             return;
         }
         try {
-            if (!wakeLock.isHeld()) {
-                wakeLock.acquire(WAKELOCK_TIMEOUT_MS);
-                Log.i(TAG, "WakeLock acquired (refs=" + wakeLockRefCount + ")");
-            }
+            wakeLock.acquire(WAKELOCK_TIMEOUT_MS);
+            Log.i(TAG, "WakeLock acquired/renewed (refs=" + wakeLockRefCount + ")");
         } catch (Throwable t) {
             Log.w(TAG, "WakeLock acquire failed: " + t);
         }

@@ -27,10 +27,16 @@ if a.only:
  if unknown:ap.error('unknown cases: '+','.join(sorted(unknown)))
  cases=[x for x in cases if x in requested]
 if not cases:ap.error('zero test cases selected; refusing a false green')
+java_opts=['-XX:TieredStopAtLevel=1']
+ver_out=subprocess.run(['java','-version'],capture_output=True,text=True)
+ver_txt=ver_out.stdout+ver_out.stderr
+import re as _re
+_m=_re.search(r'version "(\d+)',ver_txt)
+if _m and int(_m.group(1))>=18: java_opts.append('-Djava.security.manager=allow')
 results=[]
 for case in cases:
  try:
-  r=subprocess.run(['java','-XX:TieredStopAtLevel=1','-cp',str(classes),'B2Regression',case],capture_output=True,text=True,timeout=20)
+  r=subprocess.run(['java',*java_opts,'-cp',str(classes),'B2Regression',case],capture_output=True,text=True,timeout=20)
   (out/(case+'.log')).write_text(r.stdout+r.stderr);ok=r.returncode==0 and 'RESULT PASS' in r.stdout
   print(('PASS ' if ok else 'FAIL ')+case,flush=True)
   if not ok:print((r.stdout+r.stderr)[-2500:])

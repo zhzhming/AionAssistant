@@ -60,8 +60,8 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
         rotatePinButton.setAlpha(pin != null ? 1f : 0.5f);
     }
 
-    /** HTTP 服务端口，与 FileShareServer 保持一致，仅用于展示访问地址。 */
-    private static final int HTTP_PORT = 8088;
+    /** HTTP 服务端口，复用 FileShareService.PORT。 */
+    private static final int HTTP_PORT = FileShareService.PORT;
     /** 日志最多显示的行数。 */
     private static final int MAX_LOG_LINES = 20;
 
@@ -252,6 +252,28 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
             return;
         }
         if (checked) {
+            if (!FileSharePrefs.isLanNoticeAcked(this)) {
+                immersiveBuilder()
+                        .setTitle("局域网传输安全提示")
+                        .setMessage("本地文件管理采用明文 HTTP 协议（需 6 位随机 PIN 访问），仅建议在个人手机热点或可信车内局域网下使用。\n\n切勿在公共 Wi-Fi 下长期开启；用完请及时关闭。")
+                        .setNegativeButton("取消", (d, w) -> {
+                            setCheckedQuietly(swServiceEnabled, false);
+                            updateServiceStatus();
+                        })
+                        .setPositiveButton("我知道了，开启", (d, w) -> {
+                            FileSharePrefs.setLanNoticeAcked(this);
+                            FileSharePrefs.setEnabled(this, true);
+                            FileShareService.start(this);
+                            refresh();
+                            toast("启动请求已发送，请以监听状态为准");
+                        })
+                        .setOnCancelListener(d -> {
+                            setCheckedQuietly(swServiceEnabled, false);
+                            updateServiceStatus();
+                        })
+                        .show();
+                return;
+            }
             FileSharePrefs.setEnabled(this, true);
             FileShareService.start(this);
             refresh();

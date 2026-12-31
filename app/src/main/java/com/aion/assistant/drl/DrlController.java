@@ -20,7 +20,7 @@ import java.util.concurrent.ThreadFactory;
 /**
  * 日行灯（DRL）控制 —— 通过车机 svcarinfo 服务的原始 Binder 事务读写。
  *
- * 【机制来源】净室复刻「日行灯开关 1.0」APK 的做法（只学机制，不抄代码）。
+ * 【机制说明】通过车机系统自带的车辆信息服务公开接口标识（AIDL descriptor）直接组装 Binder 事务。
  * 车机上日行灯不是 Settings 键 / setprop / CAN 直连，而是德赛（Desay）车机自带的
  * 车辆信息服务：
  *

@@ -13,7 +13,7 @@ public final class SafetyPolicy {
         "android", "systemui", "telephony", "com.aion.assistant",
         "carlifeapp", "carplayapp",
         "com.android.phone", "com.android.telecom", "com.android.server.telecom",
-        "com.iflytek.xiri", "qfapp.cccyn.cn"
+        "com.iflytek.xiri"
     };
     private static final String[] PREFIXES = {
         "com.android.systemui", "com.android.launcher", "com.android.inputmethod",
@@ -28,6 +28,20 @@ public final class SafetyPolicy {
         for (String name : EXACT) if (name.equals(pkg)) return true;
         for (String prefix : PREFIXES) if (pkg.startsWith(prefix)) return true;
         return false;
+    }
+
+    /** Check whether target package currently exists before classifying failures as critical-system blocks. */
+    public static boolean isPackageInstalled(Context context, String pkg) {
+        if (context == null || pkg == null || pkg.isEmpty()) return false;
+        try {
+            PackageManager pm = context.getPackageManager();
+            if (pm == null) return true;
+            return pm.getApplicationInfo(pkg, PackageManager.MATCH_DISABLED_COMPONENTS) != null;
+        } catch (PackageManager.NameNotFoundException missing) {
+            return false;
+        } catch (Exception unknown) {
+            return true;
+        }
     }
 
     /** Recheck real identity at execution, not a stale UI/process-list UID. */

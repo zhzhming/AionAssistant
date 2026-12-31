@@ -204,12 +204,20 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
                 launcherGroups.clear();
                 launcherGroups.addAll(launchers);
                 snapshotCount = snapshots;
-                modifiedCount = modified;
+                // 不让不可读的条目被汇总为「已改动」；不改变快照或恢复判据。
+                modifiedCount = hasUnknown(boots) || hasUnknown(launchers) ? -1 : modified;
                 tvLoading.setVisibility(View.GONE);
                 adapter.notifyDataSetChanged();
                 updateHeader();
             });
         }, "autostart-loader").start();
+    }
+
+    private static boolean hasUnknown(List<AutoStartManager.Group> groups) {
+        for (AutoStartManager.Group group : groups) {
+            if (group.unknownCount() > 0) return true;
+        }
+        return false;
     }
 
     /** 顶部信息：数量胶囊 / 副标题（含已改动数）/ 空列表提示 / 「一键恢复」按钮的明暗。 */
@@ -222,7 +230,9 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
         String subtitle = boot
                 ? "关闭自启会强制停止应用"
                 : "隐藏图标不会卸载应用";
-        if (modifiedCount > 0) {
+        if (modifiedCount < 0) {
+            subtitle = "部分状态未知 · " + subtitle;
+        } else if (modifiedCount > 0) {
             subtitle = subtitle + " · 已改动 " + modifiedCount + " 项";
         }
         tvSubtitle.setText(subtitle);
@@ -384,7 +394,12 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
                     .append(group.enabledCount()).append(" / 已隐藏 ")
                     .append(group.disabledCount()).append("）").append('\n');
         }
-        if (!group.appEnabled) {
+        if (group.unknownCount() > 0) {
+            sb.append("状态未知：").append(group.unknownCount()).append(" 项\n");
+        }
+        if (group.appEnabled == null) {
+            sb.append("应用本身状态未知\n");
+        } else if (!group.appEnabled) {
             sb.append("⚠ 这个 App 本身已被停用，下面这些开关就是全开着它也不会跑").append('\n');
         }
         sb.append('\n');
@@ -394,7 +409,8 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
             final AutoStartManager.Entry e = group.entries.get(i);
             sb.append(i + 1).append(". ").append(e.shortClassName()).append('\n');
             sb.append("    现在：").append(AutoStartManager.describeSetting(e.setting))
-                    .append(e.enabled ? " → 现在能用" : " → 现在不生效").append('\n');
+                    .append(group.appEnabled == null || e.enabled == null ? " → 生效状态未知"
+                            : e.enabled ? " → 现在能用" : " → 现在不生效").append('\n');
             if (e.original != AutoStartManager.ORIGINAL_UNKNOWN) {
                 sb.append("    原来：").append(AutoStartManager.describeSetting(e.original))
                         .append("（点顶部「一键恢复」会回到这个状态）").append('\n');
@@ -410,7 +426,7 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
 
         appCompatImmersiveBuilder()
                 .setTitle(AutoStartManager.titleWithZhName(group.label, group.packageName)
-                        + (group.modified() ? "（已被本页改过）" : ""))
+                        + (group.unknownCount() == 0 && group.modified() ? "（已被本页改过）" : ""))
                 .setMessage(sb.toString().trim())
                 .setNegativeButton("关闭", null)
                 .show();
@@ -505,10 +521,10 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
             tvSubtitle.setText(buildSubtitle(group));
 
             // 4) 包名（被本页改过的后面加个标记）
-            tvDetail.setText(group.modified() ? (group.packageName + " · 已改动") : group.packageName);
+            tvDetail.setText(group.unknownCount() == 0 && group.modified() ? (group.packageName + " · 已改动") : group.packageName);
 
             // 5) 徽标：已改动（紫）> 系统（橙）> 用户（绿）
-            if (group.modified()) {
+            if (group.unknownCount() == 0 && group.modified()) {
                 tvBadge.setText("已改");
                 tvBadge.setTextColor(ContextCompat.getColor(AutoStartActivity.this, R.color.ios_purple));
             } else if (group.systemApp) {
@@ -521,6 +537,11 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
 
             // 6) 开关：先清监听再 setChecked（否则复用行时会误触发上一行的回调），最后挂监听
             swToggle.setOnCheckedChangeListener(null);
+            if (group.unknownCount() > 0) {
+                swToggle.setVisibility(View.GONE);
+                return row;
+            }
+            swToggle.setVisibility(View.VISIBLE);
             swToggle.setChecked(group.allEnabled());
             swToggle.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
                 @Override
@@ -540,6 +561,9 @@ public class AutoStartActivity extends ImmersiveBaseActivity {
      * 不再出现 receiver / 生效 / 组件 这类术语。</p>
      */
     private String buildSubtitle(AutoStartManager.Group group) {
+        if (group.unknownCount() > 0) {
+            return "状态未知 " + group.unknownCount() + " / " + group.totalCount() + " 项 · 请重新进入查看";
+        }
         final StringBuilder sb = new StringBuilder();
         if (group.kind == AutoStartManager.KIND_BOOT) {
             // 例：开机启动项 ×2 · 已启用 / 开机启动项 ×2 · 部分禁用（关了 1 个） / 开机启动项 ×1 · 已禁用（开机不会自动启动）

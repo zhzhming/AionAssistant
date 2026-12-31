@@ -2,16 +2,16 @@
 """build_release.py — AionAssistant 打包脚本（仅依赖 Python 3 标准库）
 
 流程：
-  1. 把权威工作区源码拷贝到独立构建目录 /root/aion_build_<versionName>/proj（只含源码）
+  1. 把权威工作区源码拷贝到独立构建目录 <out-dir>/aion_build_<versionName>/proj（只含源码）
   2. --bump-version：versionCode +1，versionName 末段 +1（只改构建副本）
   3. ./gradlew :app:assembleRelease :app:lintRelease（失败即中止）
   4. python3 scripts/run_regressions.py（失败即中止）
-  5. zipalign -> testkey v2 签名 -> apksigner verify -> aapt dump badging
+  5. zipalign -> platform v2 签名 -> apksigner verify -> aapt dump badging
   6. 输出 APK、candidate.json、lint.xml、regressions.log、source-manifest.json
   7. --ui-test-apk：另外生成一个模拟器测试包（去 sharedUserId，改包名）
-  9. 默认 dry-run；不带 --execute 只打印计划，不构建
+  8. 默认 dry-run；不带 --execute 只打印计划，不构建
 
-签名材料只引用路径 /root/kmod/testkey/platform.pk8 和 platform.x509.pem，
+签名材料通过 --key-pk8 / --key-pem 或环境变量 AION_PLATFORM_PK8 / AION_PLATFORM_PEM 传入，
 脚本不读取、不复制、不打印其内容。
 """
 import argparse
@@ -23,20 +23,21 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
 # ----------------------------------------------------------------------------
-# 常量
+# 常量（均可通过环境变量或 CLI 参数覆盖，不绑定个人路径）
 # ----------------------------------------------------------------------------
-AUTHORITATIVE = Path("/root/aion_morning_20261223")
-BUILD_ROOT = "/root/aion_build_{version}"
-KEY_PK8 = Path("/root/kmod/testkey/platform.pk8")
-KEY_PEM = Path("/root/kmod/testkey/platform.x509.pem")
-JAVA_HOME = "/usr/lib/jvm/java-17-openjdk-arm64"
-ANDROID_HOME = "/opt/android-sdk"
-BUILD_TOOLS = Path(os.environ.get("ANDROID_HOME", ANDROID_HOME)) / "build-tools" / "30.0.3"
+AUTHORITATIVE = Path(__file__).resolve().parents[1]
+BUILD_ROOT = os.environ.get("AION_BUILD_ROOT", str(Path(tempfile.gettempdir()) / "aion_build_{version}"))
+KEY_PK8 = Path(os.environ.get("AION_PLATFORM_PK8", "signing/platform.pk8"))
+KEY_PEM = Path(os.environ.get("AION_PLATFORM_PEM", "signing/platform.x509.pem"))
+JAVA_HOME = os.environ.get("JAVA_HOME", "")
+ANDROID_HOME = os.environ.get("ANDROID_HOME", "/opt/android-sdk")
+BUILD_TOOLS = Path(ANDROID_HOME) / "build-tools" / "30.0.3"
 
 RELEASE_PACKAGE = "com.aion.assistant"
 RELEASE_SHARED_UID = "android.uid.system"
@@ -263,7 +264,8 @@ def make_ui_test_source(proj: Path, version_name: str):
 
 def gradle_build(proj: Path, log_path: Path, tasks, *, offline=False):
     env = dict(os.environ)
-    env["JAVA_HOME"] = JAVA_HOME
+    if JAVA_HOME:
+        env["JAVA_HOME"] = JAVA_HOME
     env["ANDROID_HOME"] = ANDROID_HOME
     env.setdefault("ANDROID_SDK_ROOT", ANDROID_HOME)
     flags = ["--offline"] if offline else []
@@ -304,7 +306,8 @@ def parse_lint(lint_xml: Path):
 
 def regressions(proj: Path, log_path: Path):
     env = dict(os.environ)
-    env.setdefault("JAVA_HOME", JAVA_HOME)
+    if JAVA_HOME:
+        env.setdefault("JAVA_HOME", JAVA_HOME)
     run([sys.executable, "scripts/run_regressions.py"], cwd=proj, env=env, log_path=log_path, timeout=1800)
     text = log_path.read_text(encoding="utf-8", errors="replace")
     ok = "HOST_REGRESSIONS_PASS" in text
@@ -466,28 +469,31 @@ def build_one(proj: Path, out_dir: Path, stem: str, version_name: str, version_c
 
 
 def main(argv=None):
-    global AUTHORITATIVE
+    global AUTHORITATIVE, BUILD_ROOT, KEY_PK8, KEY_PEM
     ap = argparse.ArgumentParser(
         prog="build_release.py",
-        description="AionAssistant 打包脚本：拷贝源码 -> 构建 -> lint -> 回归 -> zipalign -> testkey v2 签名 -> 校验。",
+        description="AionAssistant 打包脚本：拷贝源码 -> 构建 -> lint -> 回归 -> zipalign -> platform v2 签名 -> 校验。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "示例:\n"
             "  python3 scripts/build_release.py                      # dry-run，只打印计划\n"
             "  python3 scripts/build_release.py --bump-version       # dry-run，显示递增后的版本号\n"
             "  python3 scripts/build_release.py --execute            # 真构建（当前版本号）\n"
-            "  python3 scripts/build_release.py --execute --bump-version --ui-test-apk\n"
+            "  python3 scripts/build_release.py --execute --out-dir /tmp/build --key-pk8 ... --key-pem ...\n"
             "\n"
             "说明：不带 --execute 不会创建目录、不会构建、不会改动权威工作区。\n"
-            "      构建目录 /root/aion_build_<versionName>/ 已存在时拒绝覆盖。\n"
+            "      目标构建目录已存在时拒绝覆盖。\n"
         ))
     ap.add_argument("--execute", action="store_true", help="真正执行构建（默认只打印计划）")
     ap.add_argument("--bump-version", action="store_true", help="versionCode 加 1，versionName 末段加 1（只写构建副本）")
     ap.add_argument("--ui-test-apk", action="store_true", help="另外生成模拟器测试包（去 sharedUserId，改包名 com.aionassistant.uitest.<版本>）")
-    ap.add_argument("--source", default=str(AUTHORITATIVE), help="权威工作区路径（默认 %(default)s）")
+    ap.add_argument("--source", default=str(AUTHORITATIVE), help="权威工作区路径（默认当前仓库根）")
+    ap.add_argument("--out-dir", default=None, help="自定义输出目录（默认 $TMPDIR/aion_build_<versionName>）")
+    ap.add_argument("--key-pk8", default=str(KEY_PK8), help="platform.pk8 路径（或 AION_PLATFORM_PK8）")
+    ap.add_argument("--key-pem", default=str(KEY_PEM), help="platform.x509.pem 路径（或 AION_PLATFORM_PEM）")
     ap.add_argument("--offline", action="store_true", help="Gradle 只使用本地缓存")
     ap.add_argument("--verify-apk", type=Path, help="只校验现有已签包，不构建或签名")
-    ap.add_argument("--tag", help="制品对应标签，例如 v0.5.45")
+    ap.add_argument("--tag", help="制品对应标签，例如 v0.5.48")
     ap.add_argument("--sha256", help="已验收的 APK SHA-256")
     ap.add_argument("--approved-commit", help="获批候选的完整提交")
     ap.add_argument("--source-manifest", type=Path, help="构建归档的 source-manifest.json")
@@ -499,6 +505,10 @@ def main(argv=None):
         ap.error("三个源码审批参数必须一起用于 --verify-apk")
 
     AUTHORITATIVE = Path(args.source)
+    KEY_PK8 = Path(args.key_pk8)
+    KEY_PEM = Path(args.key_pem)
+    if args.out_dir:
+        BUILD_ROOT = args.out_dir
     gradle = AUTHORITATIVE / "app" / "build.gradle"
     if not gradle.is_file():
         raise BuildError("找不到 %s" % gradle)

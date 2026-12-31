@@ -436,12 +436,23 @@ public class BackKeyService extends Service {
     private int runShell(String command, long timeoutMs) {
         Process process = null;
         try {
-            process = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", command});
+            process = new ProcessBuilder("/system/bin/sh", "-c", command)
+                    .redirectErrorStream(true)
+                    .start();
             try {
                 process.getOutputStream().close();
             } catch (Throwable ignored) {
                 // 不写 stdin，关掉即可
             }
+            final java.io.InputStream in = process.getInputStream();
+            Thread drainer = new Thread(() -> {
+                byte[] buf = new byte[512];
+                try {
+                    while (in.read(buf) != -1) { }
+                } catch (Throwable ignored) { }
+            }, "aion-backkey-drain");
+            drainer.setDaemon(true);
+            drainer.start();
             long deadline = SystemClock.uptimeMillis() + timeoutMs;
             while (SystemClock.uptimeMillis() < deadline) {
                 try {
@@ -1136,7 +1147,7 @@ public class BackKeyService extends Service {
                     toast = "沉浸未开启";
                 } else {
                     toast = "正在关闭全局沉浸…";
-                    DisplayController.exitAllImmersive(this, success -> {
+                    DisplayController.emergencyExitAllImmersive(this, success -> {
                         boolean stillOn = !DisplayController.isAllImmersiveOff(this);
                         if (activeMenu != null) { activeMenu.dismiss(); activeMenu = null; }
                         Toast.makeText(getApplicationContext(),

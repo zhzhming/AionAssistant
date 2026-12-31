@@ -261,7 +261,7 @@ public final class BootTaskExecutor {
                 log.append("\n[已取消或作业清理 UNKNOWN，后续命令均未启动]\n");
                 break;
             }
-            if (log.length() > MAX_OUTPUT_CHARS) log.delete(0, log.length() - MAX_OUTPUT_CHARS);
+            if (log.length() > MAX_OUTPUT_CHARS) log.delete(0, logTailStart(log, MAX_OUTPUT_CHARS));
             BootTask task = tasks.get(i);
             if (task == null) {
                 continue;
@@ -326,8 +326,15 @@ public final class BootTaskExecutor {
             log.append("提示：本次触发了总时长预算（").append(budget).append(" ms），已提前收手；")
                     .append("未执行的任务请缩短命令耗时或减少任务数量。\n");
         }
-        if (log.length() > MAX_OUTPUT_CHARS) log.delete(0, log.length()-MAX_OUTPUT_CHARS);
+        if (log.length() > MAX_OUTPUT_CHARS) log.delete(0, logTailStart(log, MAX_OUTPUT_CHARS));
         return log.toString();
+    }
+
+    /** Start of the longest complete log suffix within a positive UTF-16 budget. */
+    public static int logTailStart(CharSequence text, int limit) {
+        int start = text.length() - limit;
+        if (start <= 0) return 0;
+        return Character.isSurrogatePair(text.charAt(start - 1), text.charAt(start)) ? start + 1 : start;
     }
 
     /** {@link #executeTasks(List, String, long)} 的默认超时重载。 */

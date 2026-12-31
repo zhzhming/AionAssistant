@@ -7,29 +7,29 @@
 
 | 项目 | 值 |
 | --- | --- |
-| VPS 工作区（权威树） | 以项目 `CURRENT` 指向的既有开发线和完整提交为准 |
-| JDK | `JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64` |
+| 构建环境 | 干净提交检出的源码目录 |
+| JDK | JDK 17（通过 `JAVA_HOME` 指定） |
 | Android SDK | `ANDROID_HOME=/opt/android-sdk`，build-tools `30.0.3`（`zipalign`、`apksigner`、`aapt`） |
 | Gradle | 项目自带 wrapper（`gradle-7.6.4`），AGP `7.4.2`；始终用 `./gradlew --no-daemon` |
 | 回归脚本 | `scripts/run_regressions.py`（host-JVM / 框架桩 / 回环 socket，不是车机验收） |
-| Python | 3.11，仅标准库 |
-| 构建目录 | `/root/aion_build_<versionName>/proj`（独立副本，权威树从不参与构建） |
-| 构建命令 | `./gradlew :app:assembleRelease :app:lintRelease` |
-| 耗时参考 | 构建约 3–5 分钟，回归约 1–3 分钟（ARM VPS） |
+| Python | 3.10+，仅标准库 |
+| 构建目录 | `<out-dir>/proj`（由 `--out-dir` 或 `$TMPDIR/aion_build_<versionName>` 指定，权威树不直接参与构建） |
+| 构建命令 | `./gradlew --no-daemon :app:assembleRelease :app:lintRelease` |
+| 耗时参考 | 构建约 1–5 分钟，回归约 1–3 分钟 |
 
 拟发布候选在开发提交的 `app/build.gradle` 中固定最终版本；从干净提交的 `git archive` 输入打包（`--source`），不用 `--bump-version`。仅非发布演练可用旧的副本内递增选项。
 
 ## 2. 版本号规则
 
 - `versionCode`：整数，每次打包 **加 1**。车机用 `adb install -r` 覆盖升级时，要求新包的 `versionCode` **大于等于** 已安装版本，否则安装失败（`INSTALL_FAILED_VERSION_DOWNGRADE`）。
-- `versionName`：`主.次.修订` 三段，每次打包 **末段加 1**（`0.5.17` → `0.5.18`）。
+- `versionName`：`主.次.修订` 三段，每次打包 **末段加 1**（`0.5.47` → `0.5.48`）。
 - 两者由脚本同步递增；不要手工只改其中一个。
 - 装车包必须先同步到 GitHub 开发分支并记录提交号，再打包；提交号写进发布记录。
 
 ## 3. 签名方式
 
 - 包类型：platform 签名的 system app，`AndroidManifest.xml` 根元素带 `android:sharedUserId="android.uid.system"`。
-- 签名材料：`/root/kmod/testkey/platform.pk8`（私钥）和 `/root/kmod/testkey/platform.x509.pem`（证书）。
+- 签名材料：外部保管的 `platform.pk8`（私钥）和 `platform.x509.pem`（证书），通过 `--key-pk8` / `--key-pem` 或 `AION_PLATFORM_PK8` / `AION_PLATFORM_PEM` 指定。
   - 只允许脚本按路径引用；**不读取、不复制、不上传**其内容，不放进仓库，不写进日志。
   - 仓库 `.gitignore` 已排除 `*.pk8`、`*.x509.pem`、`*.jks`、`*.keystore`、`signing/`。
 - 签名步骤（脚本自动执行）：
@@ -42,11 +42,11 @@
 
 ## 4. 输出位置
 
-每次打包输出到 `/root/aion_build_<versionName>/`：
+每次打包输出到 `--out-dir` 指定的目录（默认 `$TMPDIR/aion_build_<versionName>/`）：
 
 | 文件 | 说明 |
 | --- | --- |
-| `AionAssistant.apk` | 已签名正式包（zipalign + testkey v2） |
+| `AionAssistant.apk` | 已签名正式包（zipalign + platform v2） |
 | `AionAssistant.verify.txt` | `apksigner verify --print-certs` 的完整输出 |
 | `candidate.json` | 本包的元数据，见第 5 节 |
 | `lint.xml` | `app/build/reports/lint-results-release.xml` 的副本 |
@@ -62,12 +62,12 @@
 
 | 字段 | 含义 |
 | --- | --- |
-| `versionName` | 从 APK `aapt dump badging` 读出的版本名，如 `0.5.17` |
-| `versionCode` | 从 APK 读出的版本号，如 `67` |
+| `versionName` | 从 APK `aapt dump badging` 读出的版本名，如 `0.5.48` |
+| `versionCode` | 从 APK 读出的版本号，如 `98` |
 | `package` | 包名，正式包固定为 `com.aion.assistant`；测试包为 `com.aionassistant.uitest.<版本去点>` |
 | `apk` | APK 文件名 |
 | `apk_bytes` | APK 字节数 |
-| `apk_sha256` | APK 文件的 SHA256，回传手机后必须用此值校验 |
+| `apk_sha256` | APK 文件的 SHA256，传输到装车终端后必须用此值校验 |
 | `cert_sha256` | 签名证书的 SHA256（公开信息），用于确认没有换证书 |
 | `built_at` | 构建完成时间，UTC，ISO 8601 |
 | `source_manifest_sha256` | `source-manifest.json` 全部内容的摘要，用于证明"这个包对应哪份源码" |
@@ -83,12 +83,12 @@
 
 按顺序逐条确认，每条都要有明确答案，任何一条没有答案就 **不打包**。
 
-1. **确认哪些改动进入本包。** 列出本次打包相对上一个已装车版本的每一项改动（按 FIX 编号或文件），逐项标注"已验收 / 未验收"。没有先确认就打包，会把工作区里所有未提交改动一起打进去——2026-12-24 的 v0.5.17 就是这样把 27 组未验收整改代码全部打进了装车包。
-2. **确认版本号。** 当前权威树 `app/build.gradle` 的 versionCode/versionName 是多少，本次要递增到多少，是否与车机上已安装的版本兼容（新 versionCode 必须更大）。
+1. **确认哪些改动进入本包。** 列出本次打包相对上一个已装车版本的每一项改动，逐项标注"已验收 / 未验收"。
+2. **确认版本号。** 核对 `app/build.gradle` 的 `versionCode` / `versionName`，确保新 `versionCode` 严格大于车机已装版本。
 3. **确认源码已入库。** 要打包的源码先推到 GitHub 开发分支，记下分支名和提交号；构建副本必须与该提交一致。
-4. **确认签名材料路径存在**（只检查文件是否存在，不查看内容）：`test -f /root/kmod/testkey/platform.pk8 && test -f /root/kmod/testkey/platform.x509.pem`。
+4. **确认签名材料路径存在**（只检查文件是否存在，不查看内容）：`test -f "$AION_PLATFORM_PK8" && test -f "$AION_PLATFORM_PEM"`。
 5. **确认构建工具可用**：`JAVA_HOME`、`ANDROID_HOME`、build-tools `30.0.3` 下的 `zipalign`、`apksigner`、`aapt`。
-6. **确认构建目录不存在**：`ls /root/aion_build_<versionName>` 应报"No such file"。
+6. **确认目标构建目录不存在**（避免覆盖既有产物）。
 7. **确认回归脚本是最新**：`scripts/run_regressions.py` 与要入库的版本一致。
 8. **先 dry-run**：在提交的源码副本运行 `python3 scripts/build_release.py --source .`，核对打印出的版本号、构建目录、排除项无误，再加 `--execute`。
 9. **确认不装车**：打包和装车是两步。打包完成后先审阅 `candidate.json`、`lint.xml`、`regressions.log`，再单独决定是否装车。
@@ -97,72 +97,42 @@
 
 ```bash
 # 在干净提交的导出副本中运行。联网环境可去掉 --offline。
-python3 scripts/build_release.py --source .
-python3 scripts/build_release.py --source . --offline --execute
+python3 scripts/build_release.py --source . --key-pk8 "$AION_PLATFORM_PK8" --key-pem "$AION_PLATFORM_PEM"
+python3 scripts/build_release.py --source . --key-pk8 "$AION_PLATFORM_PK8" --key-pem "$AION_PLATFORM_PEM" --execute
 
-# 3. 审阅产物
-cat /root/aion_build_<versionName>/candidate.json
-tail -n 30 /root/aion_build_<versionName>/regressions.log
+# 审阅产物
+cat <out-dir>/candidate.json
+tail -n 30 <out-dir>/regressions.log
 ```
 
 脚本任一步失败（Gradle、lint、回归、签名、verify、badging）都会中止并打印日志末尾；已生成的半成品留在构建目录供排查，不自动清理。
 
-`--ui-test-apk` 生成的测试包只用于 VPS 上的 redroid81 模拟器试装，**不能装车**：它没有 system 身份，包名也不同。模拟器上已有的测试包不要卸载，用 `adb install -r` 覆盖即可。
+`--ui-test-apk` 生成的测试包只用于模拟器试装，**不能装车**：它没有 system 身份，包名也不同。模拟器上已有的测试包不要卸载，用 `adb install -r` 覆盖即可。
 
-发布时不要重签或重建 APK。最新版仍需经过现有软件、驻车和审计门禁；只有车主另行授权后，才在同一完整提交创建版本标签，将这次验收的 APK 重命名为 `AionAssistant-v<versionName>.apk` 并上传到既有标签的 Release 草稿。发布工作流必须手动按该标签运行，传完整批准提交与已验 APK SHA-256；CI 先做无密钥回归，发布步骤校验草稿唯一 APK、包内身份、标签和摘要，公开同一资产后重新下载比对。不要在审核窗口修改标签或草稿附件；同名的其他包不能替代此制品。
+发布时不要重签或重建 APK。最新版仍需经过现有软件、驻车和审计门禁；只有授权后，才在同一完整提交创建版本标签，将这次验收的 APK 重命名为 `AionAssistant-v<versionName>.apk` 并上传到既有标签的 Release 草稿。发布工作流必须手动按该标签运行，传完整批准提交与已验 APK SHA-256；CI 先做无密钥回归，发布步骤校验草稿唯一 APK、包内身份、标签和摘要，公开同一资产后重新下载比对。不要在审核窗口修改标签或草稿附件；同名的其他包不能替代此制品。
 
 失败恢复不能依赖卸载或普通低版本覆盖。优先退出接管、回原车桌面；同签高版本修复覆盖需另行打包并演练。原静态壁纸及未备份的偏好不保证恢复。
 
 ## 8. 装车步骤
 
-唯一已验证的方式：**车机连接手机热点，由手机本地 adb 直连车机**。
+推荐方式：**车机连接手机热点（或 USB ADB），由本地终端通过 adb 安装**。
 
-```text
-手机热点网段：172.20.10.0/28
-车机地址：172.20.10.4:5555
-```
-
-1. 手机打开个人热点；车机 Wi-Fi 连接该热点。
-2. 在车机上确认 adb tcpip 5555 已开启（历史做法：USB 连一次执行 `adb tcpip 5555`，之后重启车机需重新开启）。
-3. 在 **手机本地** 终端（不是 VPS）执行：
+1. 确认装车前已核对 APK 的 `SHA-256` 与 `candidate.json` 中的 `apk_sha256` 一致。
+2. 通过本地终端连接车机 ADB 并覆盖安装（保留应用数据）：
    ```bash
-   adb connect 172.20.10.4:5555
-   adb -s 172.20.10.4:5555 install -r AionAssistant.apk
+   adb install -r AionAssistant.apk
    ```
-   `-r` 为覆盖升级，保留应用数据。
-4. 验证：`adb -s 172.20.10.4:5555 shell dumpsys package com.aion.assistant | grep -E "versionCode|versionName"`，与 `candidate.json` 一致。
-5. 装车后在车机上实际操作验收，并把结果（通过 / 不通过，现象）记入发布记录。
+3. 验证包版本与 UID：
+   ```bash
+   adb shell dumpsys package com.aion.assistant | grep -E "userId=|versionCode|versionName"
+   ```
+   确认 `userId=1000` 且版本与 `candidate.json` 一致。
+4. 装车后按实车验收清单逐项测试，并记录结果。
 
-**VPS 到不了热点网段**（172.20.10.0/28 是手机的热点局域网，VPS 没有路由）。不要把"VPS 直连 172.20.10.4"写进任何步骤，也不要在 VPS 上执行 `adb connect 172.20.10.4`。
+## 9. 产物传输与校验
 
-不要连接 `100.66.216.124`。
-
-## 9. 回传注意事项
-
-- APK 从 VPS 回传手机时，`minis-ssh-use` 单路输出 **超过 4 MB 会被截断**。正式包约 3.2 MB，接近上限，**必须分块回传**，不要整包一次输出。
-- 推荐做法：在 VPS 上把 APK 切成 base64 分块，逐块回传，手机侧拼接后校验 SHA256。
-
-```bash
-# VPS 侧（每块 1 MB 原始数据，base64 后约 1.4 MB，远低于 4 MB 上限）
-cd /root/aion_build_<versionName>
-split -b 1m AionAssistant.apk part.
-for p in part.*; do base64 -w0 "$p" > "$p.b64"; done
-ls -la part.*.b64
-sha256sum AionAssistant.apk
-
-# 手机侧：逐块执行 minis-ssh-use 取回 part.xx.b64，解码拼接
-#   for p in aa ab ac; do
-#     minis-ssh-use exec 'Oracle|🇸🇬Sg1' -- "cat /root/aion_build_<v>/part.$p.b64" > part.$p.b64
-#     base64 -d part.$p.b64 > part.$p
-#   done
-#   cat part.?? > AionAssistant.apk
-#   sha256sum AionAssistant.apk      # 必须等于 candidate.json 的 apk_sha256
-```
-
-- 校验失败就丢弃重传，不要安装校验不过的包。
-- `candidate.json`、`lint.xml`、`regressions.log`、`source-manifest.json` 都很小，可整文件回传。
-- 回传完成后，把 `candidate.json` 的 `apk_sha256` 与手机侧实际文件的 SHA256 并列记入发布记录。
-- 不要把 APK 提交到 GitHub 仓库（`.gitignore` 已排除 `*.apk`）。
+- 将 APK 传输到装车设备后，务必执行 `sha256sum AionAssistant.apk` 核对摘要与 `candidate.json` 一致；校验失败立即丢弃重传。
+- 不要把 APK 或签名材料提交到 GitHub 仓库（`.gitignore` 已排除 `*.apk`、`*.pk8`、`*.x509.pem`）。
 
 ## 10. 发布记录模板
 

@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.widget.CompoundButton;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -15,6 +16,7 @@ import androidx.core.content.ContextCompat;
 
 import com.aion.assistant.R;
 import com.aion.assistant.display.DisplayController;
+import com.aion.assistant.tools.SystemTools;
 
 /**
  * 「显示调优」页面 —— 车机显示相关系统设置的集中开关。
@@ -207,24 +209,28 @@ public class DisplayActivity extends ImmersiveBaseActivity {
 
     /** ② 屏幕旋转：自动旋转开关 + 当前方向 + 角度按钮高亮。 */
     private void refreshRotation() {
-        final boolean auto = DisplayController.isAutoRotateEnabled(this);
-        final int rotation = DisplayController.readUserRotation(this);
-        final String degrees = DisplayController.rotationDegreesText(rotation);
+        final Boolean auto = SystemTools.isAutoRotateEnabled(this);
+        final int rotation = SystemTools.readUserRotationForDisplay(this);
 
         // 先置标记再改控件，避免 setChecked 触发监听去写系统
         updatingUi = true;
-        swAutoRotate.setChecked(auto);
+        swAutoRotate.setVisibility(auto == null ? View.GONE : View.VISIBLE);
+        if (auto != null) swAutoRotate.setChecked(auto);
         updatingUi = false;
 
-        if (auto) {
+        if (auto == null) {
+            tvRotationState.setText("自动旋转状态未知");
+        } else if (auto) {
             tvRotationState.setText("自动旋转已开启，屏幕跟随重力传感器");
+        } else if (rotation < 0) {
+            tvRotationState.setText("自动旋转已关闭，锁定方向未知");
         } else {
-            tvRotationState.setText("方向已锁定为 " + degrees);
+            tvRotationState.setText("方向已锁定为 " + DisplayController.rotationDegreesText(rotation));
         }
 
         // 高亮 user_rotation 对应的角度按钮（这是系统里真实存着的值）
         for (int i = 0; i < rotButtons.length; i++) {
-            setOptionSelected(rotButtons[i], i == rotation);
+            setOptionSelected(rotButtons[i], auto != null && i == rotation);
         }
     }
 
@@ -289,7 +295,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
             doDisableGlobalImmersive("已关闭全局沉浸，系统栏已恢复");
             return;
         }
-        new AlertDialog.Builder(this)
+        appCompatImmersiveBuilder()
                 .setTitle("开启全局沉浸？")
                 .setMessage("所有 App 都将隐藏状态栏和导航栏（本助手除外）。\n\n"
                         + "⚠️ 风险：车机底栏（主页/空调）可能一并被隐藏，上滑未必呼得出。\n"
@@ -342,9 +348,9 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         });
     }
 
-    /** 「全部关闭并恢复」：本 App + 全局沉浸一起关，policy_control 恢复原值（紧急出口）。 */
+    /** 「全部关闭并恢复」：本 App + 全局沉浸一起关，policy_control 恢复原值（紧急出口，不受历史隔离阻断）。 */
     private void onImmersiveRestoreClicked() {
-        DisplayController.exitAllImmersive(this, success -> {
+        DisplayController.emergencyExitAllImmersive(this, success -> {
             boolean appOn = DisplayController.isAppImmersiveEnabled(this);
             String policy = DisplayController.readPolicyControl(this);
             boolean anyImmersive = !DisplayController.stripImmersiveRules(policy).equals(policy);
@@ -368,8 +374,10 @@ public class DisplayActivity extends ImmersiveBaseActivity {
                 refreshRotation();
                 return;
             }
-            final boolean actual = DisplayController.isAutoRotateEnabled(this);
-            if (actual != target) {
+            final Boolean actual = SystemTools.isAutoRotateEnabled(this);
+            if (actual == null) {
+                toastLong("自动旋转状态未知");
+            } else if (actual != target) {
                 toastLong("自动旋转" + (target ? "开启" : "关闭") + "未生效，当前为"
                         + (actual ? "开启" : "关闭") + "（可能被系统策略锁定）");
             } else {
@@ -390,9 +398,11 @@ public class DisplayActivity extends ImmersiveBaseActivity {
                 refreshRotation();
                 return;
             }
-            final boolean auto = DisplayController.isAutoRotateEnabled(this);
-            final int actual = DisplayController.readUserRotation(this);
-            if (auto) {
+            final Boolean auto = SystemTools.isAutoRotateEnabled(this);
+            final int actual = SystemTools.readUserRotationForDisplay(this);
+            if (auto == null || actual < 0) {
+                toastLong("旋转方向状态未知");
+            } else if (auto) {
                 toastLong("已写 user_rotation，但自动旋转仍为开启（设置未生效）");
             } else if (actual != rotation) {
                 toastLong("方向写入被系统覆盖：期望 "

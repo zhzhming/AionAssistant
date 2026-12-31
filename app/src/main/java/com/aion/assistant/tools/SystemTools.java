@@ -365,7 +365,7 @@ public final class SystemTools {
     /** 动画倍率默认值（系统出厂值 1.0） */
     public static final float DEFAULT_ANIMATION_SCALE = 1.0f;
 
-    /** 读窗口动画倍率。设置项不存在时返回默认值 1.0。 */
+    /** 读窗口动画倍率。未读到有效倍率时返回 NaN。 */
     public static float readWindowAnimationScale(Context context) {
         return readAnimationScale(context, KEY_WINDOW_ANIMATION_SCALE);
     }
@@ -382,15 +382,15 @@ public final class SystemTools {
 
     /**
      * 读任意一个动画倍率设置项。
-     * getFloat 带默认值的重载在设置项缺失时直接返回默认值，不抛异常。
+     * 不使用默认值重载，避免缺失或非法值显示成 1.0x。
      */
     public static float readAnimationScale(Context context, String key) {
         try {
-            return Settings.Global.getFloat(context.getContentResolver(), key,
-                    DEFAULT_ANIMATION_SCALE);
+            float value = Settings.Global.getFloat(context.getContentResolver(), key);
+            return value >= 0f && !Float.isInfinite(value) ? value : Float.NaN;
         } catch (Exception e) {
             Log.w(TAG, "readAnimationScale(" + key + ") 失败: " + e.getMessage());
-            return DEFAULT_ANIMATION_SCALE;
+            return Float.NaN;
         }
     }
 
@@ -450,9 +450,12 @@ public final class SystemTools {
                 scale,ok -> notifyResult(callback,ok));
     }
 
-    /** 三档动画是否全部为 0（即「关闭动画」）。 */
-    public static boolean isAnimationDisabled(Context context) {
+    /** 三档动画是否全部为 0（即「关闭动画」）；任一读取失败返回 null。 */
+    public static Boolean isAnimationDisabled(Context context) {
         float[] scales = readAllAnimationScales(context);
+        for (float scale : scales) {
+            if (Float.isNaN(scale)) return null;
+        }
         return scales[0] == 0f && scales[1] == 0f && scales[2] == 0f;
     }
 
@@ -462,16 +465,28 @@ public final class SystemTools {
 
     /**
      * 读取「自动旋转屏幕」开关。
-     * Settings.System.ACCELEROMETER_ROTATION：1 = 开启，0 = 关闭（锁定当前方向）。
+     * Settings.System.ACCELEROMETER_ROTATION：1 = 开启，0 = 关闭（锁定当前方向），null = 未知。
      */
-    public static boolean isAutoRotateEnabled(Context context) {
+    public static Boolean isAutoRotateEnabled(Context context) {
         try {
             int value = Settings.System.getInt(context.getContentResolver(),
-                    Settings.System.ACCELEROMETER_ROTATION, 0);
-            return value != 0;
+                    Settings.System.ACCELEROMETER_ROTATION);
+            if (value != 0 && value != 1) return null;
+            return value == 1;
         } catch (Exception e) {
             Log.w(TAG, "isAutoRotateEnabled 失败: " + e.getMessage());
-            return false;
+            return null;
+        }
+    }
+
+    /** 锁定方向展示值：0..3；-1 表示读取失败，不能显示成 0°。 */
+    public static int readUserRotationForDisplay(Context context) {
+        try {
+            int value = Settings.System.getInt(context.getContentResolver(),
+                    com.aion.assistant.display.DisplayController.KEY_USER_ROTATION);
+            return value >= 0 && value <= 3 ? value : -1;
+        } catch (Exception e) {
+            return -1;
         }
     }
 
@@ -575,7 +590,8 @@ public final class SystemTools {
      * 把动画倍率格式化成界面文字：0 -> "关闭"，1.0 -> "1.0x"，0.5 -> "0.5x"。
      */
     public static String formatScale(float scale) {
-        if (scale <= 0f) {
+        if (Float.isNaN(scale) || Float.isInfinite(scale) || scale < 0f) return "未知";
+        if (scale == 0f) {
             return "关闭";
         }
         return formatNumber(scale) + "x";
@@ -701,9 +717,20 @@ public final class SystemTools {
 
         java.lang.Process process = null;
         try {
-            process = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", command});
+            process = new ProcessBuilder("/system/bin/sh", "-c", command)
+                    .redirectErrorStream(true)
+                    .start();
             // 不向子进程写输入，直接关掉输入管道
             process.getOutputStream().close();
+            final java.io.InputStream in = process.getInputStream();
+            Thread drainer = new Thread(() -> {
+                byte[] buf = new byte[512];
+                try {
+                    while (in.read(buf) != -1) { }
+                } catch (Throwable ignored) { }
+            }, "aion-tools-drain");
+            drainer.setDaemon(true);
+            drainer.start();
 
             // 单独开线程做阻塞的 waitFor，当前线程只按超时 join
             final java.lang.Process target = process;

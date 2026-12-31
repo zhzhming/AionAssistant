@@ -313,6 +313,9 @@ public final class AppManager {
      * </ol>
      */
     public static OpResult forceStop(Context context, String packageName) {
+        if (!SafetyPolicy.isPackageInstalled(context, packageName)) {
+            return OpResult.fail("该应用已卸载或不存在，请刷新列表");
+        }
         // 安全护栏：关键系统应用一律拒绝
         if (isCriticalSystemPackage(packageName)
                 || SafetyPolicy.blocksDestructiveOperation(context, packageName)) {
@@ -354,6 +357,9 @@ public final class AppManager {
      * 成功时 pm 会输出 "Success"。</p>
      */
     public static OpResult clearData(Context context, String packageName) {
+        if (!SafetyPolicy.isPackageInstalled(context, packageName)) {
+            return OpResult.fail("该应用已卸载或不存在，请刷新列表");
+        }
         // 安全护栏：关键系统应用一律拒绝
         if (isCriticalSystemPackage(packageName)
                 || SafetyPolicy.blocksDestructiveOperation(context, packageName)) {
@@ -387,6 +393,9 @@ public final class AppManager {
         // Destructive disable is guarded; restoring an existing disabled package remains possible.
         if (context == null || packageName == null || packageName.isEmpty()) {
             return OpResult.fail("无效应用");
+        }
+        if (!SafetyPolicy.isPackageInstalled(context, packageName)) {
+            return OpResult.fail("该应用已卸载或不存在，请刷新列表");
         }
         if (!enable && (isCriticalSystemPackage(packageName)
                 || SafetyPolicy.blocksDestructiveOperation(context, packageName))) {
@@ -456,6 +465,10 @@ public final class AppManager {
      */
     public static void uninstall(final Context context, final String packageName,
                                  final OpCallback callback) {
+        if (!SafetyPolicy.isPackageInstalled(context, packageName)) {
+            deliverResult(callback, OpResult.fail("该应用已卸载或不存在，请刷新列表"));
+            return;
+        }
         // 安全护栏：关键系统应用一律拒绝
         if (isCriticalSystemPackage(packageName)
                 || SafetyPolicy.blocksDestructiveOperation(context, packageName)) {

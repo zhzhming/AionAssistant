@@ -160,6 +160,19 @@ public final class FileSharePrefs {
         }
     }
 
+    private static final String KEY_LAN_NOTICE_ACK = "lan_notice_ack_v1";
+    private static final Object LOG_LOCK = new Object();
+
+    public static boolean isLanNoticeAcked(Context context) {
+        return context != null && getPrefs(context).getBoolean(KEY_LAN_NOTICE_ACK, false);
+    }
+
+    public static void setLanNoticeAcked(Context context) {
+        if (context != null) {
+            getPrefs(context).edit().putBoolean(KEY_LAN_NOTICE_ACK, true).apply();
+        }
+    }
+
     // ---- 访问日志：JSON 数组字符串，最近 20 条（新的排在最后面） ----
 
     /** 读取当前日志，无日志时返回空数组 */
@@ -167,39 +180,43 @@ public final class FileSharePrefs {
         if (context == null) {
             return new JSONArray();
         }
-        String raw = getPrefs(context).getString(KEY_LOG, null);
-        if (raw == null || raw.length() == 0) {
-            return new JSONArray();
-        }
-        try {
-            JSONArray array = new JSONArray(raw);
-            return trim(array);
-        } catch (JSONException e) {
-            Log.w(TAG, "corrupted log, reset: " + e);
-            return new JSONArray();
+        synchronized (LOG_LOCK) {
+            String raw = getPrefs(context).getString(KEY_LOG, null);
+            if (raw == null || raw.length() == 0) {
+                return new JSONArray();
+            }
+            try {
+                JSONArray array = new JSONArray(raw);
+                return trim(array);
+            } catch (JSONException e) {
+                Log.w(TAG, "corrupted log, reset: " + e);
+                return new JSONArray();
+            }
         }
     }
 
     /**
      * 追加一条带 HH:mm:ss 时间戳的访问日志，保留最近 {@link #MAX_LOG_ENTRIES} 条。
-     * 时间戳由android.text.format DateFormat 等价的 SimpleDateFormat 生成，Locale 固定避免
-     * locale 数字/字符差异。
      */
     public static void appendLog(Context context, String line) {
         if (context == null || line == null) {
             return;
         }
-        String stamp = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date());
-        JSONArray array = getLog(context);
-        array.put(stamp + " " + line);
-        SharedPreferences.Editor editor = getPrefs(context).edit();
-        editor.putString(KEY_LOG, trim(array).toString()).apply();
+        synchronized (LOG_LOCK) {
+            String stamp = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date());
+            JSONArray array = getLog(context);
+            array.put(stamp + " " + line);
+            SharedPreferences.Editor editor = getPrefs(context).edit();
+            editor.putString(KEY_LOG, trim(array).toString()).apply();
+        }
     }
 
     /** 清空访问日志 */
     public static void clearLog(Context context) {
         if (context != null) {
-            getPrefs(context).edit().remove(KEY_LOG).apply();
+            synchronized (LOG_LOCK) {
+                getPrefs(context).edit().remove(KEY_LOG).apply();
+            }
         }
     }
 

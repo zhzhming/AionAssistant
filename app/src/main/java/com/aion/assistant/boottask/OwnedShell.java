@@ -35,7 +35,7 @@ final class OwnedShell {
         }
         Process process = null;
         Thread stdout = null, stderr = null;
-        StringBuffer output = new StringBuffer();
+        LogPrefix output = new LogPrefix();
         AtomicInteger status = new AtomicInteger(-1);
         AtomicBoolean complete = new AtomicBoolean();
         boolean expired = false;
@@ -177,17 +177,28 @@ final class OwnedShell {
         return new BootTaskExecutor.Result(cmd, output, code, expired,
                 SystemClock.elapsedRealtime() - start, timeout);
     }
-    private static void append(StringBuffer out, String text) {
+    private static final class LogPrefix {
+        final StringBuilder text = new StringBuilder();
+        boolean full;
+        @Override public synchronized String toString() { return text.toString(); }
+    }
+    private static void append(LogPrefix out, String text) {
         synchronized (out) {
-            int room = LIMIT - out.length();
-            if (room > 0) out.append(text, 0, Math.min(room, text.length()));
+            if (out.full) return;
+            int room = LIMIT - out.text.length();
+            int end = Math.min(room, text.length());
+            // Seal even when the last code point does not fit: no later gap filling.
+            out.full = end == room;
+            if (end > 0 && end < text.length()
+                    && Character.isSurrogatePair(text.charAt(end - 1), text.charAt(end))) end--;
+            out.text.append(text, 0, end);
         }
     }
     private static void join(Thread thread) {
         if (thread == null) return;
         try { thread.join(100); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
-    private static Thread drain(InputStream input, StringBuffer output, String marker,
+    private static Thread drain(InputStream input, LogPrefix output, String marker,
             AtomicInteger status, AtomicBoolean complete) {
         Thread thread = new Thread(() -> {
             try (InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
@@ -212,6 +223,8 @@ final class OwnedShell {
                     }
                     int keep = marker == null ? 0 : marker.length() + 16;
                     int flush = Math.max(0, pending.length() - keep);
+                    // Keep a pair together across reads and marker look-behind.
+                    if (flush > 0 && Character.isHighSurrogate(pending.charAt(flush - 1))) flush--;
                     if (flush > 0) {
                         append(output, pending.substring(0, flush)); pending.delete(0, flush);
                     }

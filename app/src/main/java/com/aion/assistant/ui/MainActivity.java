@@ -49,6 +49,7 @@ import com.aion.assistant.core.AdbController;
 import com.aion.assistant.daynight.DayNightController;
 import com.aion.assistant.daynight.LampObserverService;
 import com.aion.assistant.display.DisplayController;
+import com.aion.assistant.tools.SystemTools;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -76,6 +77,13 @@ public class MainActivity extends ImmersiveBaseActivity {
     private static final java.util.concurrent.ExecutorService toggleExecutor =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
                 Thread t = new Thread(r, "home-toggle");
+                t.setDaemon(true);
+                return t;
+            });
+    /** 页面统计与进程/应用扫描专用线程池，与开关队列隔离，防止相互排队卡顿（B-01） */
+    private static final java.util.concurrent.ExecutorService statsExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "home-stats");
                 t.setDaemon(true);
                 return t;
             });
@@ -203,23 +211,35 @@ public class MainActivity extends ImmersiveBaseActivity {
     }
 
     /**
-     * B-004：首次安装后第一次打开 App 自动把 ADB 打开，Toast「已打开 ADB」（LENGTH_SHORT ≈ 2 秒）；
-     * 只做一次（SharedPreferences 标记），之后由用户自己用「ADB 开关」控制。
+     * 首次安装打开 App 时弹一次可选提示，由用户自主决定是否开启 ADB（不再静默开启）；
+     * 无论确认还是取消，均记录标记，之后统一由「ADB 开关」手动控制。
      */
     private void autoEnableAdbOnFirstRun() {
-        SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        final SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (sp.getBoolean(KEY_FIRST_ADB_DONE, false)) {
             return;
         }
-        AdbController.enableAdb(this);
-        int now = AdbController.readAdbEnabled(this);
-        if (now == 1) {
-            Toast.makeText(this, "已打开 ADB", Toast.LENGTH_SHORT).show();
+        if (AdbController.readAdbEnabled(this) == 1) {
             sp.edit().putBoolean(KEY_FIRST_ADB_DONE, true).apply();
-            refreshAdbStatusLater();
-        } else {
-            Toast.makeText(this, "自动打开 ADB 失败（开关状态=" + now + "）", Toast.LENGTH_SHORT).show();
+            return;
         }
+        getWindow().getDecorView().post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            sp.edit().putBoolean(KEY_FIRST_ADB_DONE, true).apply();
+            immersiveBuilder()
+                    .setTitle("是否开启 ADB 调试？")
+                    .setMessage("ADB 调试便于电脑连接车机安装软件或排查问题。\n\n日常用车可保持关闭；需要时随时可在「系统控制 → ADB 调试」中开关。")
+                    .setNegativeButton("暂不开启", null)
+                    .setPositiveButton("立即开启", (d, w) -> {
+                        AdbController.enableAdb(MainActivity.this);
+                        int now = AdbController.readAdbEnabled(MainActivity.this);
+                        Toast.makeText(MainActivity.this,
+                                now == 1 ? "已打开 ADB" : "打开 ADB 失败（开关状态=" + now + "）",
+                                Toast.LENGTH_SHORT).show();
+                        refreshAdbStatusLater();
+                    })
+                    .show();
+        });
     }
 
     @Override
@@ -1715,6 +1735,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         seg.setBackground(segBg);
         seg.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         final String[] labels = f.options.labels();
+        final TextView unknown = f.options == rotateOptions ? swText("未知", 15, gxSub(), false) : null;
+        if (unknown != null) seg.addView(unknown);
         final TextView[] views = new TextView[labels.length];
         final boolean[] busy = {false};
         final int[] current = {-1};
@@ -1740,7 +1762,9 @@ public class MainActivity extends ImmersiveBaseActivity {
                 }
                 tv.setAlpha(busy[0] ? 0.45f : 1f);
             }
-            String sel = current[0] >= 0 && current[0] < labels.length ? labels[current[0]] : "未选中";
+            if (unknown != null) unknown.setVisibility(current[0] < 0 ? View.VISIBLE : View.GONE);
+            String sel = current[0] >= 0 && current[0] < labels.length ? labels[current[0]]
+                    : unknown != null ? "状态未知" : "未选中";
             seg.setContentDescription(f.title + "：" + sel + (busy[0] ? "，处理中" : "，点选项即切换"));
         };
 
@@ -1769,7 +1793,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                     if (message != null) {
                         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
                     } else if (actual != idx) {
-                        String shown = actual >= 0 && actual < labels.length ? labels[actual] : "未选中";
+                        String shown = actual >= 0 && actual < labels.length ? labels[actual]
+                                : unknown != null ? "状态未知" : "未选中";
                         Toast.makeText(this, f.title + "：当前「" + shown + "」", Toast.LENGTH_SHORT).show();
                     }
                     refreshAdbStatus();
@@ -2528,7 +2553,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     private void loadStatsCard(final SwStatCell[] cells) {
         final Context ctx = appCtx();
         final Object pageToken = statsPage;
-        toggleExecutor.execute(() -> {
+        statsExecutor.execute(() -> {
             if (pageToken == null || pageToken != statsPage) return;
             final String[] texts = new String[4];
             final String[] units = new String[4];
@@ -2935,9 +2960,9 @@ public class MainActivity extends ImmersiveBaseActivity {
                 .show();
     }
 
-    /** 恢复系统栏：全部关闭沉浸并恢复系统栏（含全局沉浸），与 DisplayActivity 的确认与提示一致 */
+    /** 恢复系统栏：全部关闭沉浸并恢复系统栏（含全局沉浸），走紧急逃生出口不因隔离被挡 */
     private void swRestoreSystemBars() {
-        DisplayController.exitAllImmersive(appCtx(), success -> {
+        DisplayController.emergencyExitAllImmersive(appCtx(), success -> {
             if (isFinishing() || isDestroyed()) return;
             boolean appOn = DisplayController.isAppImmersiveEnabled(appCtx());
             String policy = DisplayController.readPolicyControl(appCtx());
@@ -3231,14 +3256,28 @@ public class MainActivity extends ImmersiveBaseActivity {
                 List<android.content.pm.ResolveInfo> acts = pm.queryIntentActivities(launcher, 0);
                 if (acts != null) {
                     List<android.content.pm.ResolveInfo> sorted = new ArrayList<>(acts);
+                    final java.util.Map<String, Long> installTimes = new java.util.HashMap<>();
+                    for (android.content.pm.ResolveInfo ri : sorted) {
+                        if (ri == null || ri.activityInfo == null || ri.activityInfo.packageName == null) continue;
+                        String p = ri.activityInfo.packageName;
+                        if (!installTimes.containsKey(p)) {
+                            long t = 0L;
+                            try {
+                                t = pm.getPackageInfo(p, 0).firstInstallTime;
+                            } catch (Throwable ignored) { }
+                            installTimes.put(p, Long.valueOf(t));
+                        }
+                    }
                     java.util.Collections.sort(sorted, (a, b) -> {
-                        long ta = 0, tb = 0;
-                        try {
-                            ta = pm.getPackageInfo(a.activityInfo.packageName, 0).firstInstallTime;
-                        } catch (Throwable ignored) { }
-                        try {
-                            tb = pm.getPackageInfo(b.activityInfo.packageName, 0).firstInstallTime;
-                        } catch (Throwable ignored) { }
+                        long ta = 0L, tb = 0L;
+                        if (a != null && a.activityInfo != null && a.activityInfo.packageName != null) {
+                            Long va = installTimes.get(a.activityInfo.packageName);
+                            if (va != null) ta = va.longValue();
+                        }
+                        if (b != null && b.activityInfo != null && b.activityInfo.packageName != null) {
+                            Long vb = installTimes.get(b.activityInfo.packageName);
+                            if (vb != null) tb = vb.longValue();
+                        }
                         return Long.compare(tb, ta);
                     });
                     for (android.content.pm.ResolveInfo ri : sorted) {
@@ -3272,7 +3311,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             final LinearLayout recentCard) {
         final Context ctx = appCtx();
         final Object pageToken = statsPage;
-        toggleExecutor.execute(() -> {
+        statsExecutor.execute(() -> {
             if (pageToken == null || pageToken != statsPage) return;
             int installed = -1, local = -1;
             List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running = null;
@@ -3739,13 +3778,13 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         // 访问地址
         LinearLayout addrBox = swInsetBox();
-        addrBox.addView(swText("访问地址（同一热点下浏览器打开）", 14, swSub(), false));
+        addrBox.addView(swText("访问地址（明文 HTTP · 仅限手机热点或可信局域网使用）", 14, swSub(), false));
         String[] ips = FileShareServer.listCandidateIPs();
         int shown = 0;
         if (ips != null) {
             for (final String ip : ips) {
-                if (ip == null || ip.trim().isEmpty() || shown >= 2) continue;
-                final String url = "http://" + ip.trim() + ":8088";
+                if (ip == null || ip.trim().isEmpty()) continue;
+                final String url = "http://" + ip.trim() + ":" + FileShareService.PORT;
                 LinearLayout addrRow = new LinearLayout(this);
                 addrRow.setOrientation(LinearLayout.HORIZONTAL);
                 addrRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -4198,12 +4237,15 @@ public class MainActivity extends ImmersiveBaseActivity {
                 int idx;
                 try {
                     Context ctx = appCtx();
-                    if (com.aion.assistant.display.DisplayController.isAutoRotateEnabled(ctx)) {
+                    Boolean auto = SystemTools.isAutoRotateEnabled(ctx);
+                    if (auto == null) {
+                        idx = -1;
+                    } else if (auto) {
                         idx = 0;
                     } else {
                         // user_rotation 0/1/2/3 → 选项 1..4（0° / 90° / 180° / 270°）
-                        int rot = com.aion.assistant.display.DisplayController.readUserRotation(ctx);
-                        idx = rot + 1;
+                        int rot = SystemTools.readUserRotationForDisplay(ctx);
+                        idx = rot < 0 ? -1 : rot + 1;
                     }
                 } catch (Throwable t) {
                     idx = -1;

@@ -90,7 +90,7 @@ class Panel {
  boolean isFinishing(){return false;} boolean isDestroyed(){return false;}
  Context appCtx(){return new Context();}
  static class Queue {void execute(Runnable r){r.run();} void post(Runnable r){r.run();}}
- Queue toggleExecutor=new Queue(), mainHandler=new Queue();
+ Queue toggleExecutor=new Queue(), statsExecutor=new Queue(), mainHandler=new Queue();
  Object statsPage=new Object();
  void run(){
 ''' + worker + '''

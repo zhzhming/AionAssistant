@@ -316,14 +316,24 @@ public final class BackKey {
     private static boolean injectByShell(String command, String keyCodeName) {
         Process process = null;
         try {
-            process = Runtime.getRuntime().exec(
-                    new String[]{"/system/bin/sh", "-c", command});
+            process = new ProcessBuilder("/system/bin/sh", "-c", command)
+                    .redirectErrorStream(true)
+                    .start();
             // 不向子进程写数据，直接关掉它的 stdin
             try {
                 process.getOutputStream().close();
             } catch (Throwable ignored) {
                 // 忽略：关闭失败不影响注入
             }
+            final java.io.InputStream in = process.getInputStream();
+            Thread drainer = new Thread(() -> {
+                byte[] buf = new byte[512];
+                try {
+                    while (in.read(buf) != -1) { }
+                } catch (Throwable ignored) { }
+            }, "aion-input-drain");
+            drainer.setDaemon(true);
+            drainer.start();
 
             int exitCode = waitForExit(process, SHELL_TIMEOUT_MS);
             if (exitCode == 0) {

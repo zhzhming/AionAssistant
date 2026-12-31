@@ -434,7 +434,7 @@ public final class DayNightController {
                             return true;
                         }
                     }
-                    return false;
+                    // 部分车机 ROM 上 getRunningAppProcesses() 仅返回自身进程，继续走 /proc 兜底
                 }
             }
         } catch (Throwable t) {

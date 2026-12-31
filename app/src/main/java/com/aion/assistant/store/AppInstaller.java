@@ -21,24 +21,17 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
+import java.security.MessageDigest;
+import java.util.Locale;
+
 /**
- * APK 安装封装：不依赖服务器接口、不需要代理劫持。
+ * APK 安装封装（1.0 商店预留模块）：
  *
- * 核心机制：
- * 1. 清单里的 url 指向内置 APK 直链，HttpURLConnection 直接下载到应用缓存目录；
- * 2. 使用系统 PackageInstaller 会话（createSession → openSession → openWrite
- *    → fsync → commit）流式安装，等同于 adb shell cmd package install-create/write/commit；
- * 3. 权限模型：本 App 作为 platform 签名的系统应用，主要靠 manifest 中的
- *    INSTALL_PACKAGES 权限直接放行（总监会补声明 REQUEST_INSTALL_PACKAGES）；
- *    为兼容非 platform 签名场景，安装前仍用 canRequestPackageInstalls() 做检查，
- *    区分“未被授予安装权限（需 platform 签名 / INSTALL_PACKAGES）”与“未知来源开关未开”，
- *    给出准确提示；openUnknownSourcesSettings() 仅作为非 system app 的备用引导；
- * 4. 下载属于网络 IO，放在独立线程执行，结果通过主线程 Handler 回调 UI；
- * 5. 安装结果广播接收器动态注册并带 60 秒超时保护，超时自动注销并回调失败，
- *    防止系统不回广播时接收器与回调（可能持有 Activity）泄漏。
- *
- * 注意：本类不修改 AndroidManifest，权限声明（REQUEST_INSTALL_PACKAGES /
- * INSTALL_PACKAGES）由 Manifest 统一补充。
+ * 核心机制与安全护栏：
+ * 1. 强制要求 HTTPS 链接与 64 位 SHA-256 校验值，下载后先校验完整性再进入安装会话；
+ * 2. 使用系统 PackageInstaller 会话（createSession → openSession → openWrite → fsync → commit）；
+ * 3. API 31+ 使用显式包名 + FLAG_MUTABLE PendingIntent 以便系统附加安装结果 extra；
+ * 4. 正确处理 STATUS_PENDING_USER_ACTION（拉起系统确认界面），并在异常路径释放接收器与会话。
  */
 public class AppInstaller {
 
@@ -52,7 +45,7 @@ public class AppInstaller {
     private static final int BUFFER_SIZE = 8192;
 
     /**
-     * 从内置清单给出的 URL 下载 APK 并安装。
+     * 从内置清单给出的 HTTPS URL 下载 APK，校验 SHA-256 后安装。
      * 非阻塞：立即返回，下载与安装过程在后台线程执行。
      */
     public void installFromUrl(Context context, AppInfo app, InstallCallback callback) {
@@ -61,17 +54,21 @@ public class AppInstaller {
             postFailure(callback, null, "应用信息为空");
             return;
         }
-        if (app.getUrl() == null || app.getUrl().trim().isEmpty()) {
-            postFailure(callback, app, "该应用没有内置下载地址");
+        final String rawUrl = app.getUrl() == null ? "" : app.getUrl().trim();
+        if (rawUrl.isEmpty()) {
+            postFailure(callback, app, "该应用没有配置下载地址");
+            return;
+        }
+        if (!rawUrl.toLowerCase(Locale.ROOT).startsWith("https://")) {
+            postFailure(callback, app, "安全限制：仅允许 HTTPS 下载地址");
+            return;
+        }
+        final String expectedSha256 = app.getSha256() == null ? "" : app.getSha256().trim().toLowerCase(Locale.ROOT);
+        if (!expectedSha256.matches("[0-9a-f]{64}")) {
+            postFailure(callback, app, "安全限制：缺少有效的 SHA-256 校验值，已拒绝安装");
             return;
         }
 
-        // 权限检查（Android 8.0+）：
-        // 本 App 是 platform 签名的 system app，正常情况下靠 manifest 的 INSTALL_PACKAGES
-        // 权限直接放行，canRequestPackageInstalls() 返回 true，不需要用户去设置页点开关。
-        // 若返回 false，说明安装权限未被授予（缺 platform 签名 / INSTALL_PACKAGES 权限，
-        // 或 manifest 未声明 REQUEST_INSTALL_PACKAGES），因此这里的提示要指向真正的根因，
-        // 而不是笼统地让用户去“未知来源”设置页。
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !appContext.getPackageManager().canRequestPackageInstalls()) {
             postFailure(callback, app,
@@ -86,59 +83,56 @@ public class AppInstaller {
             public void run() {
                 File apk = null;
                 PackageInstaller.Session session = null;
+                InstallResultReceiver receiver = null;
                 try {
-                    // 第一步：下载 APK 到应用私有缓存目录（不写外部存储，无需存储权限）。
-                    apk = downloadApk(appContext, app.getUrl());
+                    // 第一步：下载 APK 到应用私有缓存目录，并校验 SHA-256。
+                    apk = downloadAndVerifyApk(appContext, rawUrl, expectedSha256);
 
                     // 第二步：创建 PackageInstaller 会话并写入 APK 字节流。
                     PackageInstaller installer = appContext.getPackageManager().getPackageInstaller();
                     PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
                             PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-                    params.setAppLabel(app.getName()); // 安装确认界面显示的应用名
-                    params.setSize(apk.length());      // 让系统预留空间并做基本校验
+                    params.setAppLabel(app.getName());
+                    params.setSize(apk.length());
                     int sessionId = installer.createSession(params);
                     session = installer.openSession(sessionId);
 
-                    // openWrite 的 (name, sizeBytes, offset) 重载是 API 28 才加入的；
-                    // 这里用兼容 minSdk 24 的旧重载 (name, offset, length)，length=-1 表示未知长度。
                     OutputStream out = session.openWrite("base.apk", 0, -1);
-                    writeFileToStream(apk, out);
-                    session.fsync(out);   // 确保数据落盘后再提交
-                    out.close();
+                    try {
+                        writeFileToStream(apk, out);
+                        session.fsync(out);
+                    } finally {
+                        out.close();
+                    }
 
                     // 第三步：注册一次性广播接收安装结果，再用 commit 提交会话。
-                    // 由于不能改 AndroidManifest，这里在代码里动态注册接收器；
-                    // action 用真实包名（context.getPackageName()）拼接，不硬编码前缀，
-                    // 避免 applicationId 变更或不同构建变体下广播匹配不到。
                     String action = appContext.getPackageName()
-                            + ".store.INSTALL_RESULT_" + sessionId;
-                    InstallResultReceiver receiver =
-                            new InstallResultReceiver(action, app, callback, appContext);
-                    receiver.register(); // 内部注册广播 + 启动 60s 超时注销保护
+                            + ".store.INSTALL_RESULT_" + sessionId + "_" + System.nanoTime();
+                    receiver = new InstallResultReceiver(action, app, callback, appContext);
+                    receiver.register();
 
                     Intent base = new Intent(action);
                     base.setPackage(appContext.getPackageName());
-                    // FLAG_IMMUTABLE 自 API 23 起可用（minSdk 24 满足）；
-                    // targetSdk 31+ 在 Android 12 上要求 PendingIntent 必须显式指定可变性，
-                    // 否则 getBroadcast 会抛 IllegalArgumentException。
+                    int piFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                            | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
                     PendingIntent pending = PendingIntent.getBroadcast(
-                            appContext, sessionId, base,
-                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                            appContext, sessionId, base, piFlags);
                     session.commit(pending.getIntentSender());
-                    session = null; // 提交后会话所有权交给系统，不能再 abandon
+                    session = null;
+                    receiver = null; // 交由系统广播或超时自动注销
                 } catch (Exception e) {
-                    // 下载失败、会话创建失败、写流失败都要放弃会话，避免残留垃圾。
+                    if (receiver != null) {
+                        receiver.cancel();
+                    }
                     if (session != null) {
                         try {
                             session.abandon();
                         } catch (Exception ignored) {
-                            // 放弃失败不影响错误回调
                         }
                     }
                     postFailure(callback, app, "安装失败：" + e.getMessage());
                 } finally {
                     if (apk != null && apk.exists()) {
-                        // commit 前数据已写入会话，临时文件可以安全删除
                         if (!apk.delete()) {
                             apk.deleteOnExit();
                         }
@@ -150,37 +144,75 @@ public class AppInstaller {
         worker.start();
     }
 
-    /** 用 HttpURLConnection 下载 APK，返回缓存目录下的临时文件。 */
-    private File downloadApk(Context context, String urlString) throws IOException {
+    /** 用 HttpURLConnection 下载 APK（仅 HTTPS）并边下边算 SHA-256，校验不通过立即删除临时文件。 */
+    private File downloadAndVerifyApk(Context context, String urlString, String expectedSha256) throws IOException {
         HttpURLConnection connection = null;
         InputStream in = null;
         FileOutputStream out = null;
         File temp = null;
         try {
             URL url = new URL(urlString);
+            if (!"https".equalsIgnoreCase(url.getProtocol())) {
+                throw new IOException("仅允许 HTTPS 协议");
+            }
             connection = (HttpURLConnection) url.openConnection();
-            connection.setInstanceFollowRedirects(true); // 直链常会 302 到 CDN
+            connection.setInstanceFollowRedirects(false); // 手动校验跳转，防止降级为明文 HTTP
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(30000);
             connection.setRequestMethod("GET");
+            int redirects = 0;
             int code = connection.getResponseCode();
+            while ((code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_SEE_OTHER
+                    || code == 307 || code == 308) && redirects < 5) {
+                String loc = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (loc == null || loc.trim().isEmpty()) {
+                    throw new IOException("无效重定向地址");
+                }
+                URL next = new URL(url, loc.trim());
+                if (!"https".equalsIgnoreCase(next.getProtocol())) {
+                    throw new IOException("拒绝降级重定向到非 HTTPS 地址");
+                }
+                url = next;
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(30000);
+                connection.setRequestMethod("GET");
+                code = connection.getResponseCode();
+                redirects++;
+            }
             if (code < 200 || code >= 300) {
                 throw new IOException("HTTP " + code);
             }
 
-            // 文件名带时间戳，避免并发安装互相覆盖
             String baseName = "store_" + System.currentTimeMillis() + ".apk";
             temp = new File(context.getCacheDir(), baseName);
+            MessageDigest md;
+            try {
+                md = MessageDigest.getInstance("SHA-256");
+            } catch (Exception e) {
+                throw new IOException("系统不支持 SHA-256", e);
+            }
             in = new BufferedInputStream(connection.getInputStream(), BUFFER_SIZE);
             out = new FileOutputStream(temp);
             byte[] buffer = new byte[BUFFER_SIZE];
             int len;
             while ((len = in.read(buffer)) != -1) {
+                md.update(buffer, 0, len);
                 out.write(buffer, 0, len);
             }
             out.flush();
             if (temp.length() == 0) {
                 throw new IOException("下载内容为空");
+            }
+            String actualSha256 = toHex(md.digest());
+            if (!MessageDigest.isEqual(
+                    expectedSha256.getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                    actualSha256.getBytes(java.nio.charset.StandardCharsets.US_ASCII))) {
+                throw new IOException("安装包 SHA-256 校验失败，已中止安装");
             }
             return temp;
         } catch (IOException e) {
@@ -193,20 +225,29 @@ public class AppInstaller {
                 try {
                     out.close();
                 } catch (IOException ignored) {
-                    // 忽略关闭异常
                 }
             }
             if (in != null) {
                 try {
                     in.close();
                 } catch (IOException ignored) {
-                    // 忽略关闭异常
                 }
             }
             if (connection != null) {
                 connection.disconnect();
             }
         }
+    }
+
+    private static String toHex(byte[] bytes) {
+        char[] hex = "0123456789abcdef".toCharArray();
+        char[] out = new char[bytes.length * 2];
+        for (int i = 0; i < bytes.length; i++) {
+            int v = bytes[i] & 0xFF;
+            out[i * 2] = hex[v >>> 4];
+            out[i * 2 + 1] = hex[v & 0x0F];
+        }
+        return new String(out);
     }
 
     /** 把临时 APK 文件内容写进 PackageInstaller 会话的输出流。 */
@@ -226,8 +267,6 @@ public class AppInstaller {
 
     /**
      * 备用引导：打开系统“安装未知应用”设置页（需要在 UI 线程调用）。
-     * 仅用于非 platform 签名的普通安装场景；platform 签名 + INSTALL_PACKAGES
-     * 的 system app 正常不会走到这里，无需用户手工开启“未知来源”。
      */
     public void openUnknownSourcesSettings(Context context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -252,11 +291,7 @@ public class AppInstaller {
     }
 
     /**
-     * 接收系统安装结果的一次性广播（动态注册，不需要在 Manifest 声明）。
-     *
-     * 泄漏防护：系统在极少数情况下（会话被吞、广播丢失等）可能永远不回安装结果，
-     * 因此注册后用主线程 Handler 延迟 60 秒执行超时注销：注销接收器并回调 onFailure。
-     * 正常收到广播时立即注销并移除超时任务；两条路径通过 mFinished 保证只回调一次。
+     * 接收系统安装结果的一次性广播（动态注册，带 60 秒超时保护）。
      */
     private static class InstallResultReceiver extends BroadcastReceiver {
         private static final long RESULT_TIMEOUT_MS = 60_000L;
@@ -267,8 +302,8 @@ public class AppInstaller {
         private final String mAction;
         private final Handler mMainHandler;
         private final Runnable mTimeoutRunnable;
-        private volatile boolean mFinished;   // 结果已处理（成功/失败/超时），只允许一次
-        private volatile boolean mRegistered; // 是否已注册，避免重复注销
+        private volatile boolean mFinished;
+        private volatile boolean mRegistered;
 
         InstallResultReceiver(String action, AppInfo app, InstallCallback callback, Context context) {
             mAction = action;
@@ -290,14 +325,16 @@ public class AppInstaller {
             };
         }
 
-        /** 注册接收器并启动超时保护。 */
         void register() {
             mContext.registerReceiver(this, new IntentFilter(mAction));
             mRegistered = true;
             mMainHandler.postDelayed(mTimeoutRunnable, RESULT_TIMEOUT_MS);
         }
 
-        /** 结束本次等待：注销接收器并取消超时任务（幂等）。 */
+        void cancel() {
+            finish();
+        }
+
         private void finish() {
             mFinished = true;
             mMainHandler.removeCallbacks(mTimeoutRunnable);
@@ -306,23 +343,35 @@ public class AppInstaller {
                 try {
                     mContext.unregisterReceiver(this);
                 } catch (IllegalArgumentException ignored) {
-                    // 已经注销则忽略
                 }
             }
         }
 
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (mFinished) {
+            if (mFinished || intent == null) {
                 return;
             }
-            finish();
-
             int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS,
                     PackageInstaller.STATUS_FAILURE);
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (confirm != null) {
+                    try {
+                        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        mContext.startActivity(confirm);
+                        return; // 等待用户确认后的最终结果广播
+                    } catch (Exception e) {
+                        finish();
+                        postFailure(mCallback, mApp, "无法拉起系统安装确认页：" + e.getMessage());
+                        return;
+                    }
+                }
+            }
+            finish();
             if (status == PackageInstaller.STATUS_SUCCESS) {
                 if (mCallback != null) {
-                    mCallback.onSuccess(mApp);
+                    mMainHandler.post(() -> mCallback.onSuccess(mApp));
                 }
             } else {
                 String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
@@ -337,7 +386,7 @@ public class AppInstaller {
             if (callback == null) {
                 return;
             }
-            new Handler(Looper.getMainLooper()).post(new Runnable() {
+            mMainHandler.post(new Runnable() {
                 @Override
                 public void run() {
                     callback.onFailure(app, message);

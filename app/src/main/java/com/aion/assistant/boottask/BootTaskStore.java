@@ -213,10 +213,16 @@ public class BootTaskStore {
 
     /* ========================= 上次执行记录（日志 / 时间） ========================= */
 
+    private static String logTail(String text) {
+        int start = text.length() - 65536;
+        if (start <= 0) return text;
+        if (Character.isSurrogatePair(text.charAt(start - 1), text.charAt(start))) start++;
+        return text.substring(start);
+    }
+
     /** 保存一次执行的日志，同时记录执行时间。 */
     public void saveLastRunLog(String log) {
-        String bounded = log == null ? "" : log;
-        if (bounded.length() > 65536) bounded = bounded.substring(bounded.length() - 65536);
+        String bounded = log == null ? "" : logTail(log);
         boolean saved = prefs().edit()
                 .putString(KEY_LAST_RUN_LOG, bounded)
                 .putLong(KEY_LAST_RUN_TIME, System.currentTimeMillis())
@@ -282,7 +288,7 @@ public class BootTaskStore {
             SharedPreferences p = prefs();
             if (runId == null || !runId.equals(p.getString("boot_run_id_v2", ""))) return false;
             String text = "runId=" + runId + "\n" + (log == null ? "结果 UNKNOWN" : log);
-            if (text.length() > 65536) text = text.substring(text.length() - 65536);
+            text = logTail(text);
             return p.edit().putString("boot_run_state_v2", completed ? "FINISHED" : "UNKNOWN")
                     .putString(KEY_LAST_RUN_LOG, text)
                     .putLong(KEY_LAST_RUN_TIME, System.currentTimeMillis()).commit();

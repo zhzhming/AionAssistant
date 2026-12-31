@@ -70,12 +70,24 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
         super.onSaveInstanceState(out); out.putString("shown_cleanup",mShownCleanup);
     }
     private void renderCleanup() {
-        findViewById(R.id.btn_clean).setEnabled(!mRuns.isBusy());
+        boolean quarantined = mRuns.isQuarantined();
+        boolean canReset = quarantined && mRuns.activeKind().isEmpty()
+                && !com.aion.assistant.boottask.BootTaskExecutor.isShellQuarantined();
+        View cleanBtn = findViewById(R.id.btn_clean);
+        cleanBtn.setEnabled(!mRuns.isBusy() || canReset);
+        if (cleanBtn instanceof TextView) {
+            ((TextView) cleanBtn).setText(canReset ? "解除锁定" : "一键清理");
+        }
         TaskRunManager.Snapshot job=mRuns.snapshot("cleanup");
         if (job!=null && !job.active && !job.runId.equals(mShownCleanup)) {
             mShownCleanup=job.runId;
-            appCompatImmersiveBuilder().setTitle("清理作业 "+job.state)
-                    .setMessage("runId="+job.runId+"\n"+job.output).setPositiveButton("关闭",null).show();
+            String title = "FINISHED".equals(job.state) ? "清理完成"
+                    : "CANCELLED".equals(job.state) ? "清理已取消"
+                    : "清理状态异常";
+            appCompatImmersiveBuilder().setTitle(title)
+                    .setMessage(job.output == null || job.output.isEmpty() ? "本次清理已完成。" : job.output)
+                    .setPositiveButton("关闭",null).show();
+            loadApps();
         }
     }
 
@@ -106,6 +118,21 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
 
     /** 清理前二次确认。 */
     private void onCleanClicked() {
+        if (mRuns.isQuarantined() && mRuns.activeKind().isEmpty()
+                && !com.aion.assistant.boottask.BootTaskExecutor.isShellQuarantined()) {
+            appCompatImmersiveBuilder()
+                    .setTitle("上次作业异常中断")
+                    .setMessage("上次清理或命令在执行中被意外打断，当前已暂停新任务（不会自动重跑旧任务）。\n\n确认解除锁定后即可重新使用后台清理。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("解除锁定", (dialog, which) -> {
+                        boolean ok = mRuns.resetQuarantine();
+                        Toast.makeText(this, ok ? "已解除锁定，可重新清理" : "当前仍无法解除锁定，建议重启车机",
+                                Toast.LENGTH_SHORT).show();
+                        renderCleanup();
+                    })
+                    .show();
+            return;
+        }
         if (mRuns.isBusy()) return;
         final List<String> selected = new ArrayList<>();
         for (TaskManager.RunningApp app : apps) {
@@ -117,7 +144,7 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
             Toast.makeText(this, "没有勾选可清理的 App", Toast.LENGTH_SHORT).show();
             return;
         }
-        new AlertDialog.Builder(this)
+        appCompatImmersiveBuilder()
                 .setTitle("确认清理")
                 .setMessage("这会强制停止选中的 App，车机核心服务已自动保护，不会清理。")
                 .setNegativeButton("取消", null)
@@ -155,7 +182,8 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
             if (row == null) {
                 LinearLayout container = new LinearLayout(TaskMgrActivity.this);
                 container.setOrientation(LinearLayout.HORIZONTAL);
-                container.setPadding(12, 12, 12, 12);
+                int pad = Math.round(12 * getResources().getDisplayMetrics().density);
+                container.setPadding(pad, pad, pad, pad);
 
                 TextView info = new TextView(TaskMgrActivity.this);
                 info.setTextSize(17f);

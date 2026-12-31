@@ -11,12 +11,11 @@ import java.util.List;
 /**
  * 开机任务触发器：收到开机类广播后，执行「已启用」的开机任务。
  *
- * <p>监听三个广播（与 manifest 里的 intent-filter 对应）：</p>
+ * <p>监听解锁后开机与升级广播（与 manifest 里的 intent-filter 一致；应用偏好位于凭据加密 CE 区，不监听 LOCKED_BOOT_COMPLETED）：</p>
  * <ul>
  *   <li>{@code android.intent.action.BOOT_COMPLETED} —— 开机完成（最常用的时机）</li>
- *   <li>{@code android.intent.action.LOCKED_BOOT_COMPLETED} —— 直接启动阶段完成
- *       （需要 receiver 声明 android:directBootAware="true" 才会收到）</li>
- *   <li>{@code android.intent.action.USER_UNLOCKED} —— 用户解锁</li>
+ *   <li>{@code android.intent.action.QUICKBOOT_POWERON} / {@code com.htc.intent.action.QUICKBOOT_POWERON} —— 车机快启唤醒</li>
+ *   <li>{@code android.intent.action.USER_UNLOCKED} —— 用户存储解锁</li>
  * </ul>
  *
  * <p>四条机制要点：</p>
@@ -42,6 +41,8 @@ import java.util.List;
 public class BootTaskReceiver extends BroadcastReceiver {
 
     private static final String TAG = "BootTaskReceiver";
+    private static final String ACTION_QUICKBOOT = "android.intent.action.QUICKBOOT_POWERON";
+    private static final String ACTION_HTC_QUICKBOOT = "com.htc.intent.action.QUICKBOOT_POWERON";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -95,7 +96,7 @@ public class BootTaskReceiver extends BroadcastReceiver {
     }
 
     /** Keep BOTH available sources, so fallback -> kernel recovery is not a new boot. */
-    private static String readBootIdentity(Context context) {
+    public static String readBootIdentity(Context context) {
         String kernel = null;
         try (java.io.BufferedReader reader = new java.io.BufferedReader(
                 new java.io.FileReader("/proc/sys/kernel/random/boot_id"))) {
@@ -104,17 +105,40 @@ public class BootTaskReceiver extends BroadcastReceiver {
         } catch (Exception unavailable) { }
         String count = null;
         try {
-            int value = android.provider.Settings.Global.getInt(context.getContentResolver(), "boot_count");
-            if (value >= 0) count = "count:" + value;
+            if (context != null && context.getContentResolver() != null) {
+                int value = android.provider.Settings.Global.getInt(context.getContentResolver(), "boot_count");
+                if (value >= 0) count = "count:" + value;
+            }
         } catch (Exception unavailable) { }
         if (kernel == null) return count;
         return count == null ? kernel : kernel + "|" + count;
     }
 
-    /** 判断是不是开机类广播。 */
+    /** Definite new boot only when at least one shared source strictly changed and none matched. */
+    public static boolean isConfirmedNewBoot(String previous, String current) {
+        if (previous == null || previous.isEmpty() || current == null || current.isEmpty()) return false;
+        if (previous.equals(current)) return false;
+        String prevKernel = extractToken(previous, "kernel:");
+        String currKernel = extractToken(current, "kernel:");
+        String prevCount = extractToken(previous, "count:");
+        String currCount = extractToken(current, "count:");
+        if (prevKernel != null && currKernel != null && prevKernel.equals(currKernel)) return false;
+        if (prevCount != null && currCount != null && prevCount.equals(currCount)) return false;
+        return (prevKernel != null && currKernel != null) || (prevCount != null && currCount != null);
+    }
+
+    private static String extractToken(String identity, String prefix) {
+        for (String part : identity.split("\\|")) {
+            if (part.startsWith(prefix) && part.length() > prefix.length()) return part;
+        }
+        return null;
+    }
+
+    /** 判断是不是解锁后开机类广播。 */
     private static boolean isTriggerAction(String action) {
         return Intent.ACTION_BOOT_COMPLETED.equals(action)
-                || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
-                || Intent.ACTION_USER_UNLOCKED.equals(action);
+                || Intent.ACTION_USER_UNLOCKED.equals(action)
+                || ACTION_QUICKBOOT.equals(action)
+                || ACTION_HTC_QUICKBOOT.equals(action);
     }
 }

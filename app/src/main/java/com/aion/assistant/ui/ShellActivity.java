@@ -80,13 +80,13 @@ public class ShellActivity extends ImmersiveBaseActivity {
         mTvOutput = findViewById(R.id.tv_output);
         mSvOutput = findViewById(R.id.sv_output);
 
-        // Independent of execution/cancellation: even a busy or quarantined owner can be inspected.
-        findViewById(R.id.btn_isolation_diagnostics).setOnClickListener(v ->
-                appCompatImmersiveBuilder().setTitle("作业与设置诊断（只读）")
-                        .setMessage(mRuns.diagnosticSummary()
-                                + "\n\n设置隔离诊断请在显示设置页查看失败提示。"
-                                + "\n此处仅查看作业状态，不能解除隔离，也不会重放作业。")
-                        .setPositiveButton("关闭", null).show());
+        // Independent of execution/cancellation: allow inspecting and manually resetting stale lock.
+        findViewById(R.id.btn_isolation_diagnostics).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showIsolationDialog();
+            }
+        });
 
         // 顶部返回
         View btnBack = findViewById(R.id.tv_back);
@@ -147,10 +147,34 @@ public class ShellActivity extends ImmersiveBaseActivity {
         }
     }
 
+    private void showIsolationDialog() {
+        boolean canReset = mRuns.isQuarantined() && !BootTaskExecutor.isShellQuarantined();
+        androidx.appcompat.app.AlertDialog.Builder b = appCompatImmersiveBuilder()
+                .setTitle("作业状态诊断")
+                .setMessage(mRuns.diagnosticSummary()
+                        + (canReset
+                                ? "\n\n检测到上次运行异常中断留下的保护锁。旧命令不会自动重跑，点击「解除锁定」即可恢复使用。"
+                                : "\n\n此处可查看最近作业状态，旧命令不会自动重放。"))
+                .setPositiveButton("关闭", null);
+        if (canReset) {
+            b.setNeutralButton("解除锁定", new android.content.DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(android.content.DialogInterface dialog, int which) {
+                    boolean ok = mRuns.resetQuarantine();
+                    Toast.makeText(ShellActivity.this,
+                            ok ? "已解除异常锁定，可以继续执行" : "当前仍有未结束进程，请重启车机后再试",
+                            Toast.LENGTH_SHORT).show();
+                    renderRun();
+                }
+            });
+        }
+        b.show();
+    }
+
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putString(STATE_OUTPUT, mSessionLog.substring(Math.max(0, mSessionLog.length() - 8192)));
+        outState.putString(STATE_OUTPUT, mSessionLog.substring(BootTaskExecutor.logTailStart(mSessionLog, 8192)));
         outState.putString("rendered_run_id", mRenderedRunId);
         outState.putString(STATE_COMMAND, mEtCommand.getText().toString());
     }
@@ -161,6 +185,10 @@ public class ShellActivity extends ImmersiveBaseActivity {
     private void runCommand() {
         TaskRunManager.Snapshot running = mRuns.snapshot("shell");
         if (running != null && running.active) { mRuns.cancel(running.runId); renderRun(); return; }
+        if (mRuns.isQuarantined() && !BootTaskExecutor.isShellQuarantined()) {
+            showIsolationDialog();
+            return;
+        }
         if (mRuns.isBusy()) {
             Toast.makeText(this, "作业运行中、恢复中或状态未知，未启动新命令", Toast.LENGTH_SHORT).show();
             return;
@@ -170,7 +198,30 @@ public class ShellActivity extends ImmersiveBaseActivity {
             Toast.makeText(this, "请输入命令，例如 id", Toast.LENGTH_SHORT).show();
             return;
         }
+        final android.content.SharedPreferences sp =
+                getApplicationContext().getSharedPreferences("aion_shell_prefs", MODE_PRIVATE);
+        if (sp != null && !"1".equals(sp.getString("risk_ack_v1", ""))) {
+            appCompatImmersiveBuilder()
+                    .setTitle("高权限终端安全提醒")
+                    .setMessage("本终端以车机系统级权限（system / uid 1000）直接执行命令。\n\n"
+                            + "· 请勿输入来源不明的删除、刷写或停用系统服务命令；\n"
+                            + "· 日常使用无需操作本终端。\n\n"
+                            + "确认知晓风险并继续执行吗？")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("已知晓并执行", new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface dialog, int which) {
+                            sp.edit().putString("risk_ack_v1", "1").apply();
+                            submitShellCommand(command);
+                        }
+                    })
+                    .show();
+            return;
+        }
+        submitShellCommand(command);
+    }
 
+    private void submitShellCommand(final String command) {
         // 收起软键盘，避免挡住输出区
         hideKeyboard();
         if (!mRuns.submit("shell", () -> BootTaskExecutor.execResult(
@@ -188,9 +239,10 @@ public class ShellActivity extends ImmersiveBaseActivity {
     private void renderRun() {
         TaskRunManager.Snapshot job=mRuns.snapshot("shell");
         boolean own=job!=null && job.active;
-        mBtnRun.setEnabled(own || !mRuns.isBusy());
+        boolean resettable=mRuns.isQuarantined() && !BootTaskExecutor.isShellQuarantined();
+        mBtnRun.setEnabled(own || resettable || !mRuns.isBusy());
         String label=own ? ("CANCEL_REQUESTED".equals(job.state) ? "正在取消…" : "取消执行")
-                : mRuns.isQuarantined() ? "状态未知" : mRuns.isBusy() ? "其他作业/恢复中…" : "执行";
+                : resettable ? "解除锁定" : mRuns.isQuarantined() ? "状态未知" : mRuns.isBusy() ? "其他作业/恢复中…" : "执行";
         if (!label.contentEquals(mBtnRun.getText())) mBtnRun.setText(label);
         if (job!=null && !job.active && !job.runId.equals(mRenderedRunId)) {
             mRenderedRunId=job.runId;
@@ -201,7 +253,7 @@ public class ShellActivity extends ImmersiveBaseActivity {
     /** 把新输出追加到会话文本并滚到底部。 */
     private void appendOutput(String text) {
         mSessionLog.append(text);
-        if (mSessionLog.length() > 65536) mSessionLog.delete(0, mSessionLog.length() - 65536);
+        if (mSessionLog.length() > 65536) mSessionLog.delete(0, BootTaskExecutor.logTailStart(mSessionLog, 65536));
         mTvOutput.setText(mSessionLog.toString());
         scrollToBottom();
     }
