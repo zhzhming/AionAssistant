@@ -3,7 +3,6 @@ package com.aion.assistant.media;
 import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.Context;
-import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -13,6 +12,8 @@ import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Log;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -203,7 +204,11 @@ public final class MediaMonitor {
      * @return 读取结果，永不为 null
      */
     public static PlaybackResult readNowPlaying(Context context) {
-        List<MediaController> sessions = getActiveSessions(context);
+        return readSessions(getActiveSessions(context));
+    }
+
+    /** 从一次已取得的活动会话列表读取元数据；不再重复枚举系统会话。 */
+    public static PlaybackResult readSessions(List<MediaController> sessions) {
         if (sessions == null) {
             // null 专指「读取失败 / 无权限」，必须和「空列表 = 有权限但没人放」严格区分开
             return PlaybackResult.unavailable();
@@ -214,9 +219,11 @@ public final class MediaMonitor {
 
         MediaInfo fallback = null;
         boolean[] readFailed = new boolean[1];
+        List<String> sources = new ArrayList<String>();
         for (int i = 0; i < sessions.size(); i++) {
-            MediaController controller = sessions.get(i);
-            MediaInfo info = readController(controller, readFailed);
+            SessionSnapshot snapshot = readSession(sessions.get(i), readFailed);
+            sources.add(snapshot.source);
+            MediaInfo info = snapshot.info;
             if (info == null) {
                 continue;
             }
@@ -235,7 +242,84 @@ public final class MediaMonitor {
         if (readFailed[0]) {
             return PlaybackResult.unavailable();
         }
-        return PlaybackResult.noMetadata(sessions.size());
+        return PlaybackResult.noMetadata(sessions.size(), sources);
+    }
+
+    /** 单个媒体会话的一次性快照：来源说明和元数据共用同一次读取，避免状态前后不一致。 */
+    private static final class SessionSnapshot {
+        final MediaInfo info;
+        final String source;
+
+        SessionSnapshot(MediaInfo info, String source) {
+            this.info = info;
+            this.source = source;
+        }
+    }
+
+    /**
+     * 读取单个会话：包名、会话状态、元数据各只取一次。
+     * 来源说明只陈述「会话自报状态」，不把它当成车机实际出声状态。
+     */
+    private static SessionSnapshot readSession(MediaController controller, boolean[] readFailed) {
+        if (controller == null) {
+            return new SessionSnapshot(null, "未知来源（会话状态：未知）");
+        }
+
+        String pkg = "未知来源";
+        String packageName = "";
+        try {
+            String p = controller.getPackageName();
+            if (!TextUtils.isEmpty(p)) {
+                pkg = p;
+                packageName = p;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "getPackageName 失败", t);
+        }
+
+        PlaybackState playbackState = null;
+        try {
+            playbackState = controller.getPlaybackState();
+        } catch (Throwable t) {
+            Log.w(TAG, "getPlaybackState 失败", t);
+        }
+
+        MediaMetadata metadata = null;
+        try {
+            metadata = controller.getMetadata();
+        } catch (Throwable t) {
+            if (readFailed != null) {
+                readFailed[0] = true;
+            }
+            Log.w(TAG, "getMetadata 失败", t);
+        }
+
+        MediaInfo info = metadata == null
+                ? null
+                : infoFromMetadata(metadata, playbackState, packageName, readFailed);
+        return new SessionSnapshot(info, pkg + "（会话状态：" + stateLabel(playbackState) + "）");
+    }
+
+    /** 会话状态只做客观映射；未知状态不输出裸数字，也不推断实际播放情况。 */
+    private static String stateLabel(PlaybackState ps) {
+        if (ps == null) {
+            return "状态未知";
+        }
+        switch (ps.getState()) {
+            case PlaybackState.STATE_PLAYING: return "播放中";
+            case PlaybackState.STATE_PAUSED: return "暂停";
+            case PlaybackState.STATE_STOPPED: return "停止";
+            case PlaybackState.STATE_BUFFERING: return "缓冲中";
+            case PlaybackState.STATE_NONE: return "空闲";
+            case PlaybackState.STATE_FAST_FORWARDING: return "快进中";
+            case PlaybackState.STATE_REWINDING: return "快退中";
+            case PlaybackState.STATE_ERROR: return "出错";
+            case PlaybackState.STATE_CONNECTING: return "连接中";
+            case PlaybackState.STATE_SKIPPING_TO_PREVIOUS: return "跳到上一首";
+            case PlaybackState.STATE_SKIPPING_TO_NEXT: return "跳到下一首";
+            case PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM: return "跳到队列项";
+            default: return "其他状态";
+        }
     }
 
     /**
@@ -257,27 +341,31 @@ public final class MediaMonitor {
         private final int state;
         private final MediaInfo info;
         private final int sessionCount;
+        private final List<String> sources;
 
-        private PlaybackResult(int state, MediaInfo info, int sessionCount) {
+        private PlaybackResult(int state, MediaInfo info, int sessionCount, List<String> sources) {
             this.state = state;
             this.info = info;
             this.sessionCount = sessionCount;
+            this.sources = sources == null
+                    ? Collections.<String>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<String>(sources));
         }
 
         static PlaybackResult unavailable() {
-            return new PlaybackResult(STATE_UNAVAILABLE, null, 0);
+            return new PlaybackResult(STATE_UNAVAILABLE, null, 0, null);
         }
 
         static PlaybackResult noSession() {
-            return new PlaybackResult(STATE_NO_SESSION, null, 0);
+            return new PlaybackResult(STATE_NO_SESSION, null, 0, null);
         }
 
-        static PlaybackResult noMetadata(int sessionCount) {
-            return new PlaybackResult(STATE_NO_METADATA, null, sessionCount);
+        static PlaybackResult noMetadata(int sessionCount, List<String> sources) {
+            return new PlaybackResult(STATE_NO_METADATA, null, sessionCount, sources);
         }
 
         static PlaybackResult ok(MediaInfo info, int sessionCount) {
-            return new PlaybackResult(STATE_OK, info, sessionCount);
+            return new PlaybackResult(STATE_OK, info, sessionCount, null);
         }
 
         /** @return 上面四个 {@code STATE_*} 之一 */
@@ -293,6 +381,11 @@ public final class MediaMonitor {
         /** @return 本次读到的活动媒体会话数量（{@link #STATE_UNAVAILABLE} 时为 0） */
         public int getSessionCount() {
             return sessionCount;
+        }
+
+        /** @return STATE_NO_METADATA 时各会话的「包名（会话状态：…）」说明，其余情况为空列表 */
+        public List<String> getSources() {
+            return sources;
         }
 
         /** @return true 表示读到了媒体信息（等价于 state == STATE_OK） */
@@ -346,37 +439,38 @@ public final class MediaMonitor {
             Log.w(TAG, "getPlaybackState 失败", t);
         }
 
+        String packageName = "";
+        try {
+            packageName = controller.getPackageName();
+        } catch (Throwable t) {
+            Log.w(TAG, "getPackageName 失败", t);
+        }
+
+        return infoFromMetadata(metadata, playbackState, packageName, readFailed);
+    }
+
+    /**
+     * 从已读取的元数据和会话状态构造 MediaInfo；空对象返回 null，不遮蔽后续会话。
+     */
+    private static MediaInfo infoFromMetadata(MediaMetadata metadata, PlaybackState playbackState,
+            String packageName, boolean[] readFailed) {
         String title = text(metadata, readFailed, MediaMetadata.METADATA_KEY_TITLE);
         String artist = text(metadata, readFailed, MediaMetadata.METADATA_KEY_ARTIST);
         String album = text(metadata, readFailed, MediaMetadata.METADATA_KEY_ALBUM);
 
-        // ---- 兜底 1：MediaDescription（部分 App 只填描述不填 KEY_*）----
-        try {
-            MediaDescription description = metadata.getDescription();
-            if (description != null) {
-                if (title.isEmpty()) {
-                    title = charSeq(description.getTitle());
-                }
-                if (artist.isEmpty()) {
-                    artist = charSeq(description.getSubtitle());
-                }
-                if (album.isEmpty()) {
-                    album = charSeq(description.getDescription());
-                }
-            }
-        } catch (Throwable t) {
-            if (readFailed != null) {
-                readFailed[0] = true;
-            }
-            Log.w(TAG, "读取 MediaDescription 失败", t);
-        }
-
-        // ---- 兜底 2：展示用字段 / 专辑歌手字段 ----
+        // getDescription() 在缺 DISPLAY_TITLE 时会把歌手或专辑提升为标题。
+        // 分别取明确的展示字段，保留「无标题」与「有歌手」的区别。
         if (title.isEmpty()) {
             title = text(metadata, readFailed, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
         }
         if (artist.isEmpty()) {
+            artist = text(metadata, readFailed, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
+        }
+        if (artist.isEmpty()) {
             artist = text(metadata, readFailed, MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
+        }
+        if (album.isEmpty()) {
+            album = text(metadata, readFailed, MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION);
         }
 
         // 空对象同样不是歌曲；不能让其遮蔽后面真正播放的会话。
@@ -386,14 +480,6 @@ public final class MediaMonitor {
 
         boolean playing = playbackState != null
                 && playbackState.getState() == PlaybackState.STATE_PLAYING;
-
-        String packageName = "";
-        try {
-            packageName = controller.getPackageName();
-        } catch (Throwable t) {
-            Log.w(TAG, "getPackageName 失败", t);
-        }
-
         return new MediaInfo(title, artist, album, packageName, playing);
     }
 

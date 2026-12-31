@@ -49,12 +49,12 @@ public class FileShareService extends Service {
     private static final int NOTIFICATION_ID = 20261223;
 
     /** 固定监听端口：绑定失败不跳端口，直接记日志并 stopSelf */
-    private static final int PORT = 8088;
+    public static final int PORT = 8088;
     /** WakeLock 超时：5 分钟，防止异常时永久持锁 */
     private static final long WAKELOCK_TIMEOUT_MS = 5L * 60L * 1000L;
 
-    /** M2：PIN 仅进程内存，Service 内静态持有，绝不持久化 */
-    private static char[] sPin;
+    /** M2：PIN 只在内存中，以不可变 String 快照按服务实例发布。 */
+    private volatile String pinSnapshot;
     private static final SecureRandom PIN_RANDOM = new SecureRandom();
 
     private FileShareServer server;
@@ -85,9 +85,10 @@ public class FileShareService extends Service {
             return;
         }
         FileSharePrefs.setEnabled(context, false);
-        // M2：关服务即让当前 PIN 失效，下次开启（或 START_STICKY 重建且进程已重启）会生成新 PIN
+        // 服务实例只向自己绑定的认证提供者发布不可变快照。
         synchronized (serverLifecycleLock) {
-            sPin = null;
+            if (currentInstance != null) currentInstance.pinSnapshot = null;
+            runtimeState = "STOPPED";
         }
         try {
             context.stopService(new Intent(context, FileShareService.class));
@@ -105,15 +106,20 @@ public class FileShareService extends Service {
     }
 
     private static void startServiceInternal(Context context) {
+        synchronized (serverLifecycleLock) {
+            if (currentInstance == null || currentInstance.pinSnapshot == null) runtimeState = "STARTING";
+        }
         try {
             Intent intent = new Intent(context, FileShareService.class);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent);
-            } else {
-                context.startService(intent);
+            boolean accepted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? context.startForegroundService(intent) != null : context.startService(intent) != null;
+            if (!accepted) throw new IllegalStateException("Service not found");
+        } catch (RuntimeException t) {
+            // A rejected duplicate request must not invalidate a live listener.
+            synchronized (serverLifecycleLock) {
+                if ((currentInstance == null || currentInstance.pinSnapshot == null)
+                        && "STARTING".equals(runtimeState)) runtimeState = "FAILED";
             }
-        } catch (Throwable t) {
-            // 部分 ROM 在后台会拒绝启动前台服务：只记日志，不能把调用方搞崩
             Log.e(TAG, "start service failed: " + t);
         }
     }
@@ -131,37 +137,28 @@ public class FileShareService extends Service {
         return pin;
     }
 
-    /**
-     * UI 读取当前 PIN 用于显示（只读用途）。
-     * 进程内首次启动服务时生成；关服务或 onDestroy 后返回 null。
-     */
+    /** UI 只展示已开始监听的 PIN，并返回独立副本。 */
     public static char[] getCurrentPin() {
-        synchronized (serverLifecycleLock) { return sPin; }
-    }
-
-    /**
-     * 「更换 PIN」按钮：生成新 PIN（不落盘）。
-     * 服务已在运行时必须原地改写 sPin 的内容 —— FileShareServer 持有的是同一个 char[] 引用，
-     * 若直接换成新数组，UI 显示新 PIN 而服务端仍校验旧 PIN。
-     */
-    public static void rotatePin() {
-        // 服务关闭时不生成 PIN，避免关着也显示新 PIN（服务停止时 sPin 被清空）。
         synchronized (serverLifecycleLock) {
-            if (sPin == null) return;
-            for (int i = 0; i < sPin.length; i++) {
-                sPin[i] = (char) (48 + PIN_RANDOM.nextInt(10)); // 48 = ASCII 0
-            }
-            Log.i(TAG, "PIN rotated");
+            FileShareService active = currentInstance;
+            if (!"RUNNING".equals(runtimeState) || active == null || active.pinSnapshot == null) return null;
+            return active.pinSnapshot.toCharArray();
         }
     }
 
-    /** 取当前 PIN，进程内首次使用时惰性生成（START_STICKY 重建且进程未死则复用） */
-    private static char[] ensurePin() {
-        if (sPin == null) {
-            sPin = newPin();
-            Log.i(TAG, "PIN generated for this process session");
+    /** 仅对已监听的服务原子更换 PIN；未更换时返回 false。 */
+    public static boolean rotatePin() {
+        synchronized (serverLifecycleLock) {
+            FileShareService active = currentInstance;
+            if (!"RUNNING".equals(runtimeState) || active == null || active.pinSnapshot == null) return false;
+            String nextPin;
+            do {
+                nextPin = new String(newPin());
+            } while (nextPin.equals(active.pinSnapshot));
+            active.pinSnapshot = nextPin;
+            Log.i(TAG, "PIN rotated");
+            return true;
         }
-        return sPin;
     }
 
     // ------------------------------------------------------------------
@@ -175,25 +172,37 @@ public class FileShareService extends Service {
         synchronized (serverLifecycleLock) {
             destroyed = false;
             currentInstance = this;
-            sPin = newPin();
+            pinSnapshot = new String(newPin());
             runtimeState = "STARTING";
         }
 
-        createNotificationChannel();
-        // 必须尽早调用，避免 Android 8+ 判定为 ANR / 后台服务违规（5 秒规则）
-        startForeground(NOTIFICATION_ID, buildNotification());
+        try {
+            createNotificationChannel();
+            // 必须尽早调用，避免 Android 8+ 判定为 ANR / 后台服务违规（5 秒规则）
+            startForeground(NOTIFICATION_ID, buildNotification());
+        } catch (RuntimeException denied) {
+            publishStartFailure("前台服务启动失败", denied);
+            return;
+        }
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aion:fileshare_transfer");
+            wakeLock.setReferenceCounted(false);
             // 不在这里 acquire：只在传输期间持锁（见 TransferCallback）
         }
 
         // 主线程不阻塞：HTTP 服务绑定端口放到专用后台线程
+        startWorker();
+    }
+
+    // Only workers take this lock; a rapid re-enable must not bind twice.
+    private final Object bindLock = new Object();
+    private void startWorker() {
         serverThread = new Thread(new Runnable() {
             @Override
             public void run() {
-                startServerOnBackgroundThread();
+                synchronized (bindLock) { startServerOnBackgroundThread(); }
             }
         }, "fileshare-server");
         serverThread.setDaemon(true);
@@ -209,6 +218,15 @@ public class FileShareService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        // A stop followed by a start can be delivered to the same live instance.
+        synchronized (serverLifecycleLock) {
+            if (!destroyed && currentInstance == this && pinSnapshot == null
+                    && "STARTING".equals(runtimeState) && FileSharePrefs.isEnabled(this)) {
+                pinSnapshot = new String(newPin());
+                if (server != null) runtimeState = "RUNNING";
+                else startWorker();
+            }
+        }
         // 被系统杀死后自动重建；重建时仍要过上面的开关检查
         return START_STICKY;
     }
@@ -218,10 +236,15 @@ public class FileShareService extends Service {
         FileShareServer candidate = null;
         boolean published = false;
         try {
-            final char[] pin;
+            final FileShareServer.PinProvider pinProvider = new FileShareServer.PinProvider() {
+                @Override
+                public String getPinSnapshot() {
+                    return pinSnapshot;
+                }
+            };
             synchronized (serverLifecycleLock) {
-                if (destroyed || currentInstance != this || !FileSharePrefs.isEnabled(this)) return;
-                pin = ensurePin();
+                if (destroyed || currentInstance != this || pinSnapshot == null || server != null
+                        || !"STARTING".equals(runtimeState) || !FileSharePrefs.isEnabled(this)) return;
             }
             // M5：权限即时生效 —— 每次请求 PermissionProvider 都重新读 FileSharePrefs
             FileShareServer.PermissionProvider perm = new FileShareServer.PermissionProvider() {
@@ -270,10 +293,11 @@ public class FileShareService extends Service {
             };
 
             File root = new File(FileSharePrefs.getRootPath(this));
-            candidate = new FileShareServer(root, pin, perm, logSink, transferCb);
+            candidate = FileShareServer.withPinProvider(root, pinProvider, perm, logSink, transferCb);
             candidate.start(PORT);
             synchronized (serverLifecycleLock) {
-                if (destroyed || currentInstance != this || !FileSharePrefs.isEnabled(this)) return;
+                if (destroyed || currentInstance != this || pinSnapshot == null || server != null
+                        || !"STARTING".equals(runtimeState) || !FileSharePrefs.isEnabled(this)) return;
                 server = candidate;
                 published = true;
                 runtimeState = "RUNNING";
@@ -295,7 +319,8 @@ public class FileShareService extends Service {
     private void publishStartFailure(String message, Throwable failure) {
         synchronized (serverLifecycleLock) {
             // A destroyed/superseded worker must not overwrite a newer service's state.
-            if (destroyed || currentInstance != this || !FileSharePrefs.isEnabled(this)) return;
+            if (destroyed || currentInstance != this || pinSnapshot == null || server != null
+                        || !"STARTING".equals(runtimeState) || !FileSharePrefs.isEnabled(this)) return;
             runtimeState = "FAILED";
             try {
                 Log.e(TAG, message + ": " + failure);
@@ -312,17 +337,15 @@ public class FileShareService extends Service {
         catch (Throwable ignored) { /* A failed diagnostic must not abort stopSelf(). */ }
     }
 
-    /** M7：仅传输期间持 PARTIAL_WAKE_LOCK，5 分钟超时兜底；引用计数并发安全。 */
+    /** M7：仅传输期间持 PARTIAL_WAKE_LOCK，5 分钟超时兜底；每次传输开始刷新超时，引用计数归零才释放。 */
     private synchronized void acquireWakeLock() {
         wakeLockRefCount++;
         if (wakeLock == null) {
             return;
         }
         try {
-            if (!wakeLock.isHeld()) {
-                wakeLock.acquire(WAKELOCK_TIMEOUT_MS);
-                Log.i(TAG, "WakeLock acquired (refs=" + wakeLockRefCount + ")");
-            }
+            wakeLock.acquire(WAKELOCK_TIMEOUT_MS);
+            Log.i(TAG, "WakeLock acquired/renewed (refs=" + wakeLockRefCount + ")");
         } catch (Throwable t) {
             Log.w(TAG, "WakeLock acquire failed: " + t);
         }
@@ -360,9 +383,9 @@ public class FileShareService extends Service {
         synchronized (serverLifecycleLock) {
             destroyed = true;
             stopping = server; server = null;
+            pinSnapshot = null;
             if (currentInstance == this) {
                 currentInstance = null;
-                sPin = null;
                 if (!"FAILED".equals(runtimeState)) runtimeState = "STOPPED";
             }
         }
@@ -381,7 +404,6 @@ public class FileShareService extends Service {
         } finally {
             wakeLock = null;
         }
-        // PIN was cleared above only if this instance still owned it.
         // 移除常驻通知（compileSdk 31 / targetSdk 28 下 stopForeground(true) 是标准写法）
         stopForeground(true);
         super.onDestroy();

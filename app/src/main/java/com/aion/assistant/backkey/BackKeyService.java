@@ -19,7 +19,6 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Point;
 import android.graphics.Typeface;
@@ -124,7 +123,36 @@ public class BackKeyService extends Service {
     private boolean viewAdded = false;
     /** 服务是否正在销毁：防止后台线程准备好的视图在销毁后才 addView */
     private boolean destroyed = false;
-    private volatile boolean prepared;
+    // 生命周期、窗口和监听集合都只在主线程操作；卡片后台任务只读失败标志。
+    private boolean prepared;
+    private boolean permissionDenied;
+    private int latestStartId;
+    private static volatile boolean displayFailed;
+    // 主线程：仅统计本进程成功挂上、尚未释放的窗口，不持有服务或 View。
+    private static int attachedWindows;
+    private static final java.util.Set<Runnable> DISPLAY_LISTENERS = new java.util.HashSet<>();
+
+    public static boolean displayFailed() { return displayFailed; }
+    public static boolean isWindowAttached() { return attachedWindows > 0; }
+
+    public static void observeDisplay(Runnable listener, boolean register) {
+        if (register) DISPLAY_LISTENERS.add(listener);
+        else DISPLAY_LISTENERS.remove(listener);
+    }
+
+    private static void reportDisplayFailure(boolean failed) {
+        if (displayFailed == failed) return;
+        displayFailed = failed;
+        notifyDisplay();
+    }
+
+    private static void notifyDisplay() {
+        for (Runnable listener : new java.util.ArrayList<>(DISPLAY_LISTENERS)) {
+            try { listener.run(); }
+            catch (RuntimeException failure) { Log.w(TAG, "display observer failed: " + failure); }
+        }
+    }
+
     /** 触发点击判定的系统滑动阈值（px） */
     private int touchSlop;
     /** 悬浮球呼吸动效（scale 1.0 ↔ 1.06 循环） */
@@ -146,58 +174,65 @@ public class BackKeyService extends Service {
     // 静态入口
     // ------------------------------------------------------------------
 
-    /**
-     * 开启悬浮返回键：写入开关 true + 启动前台服务。
-     * Android 8.0+ 用 startForegroundService()，低版本用 startService()。
-     * 界面开关、开机广播都只需要调用这一个方法。
-     */
-    public static void start(Context context) {
-        if (context == null) {
-            return;
+    private static final java.util.concurrent.locks.ReentrantLock REQUEST_LOCK =
+            new java.util.concurrent.locks.ReentrantLock();
+
+    /** 手动启停在首页后台队列执行。true 仅表示系统受理，不保证窗口已显示。 */
+    public static boolean start(Context context) {
+        if (context == null) return false;
+        REQUEST_LOCK.lock();
+        try {
+            boolean enabled = BackKeyPrefs.isEnabled(context);
+            boolean hidden = BackKeyPrefs.isBallHidden(context);
+            // 服务主线程可能在后台调用返回前进入 onStartCommand，必须先发布目标状态。
+            BackKeyPrefs.setVisibility(context, true, false);
+            if (startServiceInternal(context)) return true;
+            BackKeyPrefs.setVisibility(context, enabled, hidden);
+            return false;
+        } finally {
+            REQUEST_LOCK.unlock();
         }
-        // 从主界面重新开启时，清掉「隐藏」状态，恢复悬浮球显示
-        BackKeyPrefs.setBallHidden(context, false);
-        BackKeyPrefs.setEnabled(context, true);
-        startServiceInternal(context);
     }
 
-    /**
-     * 关闭悬浮返回键：写入开关 false + 停止前台服务（onDestroy 里移除悬浮球和通知）。
-     */
     public static void stop(Context context) {
-        if (context == null) {
-            return;
-        }
-        BackKeyPrefs.setEnabled(context, false);
+        if (context == null) return;
+        REQUEST_LOCK.lock();
         try {
+            BackKeyPrefs.setEnabled(context, false);
             context.stopService(new Intent(context, BackKeyService.class));
         } catch (Throwable t) {
             Log.w(TAG, "stopService failed: " + t);
+        } finally {
+            REQUEST_LOCK.unlock();
         }
     }
 
-    /**
-     * 仅当开关为 true 时才启动服务（开机广播 / App 启动时恢复用）。
-     * 不会改动开关值。
-     */
+    /** 主线程自动恢复不等后台 Binder，也不消费手动启停中的临时偏好。 */
     public static void startIfEnabled(Context context) {
-        if (context == null || !BackKeyPrefs.isEnabled(context)) {
-            return;
+        if (context == null || !REQUEST_LOCK.tryLock()) return;
+        try {
+            if (!BackKeyPrefs.isEnabled(context)) return;
+            // 首页和开机广播均在主线程。重复请求被拒不代表已有窗口失效。
+            if (!startServiceInternal(context) && attachedWindows == 0
+                    && !BackKeyPrefs.isBallHidden(context)) {
+                reportDisplayFailure(true);
+            }
+        } finally {
+            REQUEST_LOCK.unlock();
         }
-        startServiceInternal(context);
     }
 
-    private static void startServiceInternal(Context context) {
+    private static boolean startServiceInternal(Context context) {
         try {
             Intent intent = new Intent(context, BackKeyService.class);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent);
-            } else {
-                context.startService(intent);
+                return context.startForegroundService(intent) != null;
             }
+            return context.startService(intent) != null;
         } catch (Throwable t) {
             // 部分 ROM 在后台会拒绝启动前台服务：只记日志，不能把调用方搞崩
             Log.e(TAG, "start service failed: " + t);
+            return false;
         }
     }
 
@@ -231,26 +266,35 @@ public class BackKeyService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.i(TAG, "onStartCommand");
-        // 开关被关掉后（或系统用 START_STICKY 重建时用户已关闭），不再显示悬浮球
+        latestStartId = startId;
         if (!BackKeyPrefs.isEnabled(this)) {
-            Log.i(TAG, "backkey disabled in prefs, stopSelf");
-            stopSelf();
+            stopSelfResult(startId);
             return START_NOT_STICKY;
         }
-        // 再次 start（主界面重新开启）时，如果视图被隐藏过，补加回来
-        if (prepared && !viewAdded && floatingView == null && !BackKeyPrefs.isBallHidden(this)
-                && windowManager != null) {
-            mainHandler.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (!destroyed) {
-                        addFloatingButton();
-                    }
-                }
-            });
-        }
-        // 被系统杀死后自动重建；重建时仍要过上面的开关检查
+        // 重试尚未挂窗时继续保留卡片重试语义，不能让第二次点击变成关闭。
+        showWhenReady();
         return START_STICKY;
+    }
+
+    // prepare 的主线程回调与 onStartCommand 无固定先后，二者就绪才尝试。
+    private void showWhenReady() {
+        if (destroyed || latestStartId == 0 || !BackKeyPrefs.isEnabled(this)) return;
+        if (BackKeyPrefs.isBallHidden(this)) return;
+        // 旧检查返回后，用户可能已经在设置页授权并再次启动。
+        if (permissionDenied && hasOverlayPermission()) {
+            permissionDenied = false;
+            prepared = true;
+        }
+        if (permissionDenied) {
+            if (!stopSelfResult(latestStartId)) return;
+            reportDisplayFailure(true);
+            Toast.makeText(getApplicationContext(),
+                    "悬浮返回键需要「显示在其他应用上层」权限，授权后点卡片重试",
+                    Toast.LENGTH_LONG).show();
+            openOverlaySettings();
+        } else if (prepared) {
+            addFloatingButton();
+        }
     }
 
     @Override
@@ -296,7 +340,7 @@ public class BackKeyService extends Service {
             Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_menu_revert)
                     .setContentTitle("悬浮返回键")
-                    .setContentText("悬浮按钮已显示，点击按钮返回上一级")
+                    .setContentText("长按悬浮球设置，隐藏后到系统控制恢复")
                     .setOngoing(true)
                     .setCategory(Notification.CATEGORY_SERVICE);
             if (contentIntent != null) {
@@ -308,7 +352,7 @@ public class BackKeyService extends Service {
         Notification.Builder builder = new Notification.Builder(this)
                 .setSmallIcon(android.R.drawable.ic_menu_revert)
                 .setContentTitle("悬浮返回键")
-                .setContentText("悬浮按钮已显示，点击按钮返回上一级")
+                .setContentText("长按悬浮球设置，隐藏后到系统控制恢复")
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_SERVICE);
         if (contentIntent != null) {
@@ -360,29 +404,15 @@ public class BackKeyService extends Service {
         }
         if (!hasOverlayPermission()) {
             Log.w(TAG, "SYSTEM_ALERT_WINDOW not granted");
-            mainHandler.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (destroyed) {
-                        return;
-                    }
-                    Toast.makeText(getApplicationContext(),
-                            "悬浮返回键需要「显示在其他应用上层」权限，请在打开的设置页授权后重新开启",
-                            Toast.LENGTH_LONG).show();
-                    openOverlaySettings();
-                    stopSelf();
-                }
+            mainHandler.post(() -> {
+                permissionDenied = true;
+                showWhenReady();
             });
             return;
         }
-        mainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (!destroyed) {
-                    prepared = true;
-                    addFloatingButton();
-                }
-            }
+        mainHandler.post(() -> {
+            prepared = true;
+            showWhenReady();
         });
     }
 
@@ -406,12 +436,23 @@ public class BackKeyService extends Service {
     private int runShell(String command, long timeoutMs) {
         Process process = null;
         try {
-            process = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", command});
+            process = new ProcessBuilder("/system/bin/sh", "-c", command)
+                    .redirectErrorStream(true)
+                    .start();
             try {
                 process.getOutputStream().close();
             } catch (Throwable ignored) {
                 // 不写 stdin，关掉即可
             }
+            final java.io.InputStream in = process.getInputStream();
+            Thread drainer = new Thread(() -> {
+                byte[] buf = new byte[512];
+                try {
+                    while (in.read(buf) != -1) { }
+                } catch (Throwable ignored) { }
+            }, "aion-backkey-drain");
+            drainer.setDaemon(true);
+            drainer.start();
             long deadline = SystemClock.uptimeMillis() + timeoutMs;
             while (SystemClock.uptimeMillis() < deadline) {
                 try {
@@ -464,7 +505,7 @@ public class BackKeyService extends Service {
 
     /** 主线程：创建 LayoutParams + 按钮 View 并 addView 到 WindowManager */
     private void addFloatingButton() {
-        if (viewAdded || floatingView != null || windowManager == null) {
+        if (destroyed || !BackKeyPrefs.isEnabled(this) || viewAdded || floatingView != null) {
             return;
         }
         // 「隐藏悬浮球」开关：隐藏时不把视图加回去（重新打开由菜单或主界面开关触发）
@@ -512,21 +553,29 @@ public class BackKeyService extends Service {
         floatingView.setOnTouchListener(touchListener);
         try {
             windowManager.addView(floatingView, lp);
-            viewAdded = true;
-            startPulse();
-            Log.i(TAG, "floating button added: x=" + lp.x + " y=" + lp.y + " size=" + size);
         } catch (Throwable t) {
-            // 权限被拒（BadTokenException）/ 窗口类型不允许 等
             Log.e(TAG, "addView failed: " + t);
             floatingView = null;
-            Toast.makeText(getApplicationContext(),
-                    "悬浮返回键显示失败：请确认已授予「显示在其他应用上层」权限",
-                    Toast.LENGTH_LONG).show();
-            stopSelf();
+            layoutParams = null;
+            // 不改用户的开关或隐藏偏好。AMS 已受理更新请求时，不停新服务也不报旧错误。
+            if (stopSelfResult(latestStartId) && BackKeyPrefs.isEnabled(this)
+                    && !BackKeyPrefs.isBallHidden(this)) {
+                reportDisplayFailure(true);
+                Toast.makeText(getApplicationContext(), "返回键显示失败，请检查悬浮窗权限后点卡片重试",
+                        Toast.LENGTH_LONG).show();
+            }
+            return;
         }
+        viewAdded = true;
+        attachedWindows++;
+        if (displayFailed) reportDisplayFailure(false);
+        else if (attachedWindows == 1) notifyDisplay();
+        startPulse();
+        Log.i(TAG, "floating button added: x=" + lp.x + " y=" + lp.y + " size=" + size);
     }
 
     private void removeFloatingButton() {
+        cancelSnap();
         stopPulse();
         if (floatingView != null && viewAdded && windowManager != null) {
             try {
@@ -538,7 +587,10 @@ public class BackKeyService extends Service {
         }
         floatingView = null;
         layoutParams = null;
-        viewAdded = false;
+        if (viewAdded) {
+            viewAdded = false;
+            if (--attachedWindows == 0) notifyDisplay();
+        }
     }
 
     /** 悬浮球：实心蓝渐变 + 白描边 + 投影环 + 自绘矢量图标（随点击行为变返回/主页/关闭） */
@@ -558,6 +610,7 @@ public class BackKeyService extends Service {
     private class OrbView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
+        private LinearGradient orbGradient;
         private boolean pressedVisual = false;
         private boolean draggingVisual = false;
 
@@ -583,8 +636,17 @@ public class BackKeyService extends Service {
         }
 
         @Override
+        protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+            super.onSizeChanged(w, h, oldW, oldH);
+            float r = Math.min(w, h) / 2f - dp(3);
+            orbGradient = r > 0 ? new LinearGradient(w / 2f, h / 2f - r, w / 2f, h / 2f + r,
+                    0xFF3A4E6B, 0xFF16202F, Shader.TileMode.CLAMP) : null;
+        }
+
+        @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            if (orbGradient == null) return;
             float w = getWidth();
             float h = getHeight();
             float cx = w / 2f;
@@ -600,15 +662,14 @@ public class BackKeyService extends Service {
 
             // 暗底柔和球：深蓝灰纵向渐变（参照主人认可的悬浮 home 键）
             paint.setAlpha(255);
-            paint.setShader(new LinearGradient(cx, cy - r, cx, cy + r,
-                    0xFF3A4E6B, 0xFF16202F, Shader.TileMode.CLAMP));
+            paint.setShader(orbGradient);
             canvas.drawCircle(cx, cy, r, paint);
             paint.setShader(null);
 
             // 顶部柔光（大而淡，不做硬高光块）
             paint.setColor(0x1FFFFFFF);
-            canvas.drawOval(new RectF(cx - r * 0.72f, cy - r * 0.92f,
-                    cx + r * 0.72f, cy - r * 0.18f), paint);
+            canvas.drawOval(cx - r * 0.72f, cy - r * 0.92f,
+                    cx + r * 0.72f, cy - r * 0.18f, paint);
 
             // 边缘细描边 + 顶部边缘提亮弧（home 键的标志性 rim light）
             paint.setStyle(Paint.Style.STROKE);
@@ -619,8 +680,8 @@ public class BackKeyService extends Service {
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setColor(0xB3DCE9F7);
             float rimInset = paint.getStrokeWidth() / 2f + 0.5f;
-            canvas.drawArc(new RectF(cx - r + rimInset, cy - r + rimInset,
-                    cx + r - rimInset, cy + r - rimInset), 195f, 150f, false, paint);
+            canvas.drawArc(cx - r + rimInset, cy - r + rimInset,
+                    cx + r - rimInset, cy + r - rimInset, 195f, 150f, false, paint);
 
             // 图标外淡圆环（圆形图标感）
             paint.setStrokeWidth(Math.max(1f, dp(1)));
@@ -668,7 +729,8 @@ public class BackKeyService extends Service {
         try {
             pulseAnimator = ValueAnimator.ofFloat(1.0f, 1.06f);
             pulseAnimator.setDuration(1200L);
-            pulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            // 仅显示时呼吸一个来回；常驻时不再无限触发绘制和无障碍事件。
+            pulseAnimator.setRepeatCount(1);
             pulseAnimator.setRepeatMode(ValueAnimator.REVERSE);
             pulseAnimator.addUpdateListener(animation -> {
                 if (floatingView == null) {
@@ -731,6 +793,7 @@ public class BackKeyService extends Service {
                     if (!dragging && !longPressed
                             && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
                         // 位移超过系统滑动阈值才算拖动：取消了长按判定，也取消点击
+                        cancelSnap(); // 轻触不打断吸边，确认新拖动才接管位置
                         dragging = true;
                         if (v instanceof OrbView) ((OrbView) v).setDraggingVisual(true);
                         mainHandler.removeCallbacks(longPressRunnable);
@@ -820,12 +883,12 @@ public class BackKeyService extends Service {
 
     /**
      * 点击行为选「关闭悬浮球」时调用：移除视图并写隐藏开关，
-     * 但保留主开关（backkey_enabled），这样从主界面重新开启或下次开机能恢复。
+     * 但保留主开关（backkey_enabled），从主界面主动恢复，开机仍尊重隐藏状态。
      */
     private void hideBallAndStop() {
         BackKeyPrefs.setBallHidden(this, true);
         removeFloatingButton();
-        Toast.makeText(getApplicationContext(), "悬浮球已隐藏，去功能设置里点「显示悬浮球」可恢复", Toast.LENGTH_LONG).show();
+        Toast.makeText(getApplicationContext(), "悬浮球已隐藏，到系统控制点「悬浮返回键」卡片恢复", Toast.LENGTH_LONG).show();
         Log.i(TAG, "ball hidden by click action");
     }
 
@@ -1084,12 +1147,13 @@ public class BackKeyService extends Service {
                     toast = "沉浸未开启";
                 } else {
                     toast = "正在关闭全局沉浸…";
-                    DisplayController.exitAllImmersive(this, success -> {
+                    DisplayController.emergencyExitAllImmersive(this, success -> {
                         boolean stillOn = !DisplayController.isAllImmersiveOff(this);
                         if (activeMenu != null) { activeMenu.dismiss(); activeMenu = null; }
                         Toast.makeText(getApplicationContext(),
                                 success && !stillOn ? "已关闭全局沉浸，系统栏已恢复"
-                                        : "关闭全局沉浸未生效，请到「系统控制」页沉浸卡点「全部关闭并恢复」",
+                                        : DisplayController.settingsFailureMessage(this,
+                                                "关闭全局沉浸未生效，请到「系统控制」页沉浸卡点「全部关闭并恢复」"),
                                 Toast.LENGTH_LONG).show();
                         refreshMenuLabels();
                     });
@@ -1105,6 +1169,7 @@ public class BackKeyService extends Service {
                     toast = "悬浮球已隐藏";
                 } else {
                     addFloatingButton();
+                    if (!viewAdded) return;
                     toast = "悬浮球已显示";
                 }
                 break;
@@ -1135,11 +1200,14 @@ public class BackKeyService extends Service {
             return;
         }
         int size = currentBallSizePx();
+        boolean resnap = snapAnimator != null;
+        cancelSnap();
         layoutParams.width = size;
         layoutParams.height = size;
         floatingView.invalidate();
         clampToScreen(layoutParams, screenSize());
         safeUpdateLayout();
+        if (resnap) snapToNearestEdge();
         Log.i(TAG, "size changed: " + size + "px");
     }
 
@@ -1148,6 +1216,7 @@ public class BackKeyService extends Service {
         if (layoutParams == null) {
             return;
         }
+        cancelSnap();
         Point screen = screenSize();
         layoutParams.x = BackKeyPrefs.getBallSide(this) == BackKeyPrefs.SIDE_LEFT
                 ? dp(EDGE_MARGIN_DP)
@@ -1158,34 +1227,58 @@ public class BackKeyService extends Service {
         Log.i(TAG, "side changed: x=" + layoutParams.x);
     }
 
-    /** 拖放松手吸附最近边缘：动画滑到左/右贴边位，整球保留可见（不半藏），同步贴边偏好并保存位置 */
-    private void snapToNearestEdge() {
-        if (layoutParams == null) {
-            return;
+    private ValueAnimator snapAnimator;
+
+    private void cancelSnap() {
+        ValueAnimator old = snapAnimator;
+        snapAnimator = null; // 先撤销写入权，cancel 抛错或同步回调也不能改位置
+        if (old != null) {
+            try {
+                old.cancel();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "cancel snap failed: " + e);
+            }
         }
+    }
+
+    private void saveSnap(boolean toLeft) {
+        BackKeyPrefs.setBallSide(this, toLeft ? BackKeyPrefs.SIDE_LEFT : BackKeyPrefs.SIDE_RIGHT);
+        BackKeyPrefs.savePosition(this, layoutParams.x, layoutParams.y);
+    }
+
+    /** 拖放松手吸附最近边缘；只保存完成吸附的位置与方向。 */
+    private void snapToNearestEdge() {
+        cancelSnap();
+        if (layoutParams == null || destroyed) return;
         Point screen = screenSize();
         boolean toLeft = layoutParams.x + layoutParams.width / 2 < screen.x / 2;
         final int targetX = toLeft ? dp(EDGE_MARGIN_DP)
                 : Math.max(0, screen.x - layoutParams.width - dp(EDGE_MARGIN_DP));
-        BackKeyPrefs.setBallSide(this, toLeft ? BackKeyPrefs.SIDE_LEFT : BackKeyPrefs.SIDE_RIGHT);
-        final int startX = layoutParams.x;
-        if (startX == targetX) {
-            BackKeyPrefs.savePosition(this, layoutParams.x, layoutParams.y);
+        if (layoutParams.x == targetX) {
+            saveSnap(toLeft);
             return;
         }
-        ValueAnimator animator = ValueAnimator.ofInt(startX, targetX);
-        animator.setDuration(180L);
-        animator.addUpdateListener(animation -> {
-            if (layoutParams == null || destroyed) {
-                return;
-            }
-            layoutParams.x = (int) animation.getAnimatedValue();
+        try {
+            snapAnimator = ValueAnimator.ofInt(layoutParams.x, targetX);
+            snapAnimator.setDuration(180L);
+            snapAnimator.addUpdateListener(animation -> {
+                if (animation != snapAnimator || layoutParams == null || destroyed) return;
+                layoutParams.x = (int) animation.getAnimatedValue();
+                safeUpdateLayout();
+                if (layoutParams.x == targetX) {
+                    snapAnimator = null;
+                    saveSnap(toLeft);
+                }
+            });
+            snapAnimator.start();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "snap failed: " + e);
+            cancelSnap();
+            if (layoutParams == null || destroyed) return;
+            layoutParams.x = targetX;
             safeUpdateLayout();
-            if (layoutParams.x == targetX) {
-                BackKeyPrefs.savePosition(BackKeyService.this, layoutParams.x, layoutParams.y);
-            }
-        });
-        animator.start();
+            saveSnap(toLeft);
+        }
     }
 
     /**

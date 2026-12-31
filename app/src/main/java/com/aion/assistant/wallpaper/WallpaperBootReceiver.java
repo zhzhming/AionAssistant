@@ -5,6 +5,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -15,7 +16,7 @@ import android.util.Log;
  * <p>开机时 WallpaperManagerService 和车模壁纸服务都要一段时间才就绪，直接 attach 会失败。
  * 所以这里每秒轮询一次：等原组件（备份的组件，或车模兜底组件）在 PackageManager 里可见、
  * 且系统壁纸服务已返回 WallpaperInfo 后，再延迟 2 秒调用
- * {@link WallpaperController#attachSelf(Context)}。</p>
+ * {@link WallpaperController#restoreTakeoverIfNeeded(Context)}。</p>
  *
  * <p>最多轮询 60 次（1 分钟）；总开关关闭时完全不动作。</p>
  */
@@ -27,41 +28,65 @@ public class WallpaperBootReceiver extends BroadcastReceiver {
     private static final long ATTACH_DELAY_MS = 2000L;
     private static final int MAX_POLLS = 60;
 
+    // Receiver 实例可能不同；进程主线程上只保留一个自动恢复批次。
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static Recovery pending;
+
     @Override
     public void onReceive(Context context, Intent intent) {
-        final Context app = context.getApplicationContext();
-        if (!WallpaperPrefs.isEnabled(app)) {
-            Log.i(TAG, "BootReceiver: disabled, skip");
-            return;
-        }
-        String action = intent == null ? "" : intent.getAction();
-        Log.i(TAG, "BootReceiver: " + action + ", start polling original component");
-        poll(app, 0);
+        Context app = context.getApplicationContext();
+        if (pending != null || !WallpaperPrefs.isEnabled(app)) return;
+        Recovery next = new Recovery(app);
+        pending = next;
+        WallpaperPrefs.registerListener(app, next);
+        next.run();
     }
 
-    /** 等原组件 "出现"（已安装且启用）后再延迟 2s attach。 */
-    private void poll(final Context context, final int attempt) {
-        if (attempt >= MAX_POLLS) {
-            Log.w(TAG, "BootReceiver: original component not ready after " + MAX_POLLS + "s, give up");
-            return;
+    private static final class Recovery implements Runnable, SharedPreferences.OnSharedPreferenceChangeListener {
+        private final Context app;
+        private int attempts;
+        private boolean ready;
+
+        Recovery(Context app) { this.app = app; }
+
+        @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
+            if (key == null || WallpaperPrefs.KEY_ENABLED.equals(key)) {
+                if (!WallpaperPrefs.isEnabled(app)) finish();
+            }
         }
-        if (componentReady(context)) {
-            Log.i(TAG, "BootReceiver: original component ready, attach in 2s");
-            new Handler(Looper.getMainLooper()).postDelayed(
-                    () -> WallpaperController.attachSelf(context), ATTACH_DELAY_MS);
-            return;
+
+        private void finish() {
+            if (pending != this) return;
+            pending = null;
+            MAIN.removeCallbacks(this);
+            WallpaperPrefs.unregisterListener(app, this);
         }
-        new Handler(Looper.getMainLooper()).postDelayed(
-                () -> poll(context, attempt + 1), POLL_INTERVAL_MS);
+
+        @Override public void run() {
+            if (pending != this) return;
+            if (!WallpaperPrefs.isEnabled(app)) { finish(); return; }
+            if (ready) {
+                finish();
+                WallpaperController.restoreTakeoverIfNeeded(app);
+            } else if (componentReady(app)) {
+                ready = true;
+                if (!MAIN.postDelayed(this, ATTACH_DELAY_MS)) finish();
+            } else if (++attempts < MAX_POLLS) {
+                if (!MAIN.postDelayed(this, POLL_INTERVAL_MS)) finish();
+            } else {
+                Log.w(TAG, "BootReceiver: original component not ready, give up");
+                finish();
+            }
+        }
     }
 
     /** 原组件（或车模兜底组件）是否已安装 / 启用；同时确认系统壁纸服务已就绪。 */
-    private boolean componentReady(Context context) {
+    private static boolean componentReady(Context context) {
         if (WallpaperController.currentComponent(context) == null) {
             return false;
         }
         String stored = WallpaperPrefs.getOriginalComponent(context);
-        if (stored == null || stored.length() == 0) {
+        if (stored == null || stored.length() == 0 || WallpaperController.STATIC_ORIGINAL.equals(stored)) {
             stored = WallpaperPrefs.FALLBACK_COMPONENT;
         }
         ComponentName target = ComponentName.unflattenFromString(stored);

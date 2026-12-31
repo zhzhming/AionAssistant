@@ -39,7 +39,7 @@
             android:paddingTop="10dp"
             android:paddingEnd="18dp"
             android:paddingBottom="10dp"
-            android:text="‹ 返回"
+            android:text="@string/common_back_arrow"
             android:textColor="@color/ios_blue"
             android:textSize="18sp" />
 
@@ -53,7 +53,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="本地商店"
+                android:text="@string/store_title"
                 android:textColor="@color/ios_text"
                 android:textSize="34sp"
                 android:textStyle="bold" />
@@ -62,7 +62,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="内置离线清单 · 点击条目查看详情并下载安装"
+                android:text="@string/store_subtitle"
                 android:textColor="@color/ios_subtext"
                 android:textSize="17sp" />
         </LinearLayout>
@@ -77,7 +77,7 @@
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
             android:paddingBottom="8dp"
-            android:text="加载中…"
+            android:text="@string/store_loading"
             android:textColor="@color/ios_subtext"
             android:textSize="15sp" />
     </LinearLayout>
@@ -96,7 +96,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:background="@drawable/bg_card"
-            android:hint="搜索应用名称"
+            android:hint="@string/store_search"
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:maxLines="1"
@@ -134,7 +134,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="正在读取内置应用清单…"
+            android:text="@string/store_loading_apps"
             android:textColor="@color/ios_subtext"
             android:textSize="17sp" />
 
@@ -144,7 +144,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="没有匹配的应用"
+            android:text="@string/store_empty"
             android:textColor="@color/ios_subtext"
             android:textSize="17sp"
             android:visibility="gone" />

@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.widget.CompoundButton;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -15,6 +16,7 @@ import androidx.core.content.ContextCompat;
 
 import com.aion.assistant.R;
 import com.aion.assistant.display.DisplayController;
+import com.aion.assistant.tools.SystemTools;
 
 /**
  * 「显示调优」页面 —— 车机显示相关系统设置的集中开关。
@@ -187,16 +189,16 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         tvGlobalImmersiveState.setTextColor(color(globalOn ? R.color.ios_green : R.color.ios_subtext));
 
         final String policy = DisplayController.readPolicyControl(this);
-        tvPolicyValue.setText("系统 policy_control：" + DisplayController.describePolicyControl(policy)
+        tvPolicyValue.setText("系统栏设置：" + DisplayController.describePolicyControl(policy)
                 + (globalOn ? "（全局沉浸生效中，助手自身已排除）"
                     : DisplayController.containsImmersiveFull(policy)
                     ? "（历史遗留，点全部关闭会自动清理）" : ""));
 
         final String backup = DisplayController.readPolicyBackup(this);
         if (backup == null) {
-            tvPolicyBackup.setText("policy_control 原值备份：尚未备份（首次开启全局沉浸时自动备份）");
+            tvPolicyBackup.setText("系统栏设置原值备份：尚未备份（首次开启全局沉浸时自动备份）");
         } else {
-            tvPolicyBackup.setText("policy_control 原值备份："
+            tvPolicyBackup.setText("系统栏设置原值备份："
                     + DisplayController.describePolicyControl(backup));
         }
 
@@ -207,24 +209,28 @@ public class DisplayActivity extends ImmersiveBaseActivity {
 
     /** ② 屏幕旋转：自动旋转开关 + 当前方向 + 角度按钮高亮。 */
     private void refreshRotation() {
-        final boolean auto = DisplayController.isAutoRotateEnabled(this);
-        final int rotation = DisplayController.readUserRotation(this);
-        final String degrees = DisplayController.rotationDegreesText(rotation);
+        final Boolean auto = SystemTools.isAutoRotateEnabled(this);
+        final int rotation = SystemTools.readUserRotationForDisplay(this);
 
         // 先置标记再改控件，避免 setChecked 触发监听去写系统
         updatingUi = true;
-        swAutoRotate.setChecked(auto);
+        swAutoRotate.setVisibility(auto == null ? View.GONE : View.VISIBLE);
+        if (auto != null) swAutoRotate.setChecked(auto);
         updatingUi = false;
 
-        if (auto) {
+        if (auto == null) {
+            tvRotationState.setText("自动旋转状态未知");
+        } else if (auto) {
             tvRotationState.setText("自动旋转已开启，屏幕跟随重力传感器");
+        } else if (rotation < 0) {
+            tvRotationState.setText("自动旋转已关闭，锁定方向未知");
         } else {
-            tvRotationState.setText("方向已锁定为 " + degrees);
+            tvRotationState.setText("方向已锁定为 " + DisplayController.rotationDegreesText(rotation));
         }
 
         // 高亮 user_rotation 对应的角度按钮（这是系统里真实存着的值）
         for (int i = 0; i < rotButtons.length; i++) {
-            setOptionSelected(rotButtons[i], i == rotation);
+            setOptionSelected(rotButtons[i], auto != null && i == rotation);
         }
     }
 
@@ -256,7 +262,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         if (DisplayController.isAppImmersiveEnabled(this)) {
             DisplayController.restorePolicyControl(this, success -> {
                 if (!success) {
-                    toast("设置失败（权限不足？）");
+                    toastSettingsFailure("设置失败（权限不足？）");
                 } else if (DisplayController.isAppImmersiveEnabled(this)) {
                     toastLong("关闭本 App 沉浸未生效！");
                 } else {
@@ -268,12 +274,12 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         } else {
             DisplayController.enableImmersive(this, success -> {
                 if (!success) {
-                    toast("设置失败（缺少权限？）");
+                    toastSettingsFailure("设置失败（缺少权限？）");
                     refreshImmersive();
                     return;
                 }
                 if (!DisplayController.isAppImmersiveEnabled(this)) {
-                    toastLong("沉浸写入未生效！app_immersive_enabled 未写入");
+                    toastLong("沉浸写入未生效！请检查系统设置权限");
                 } else {
                     applyImmersiveFullscreen();
                     toast("已开启本 App 沉浸（只在本助手内全屏，退出自动恢复）");
@@ -289,9 +295,9 @@ public class DisplayActivity extends ImmersiveBaseActivity {
             doDisableGlobalImmersive("已关闭全局沉浸，系统栏已恢复");
             return;
         }
-        new AlertDialog.Builder(this)
+        appCompatImmersiveBuilder()
                 .setTitle("开启全局沉浸？")
-                .setMessage("所有 App 都将隐藏状态栏和导航栏（本助手除外，开关够得着）。\n\n"
+                .setMessage("所有 App 都将隐藏状态栏和导航栏（本助手除外）。\n\n"
                         + "⚠️ 风险：车机底栏（主页/空调）可能一并被隐藏，上滑未必呼得出。\n"
                         + "回不来时：长按悬浮球选「关闭全局沉浸」，或回本页点「全部关闭并恢复」。")
                 .setNegativeButton("取消", null)
@@ -302,12 +308,12 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     private void doEnableGlobalImmersive() {
         DisplayController.enableGlobalImmersive(this, success -> {
             if (!success) {
-                toast("全局沉浸写入失败（权限不足？）");
+                toastSettingsFailure("全局沉浸写入失败（权限不足？）");
                 refreshImmersive();
                 return;
             }
             if (!DisplayController.isGlobalImmersiveEnabled(this)) {
-                toastLong("全局沉浸未生效！policy_control="
+                toastLong("全局沉浸未生效！系统栏设置="
                         + DisplayController.describePolicyControl(
                                 DisplayController.readPolicyControl(this)));
                 refreshImmersive();
@@ -318,7 +324,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
             // 延迟复核：厂商可能晚一步回写 policy_control
             handler.postDelayed(() -> {
                 if (!DisplayController.isGlobalImmersiveEnabled(this)) {
-                    toastLong("全局沉浸已被系统覆盖：policy_control="
+                    toastLong("全局沉浸已被系统覆盖：系统栏设置="
                             + DisplayController.describePolicyControl(
                                     DisplayController.readPolicyControl(this)));
                 }
@@ -330,9 +336,9 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     private void doDisableGlobalImmersive(final String okMessage) {
         DisplayController.disableGlobalImmersive(this, success -> {
             if (!success) {
-                toast("关闭全局沉浸失败（权限不足？）");
+                toastSettingsFailure("关闭全局沉浸失败（权限不足？）");
             } else if (DisplayController.isGlobalImmersiveEnabled(this)) {
-                toastLong("关闭全局沉浸未生效！policy_control="
+                toastLong("关闭全局沉浸未生效！系统栏设置="
                         + DisplayController.describePolicyControl(
                                 DisplayController.readPolicyControl(this)));
             } else {
@@ -342,14 +348,14 @@ public class DisplayActivity extends ImmersiveBaseActivity {
         });
     }
 
-    /** 「全部关闭并恢复」：本 App + 全局沉浸一起关，policy_control 恢复原值（紧急出口）。 */
+    /** 「全部关闭并恢复」：本 App + 全局沉浸一起关，policy_control 恢复原值（紧急出口，不受历史隔离阻断）。 */
     private void onImmersiveRestoreClicked() {
-        DisplayController.exitAllImmersive(this, success -> {
+        DisplayController.emergencyExitAllImmersive(this, success -> {
             boolean appOn = DisplayController.isAppImmersiveEnabled(this);
             String policy = DisplayController.readPolicyControl(this);
             boolean anyImmersive = !DisplayController.stripImmersiveRules(policy).equals(policy);
             if (!success || appOn || anyImmersive) {
-                toastLong("全部关闭未确认：" + DisplayController.describePolicyControl(policy));
+                toastSettingsFailure("全部关闭未确认：" + DisplayController.describePolicyControl(policy));
             } else toast("已全部关闭沉浸并恢复系统栏");
             applyImmersiveFullscreen();
             refreshImmersive();
@@ -364,12 +370,14 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     private void applyAutoRotate(final boolean target) {
         DisplayController.setAutoRotateEnabled(this, target, success -> {
             if (!success) {
-                toast("设置失败（权限不足？）");
+                toastSettingsFailure("设置失败（权限不足？）");
                 refreshRotation();
                 return;
             }
-            final boolean actual = DisplayController.isAutoRotateEnabled(this);
-            if (actual != target) {
+            final Boolean actual = SystemTools.isAutoRotateEnabled(this);
+            if (actual == null) {
+                toastLong("自动旋转状态未知");
+            } else if (actual != target) {
                 toastLong("自动旋转" + (target ? "开启" : "关闭") + "未生效，当前为"
                         + (actual ? "开启" : "关闭") + "（可能被系统策略锁定）");
             } else {
@@ -386,13 +394,15 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     private void applyUserRotation(final int rotation) {
         DisplayController.setUserRotationLocked(this, rotation, success -> {
             if (!success) {
-                toast("设置失败（权限不足？）");
+                toastSettingsFailure("设置失败（权限不足？）");
                 refreshRotation();
                 return;
             }
-            final boolean auto = DisplayController.isAutoRotateEnabled(this);
-            final int actual = DisplayController.readUserRotation(this);
-            if (auto) {
+            final Boolean auto = SystemTools.isAutoRotateEnabled(this);
+            final int actual = SystemTools.readUserRotationForDisplay(this);
+            if (auto == null || actual < 0) {
+                toastLong("旋转方向状态未知");
+            } else if (auto) {
                 toastLong("已写 user_rotation，但自动旋转仍为开启（设置未生效）");
             } else if (actual != rotation) {
                 toastLong("方向写入被系统覆盖：期望 "
@@ -413,7 +423,7 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     private void applyScreenOffTimeout(final int millis) {
         DisplayController.setScreenOffTimeout(this, millis, success -> {
             if (!success) {
-                toast("设置失败（权限不足？）");
+                toastSettingsFailure("设置失败（权限不足？）");
                 refreshTimeout();
                 return;
             }
@@ -465,6 +475,10 @@ public class DisplayActivity extends ImmersiveBaseActivity {
     /** dp 转 px。 */
     private float dp(float value) {
         return value * getResources().getDisplayMetrics().density;
+    }
+
+    private void toastSettingsFailure(String fallback) {
+        toastLong(DisplayController.settingsFailureMessage(this, fallback));
     }
 
     /** 短 Toast。 */

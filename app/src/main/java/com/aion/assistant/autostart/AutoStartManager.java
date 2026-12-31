@@ -214,12 +214,12 @@ public final class AutoStartManager {
         /** 快照里的「原始 setting」；{@link #ORIGINAL_UNKNOWN} = 本 App 还没碰过这个组件 */
         public final int original;
         /** 综合判定当前是否「真的生效」（组件 setting + manifest 默认值 + 应用本身是否被停用） */
-        public final boolean enabled;
+        public final Boolean enabled; // null：无法确认生效状态
         /** manifest 里的 {@code android:enabled} 默认值（DEFAULT 状态时的实际可用性） */
         public final boolean manifestEnabled;
 
         private Entry(ComponentName component, int setting, int original,
-                      boolean enabled, boolean manifestEnabled) {
+                      Boolean enabled, boolean manifestEnabled) {
             this.component = component;
             this.setting = setting;
             this.original = original;
@@ -253,12 +253,12 @@ public final class AutoStartManager {
         /** 是否系统应用（FLAG_SYSTEM / FLAG_UPDATED_SYSTEM_APP） */
         public final boolean systemApp;
         /** 应用本身是否处于启用状态（应用被停用时，组件开着也不会生效） */
-        public final boolean appEnabled;
+        public final Boolean appEnabled; // null：应用状态读取失败
         /** 该包名下的组件列表（已去重） */
         public final List<Entry> entries;
 
         private Group(int kind, String packageName, String label, boolean systemApp,
-                      boolean appEnabled, List<Entry> entries) {
+                      Boolean appEnabled, List<Entry> entries) {
             this.kind = kind;
             this.packageName = packageName;
             this.label = label;
@@ -272,11 +272,22 @@ public final class AutoStartManager {
             return entries.size();
         }
 
+        /** 分组的应用状态也必须读到，才能确认组件的有效状态。 */
+        public int unknownCount() {
+            if (appEnabled == null) return totalCount();
+            int n = 0;
+            for (Entry entry : entries) {
+                if (entry.enabled == null) n++;
+            }
+            return n;
+        }
+
         /** 处于「不生效」状态的组件数 */
         public int disabledCount() {
+            if (appEnabled == null) return 0;
             int n = 0;
             for (int i = 0; i < entries.size(); i++) {
-                if (!entries.get(i).enabled) {
+                if (Boolean.FALSE.equals(entries.get(i).enabled)) {
                     n++;
                 }
             }
@@ -285,18 +296,18 @@ public final class AutoStartManager {
 
         /** 处于「生效」状态的组件数 */
         public int enabledCount() {
-            return totalCount() - disabledCount();
+            return totalCount() - disabledCount() - unknownCount();
         }
 
         /** 是否全部组件都生效（开关显示为「开」） */
         public boolean allEnabled() {
-            return !entries.isEmpty() && disabledCount() == 0;
+            return !entries.isEmpty() && unknownCount() == 0 && disabledCount() == 0;
         }
 
         /** 是否「部分禁用」（既有开着的也有被关掉的） */
         public boolean partialDisabled() {
             int disabled = disabledCount();
-            return disabled > 0 && disabled < entries.size();
+            return disabled > 0 && enabledCount() > 0;
         }
 
         /** 是否被本 App 改动过（有组件的当前 setting 和快照里的原始值不一样） */
@@ -655,7 +666,7 @@ public final class AutoStartManager {
     // 组件状态读取
     // ------------------------------------------------------------------
 
-    /** 读组件当前 setting；组件不存在 / 异常时返回 DEFAULT，不让异常冒到上层。 */
+    /** 读组件当前 setting；组件不存在 / 异常时返回 -2（未知），不让异常冒到上层。 */
     private static int readSetting(PackageManager pm, ComponentName cn) {
         try {
             return pm.getComponentEnabledSetting(cn);
@@ -675,13 +686,32 @@ public final class AutoStartManager {
         final int setting = readSetting(pm, cn);
         final Integer original = snapshot.get(cn.flattenToString());
         final boolean manifestEnabled = ai == null || ai.enabled;
-        final boolean appEnabled = isAppEnabled(pm, cn.getPackageName());
+        final Boolean appEnabled = readAppEnabledForDisplay(pm, cn.getPackageName());
+        final boolean known = appEnabled != null && validSetting(setting)
+                && (setting != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || ai != null);
         // 综合判定：显式 ENABLED 一定生效；DEFAULT 时看 manifest；DISABLED / DISABLED_USER / UNTIL_USED 都不生效。
         // 另外应用本身被停用时，组件开着也不会跑，这里一并算作「不生效」。
         final boolean componentOn = (setting == PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
                 || (setting == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && manifestEnabled);
         return new Entry(cn, setting, original == null ? ORIGINAL_UNKNOWN : original.intValue(),
-                componentOn && appEnabled, manifestEnabled);
+                known ? Boolean.valueOf(componentOn && appEnabled) : null, manifestEnabled);
+    }
+
+    private static boolean validSetting(int setting) {
+        return setting >= PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                && setting <= PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED;
+    }
+
+    /** 仅供展示；不能沿用写入口 isAppEnabled 的异常兜底策略。 */
+    private static Boolean readAppEnabledForDisplay(PackageManager pm, String pkg) {
+        try {
+            int setting = pm.getApplicationEnabledSetting(pkg);
+            if (!validSetting(setting)) return null;
+            return setting == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                    || setting == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** 应用本身是否启用（{@code pm disable-user <pkg>} 会把整个应用停用）。 */
@@ -742,7 +772,7 @@ public final class AutoStartManager {
             } catch (Throwable t) {
                 Log.w(TAG, "读取应用信息失败：" + pkg, t);
             }
-            groups.add(new Group(kind, pkg, label, systemApp, isAppEnabled(pm, pkg), entries));
+            groups.add(new Group(kind, pkg, label, systemApp, readAppEnabledForDisplay(pm, pkg), entries));
         }
         sortGroups(groups);
         return groups;
@@ -987,7 +1017,19 @@ public final class AutoStartManager {
         final String cmd = "pm " + action + " --user 0 '" + component + "'";
         Process process = null;
         try {
-            process = Runtime.getRuntime().exec(new String[]{"sh", "-c", cmd});
+            process = new ProcessBuilder("/system/bin/sh", "-c", cmd)
+                    .redirectErrorStream(true)
+                    .start();
+            try { process.getOutputStream().close(); } catch (Throwable ignored) { }
+            final java.io.InputStream out = process.getInputStream();
+            Thread drain = new Thread(() -> {
+                byte[] buf = new byte[512];
+                try {
+                    while (out.read(buf) != -1) { }
+                } catch (Throwable ignored) { }
+            }, "aion-pm-drain");
+            drain.setDaemon(true);
+            drain.start();
             final long deadline = System.currentTimeMillis() + SHELL_TIMEOUT_MS;
             boolean finished = false;
             while (System.currentTimeMillis() < deadline) {
@@ -1193,14 +1235,36 @@ public final class AutoStartManager {
         return kind == KIND_BOOT ? KEY_SNAPSHOT_BOOT : KEY_SNAPSHOT_LAUNCHER;
     }
 
+    private static java.io.File snapshotFile(Context appContext, int kind) {
+        java.io.File dir = appContext == null ? null : appContext.getFilesDir();
+        if (dir == null) return null;
+        return new java.io.File(dir, kind == KIND_BOOT
+                ? "autostart_snapshot_boot_v1.json"
+                : "autostart_snapshot_launcher_v1.json");
+    }
+
     /**
      * 读某个 kind 的原始状态快照：{ "包名/类名" : 原始 setting }。
-     *
-     * <p>解析失败按空快照处理（不让一段坏 JSON 把整个页面卡死）。</p>
+     * 优先从 AtomicFile 独立 JSON 文件读取；若尚未迁移则自动回读旧 SharedPreferences。
      */
     private static Map<String, Integer> readSnapshot(Context appContext, int kind) {
         final Map<String, Integer> result = new LinkedHashMap<>();
-        final String raw = prefs(appContext).getString(snapshotKey(kind), "");
+        String raw = null;
+        java.io.File file = snapshotFile(appContext, kind);
+        if (file != null) {
+            android.util.AtomicFile af = new android.util.AtomicFile(file);
+            if (af.getBaseFile().exists() || new java.io.File(file.getPath() + ".bak").exists()) {
+                try {
+                    byte[] data = af.readFully();
+                    raw = new String(data, java.nio.charset.StandardCharsets.UTF_8);
+                } catch (Throwable t) {
+                    Log.w(TAG, "AtomicFile 读取快照失败，尝试回读旧存储", t);
+                }
+            }
+        }
+        if (raw == null) {
+            raw = prefs(appContext).getString(snapshotKey(kind), "");
+        }
         if (raw == null || raw.isEmpty()) {
             return result;
         }
@@ -1219,8 +1283,8 @@ public final class AutoStartManager {
     }
 
     /**
-     * 写回快照。用 commit()（同步落盘）而不是 apply()：快照是「能不能还原」的唯一依据，
-     * 后台线程里同步写几百字节的代价可以忽略，换来的是进程被杀也不会丢。
+     * 写回快照：优先走 AtomicFile 原子落盘（临时文件 + fsync + rename），断电不半写损坏；
+     * 写成功后同步清理旧 SharedPreferences 冗余键；filesDir 不可用时退回 SharedPreferences.commit()。
      */
     private static boolean writeSnapshot(Context appContext, int kind, Map<String, Integer> snapshot) {
         final JSONObject json = new JSONObject();
@@ -1234,6 +1298,28 @@ public final class AutoStartManager {
             Log.w(TAG, "快照序列化失败", t);
             return false;
         }
-        return prefs(appContext).edit().putString(snapshotKey(kind), json.toString()).commit();
+        final String payload = json.toString();
+        java.io.File file = snapshotFile(appContext, kind);
+        if (file != null) {
+            android.util.AtomicFile af = new android.util.AtomicFile(file);
+            java.io.FileOutputStream fos = null;
+            try {
+                fos = af.startWrite();
+                fos.write(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                fos.flush();
+                af.finishWrite(fos);
+                fos = null;
+                try {
+                    prefs(appContext).edit().remove(snapshotKey(kind)).apply();
+                } catch (Throwable ignored) { }
+                return true;
+            } catch (Throwable t) {
+                if (fos != null) {
+                    af.failWrite(fos);
+                }
+                Log.w(TAG, "AtomicFile 写入快照失败，退回 SharedPreferences", t);
+            }
+        }
+        return prefs(appContext).edit().putString(snapshotKey(kind), payload).commit();
     }
 }

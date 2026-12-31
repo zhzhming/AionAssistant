@@ -135,7 +135,7 @@ Gnoix 是手机竖屏、近距观看（15sp 正文）；车机是 1920×1080 @16
 
 ## 6.1 实施状态（2026-12-25 09:45）
 
-- 已按主人选择先做 **概览 + 系统控制** 两页（`dev/source-glass-immersive-20261223` 分支，VPS `/root/aion_wt_1225`），同时全局落地：Gnoix 画布/环境光（`HomeGlassDrawable`）、纯色卡+发丝描边（`swCardBg/swInsetBg`）、渐变图标块（`swTile`）+ soft tint（`swTileSoft`）、分组卡/行/标签/值胶囊/胶囊按钮、胶囊分段（`buildSegmented`）、放大左栏（348dp）与 36sp 页标题、顶部夜间/ADB 状态胶囊。
+- 已按主人选择先做 **概览 + 系统控制** 两页（`dev/source-glass-immersive-20261223` 分支），同时全局落地：Gnoix 画布/环境光（`HomeGlassDrawable`）、纯色卡+发丝描边（`swCardBg/swInsetBg`）、渐变图标块（`swTile`）+ soft tint（`swTileSoft`）、分组卡/行/标签/值胶囊/胶囊按钮、胶囊分段（`buildSegmented`）、放大左栏（348dp）与 36sp 页标题、顶部夜间/ADB 状态胶囊。
 - 构建：`build_release.py --execute --bump-version` → **v0.5.25 (75)**，lint 0 error / 317 warnings，HOST_REGRESSIONS_PASS；APK 3,298,238 B，SHA256 `df30a67083ad3831b55cf705b09e027d5d4df9eda86bb065f77e4c7aba573760`，证书 c8a2e9bc…。
 - 模拟器（Android 8.1 / 1920×1024）已验证：概览/系统控制浅色+深色、沉浸展开面板、状态迷你卡 tint、点击状态卡进壁纸页；其余 5 页沿用新材质/新分段（布局未重排）。
 - 未装车、未合 main、未打 tag。

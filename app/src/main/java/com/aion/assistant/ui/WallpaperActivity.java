@@ -137,17 +137,11 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
                     return;
                 }
                 if (checked) {
-                    // 按需求：开启前提示可见范围
-                    new android.app.AlertDialog.Builder(WallpaperActivity.this)
-                            .setTitle("启用车机壁纸")
-                            .setMessage("仅在桌面『车模模式』下可见；地图模式会被地图盖住。")
-                            .setPositiveButton("继续", (d, w) -> doEnable())
-                            .setNegativeButton("取消", (d, w) -> {
-                                updatingUi = true;
-                                swEnabled.setChecked(false);
-                                updatingUi = false;
-                            })
-                            .show();
+                    // 保持开关为已读回状态；取消、返回或点外部均不写入偏好。
+                    updatingUi = true;
+                    swEnabled.setChecked(WallpaperPrefs.isEnabled(WallpaperActivity.this));
+                    updatingUi = false;
+                    confirmTakeover(WallpaperActivity.this, WallpaperActivity.this::doEnable);
                 } else {
                     doDisable();
                 }
@@ -204,17 +198,27 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
         WallpaperPrefs.setCrop(this, draftFx, draftFy, draftZoom);
     }
 
+    static void confirmTakeover(android.app.Activity owner, Runnable onConfirm) {
+        new android.app.AlertDialog.Builder(owner)
+                .setTitle("启用车机壁纸")
+                .setMessage("仅在桌面「车模模式」显示。关闭接管后会尝试恢复先前的动态壁纸；"
+                        + "若原来是静态壁纸，只能恢复系统默认，不能找回原图。不想替换当前壁纸，请取消。")
+                .setPositiveButton("启用", (dialog, which) -> onConfirm.run())
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void doEnable() {
         WallpaperPrefs.setEnabled(this, true);
         boolean ok = WallpaperController.attachSelf(this);
-        toast(ok ? "已接管壁纸（桌面车模模式可见）" : "接管失败：系统拒绝设置壁纸组件");
+        if (!ok) WallpaperPrefs.setEnabled(this, false);
+        toast(ok ? "已提交车机壁纸接管请求" : "接管失败，自动接管仍关闭");
         refreshAll();
     }
 
     private void doDisable() {
-        WallpaperPrefs.setEnabled(this, false);
         boolean ok = WallpaperController.restoreOriginal(this);
-        toast(ok ? "已关闭，原壁纸已还原" : "还原失败，请检查系统壁纸设置");
+        toast(ok ? "已关闭自动接管，已提交壁纸恢复请求" : "还原失败，请检查系统壁纸设置");
         refreshAll();
     }
 
@@ -251,8 +255,8 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
         updatingUi = false;
 
         tvState.setText("当前：" + (enabled
-                ? (WallpaperController.isOurWallpaper(this) ? "已接管（壁纸服务运行中）" : "已开启，等待系统 bind")
-                : "未启用（原壁纸保留）"));
+                ? (WallpaperController.isOurWallpaper(this) ? "已生效" : "已开启，等待系统应用壁纸")
+                : "自动接管已关闭"));
         tvState.setTextColor(getResources().getColor(enabled
                 ? R.color.ios_green : R.color.ios_subtext));
 
@@ -283,7 +287,7 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
         float fx = draftFx;
         float fy = draftFy;
         float zoom = draftZoom;
-        tvCropValues.setText(String.format(Locale.US, "fx=%.2f fy=%.2f zoom=%.2f×", fx, fy, zoom));
+        tvCropValues.setText(String.format(Locale.US, "水平 %.2f　垂直 %.2f　缩放 %.2f×", fx, fy, zoom));
         applyPreviewMatrix();
     }
 

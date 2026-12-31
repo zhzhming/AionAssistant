@@ -3,6 +3,11 @@ package com.aion.assistant.ui;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSession;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,6 +27,13 @@ import com.aion.assistant.media.MediaInfo;
 import com.aion.assistant.media.MediaMonitor;
 import com.aion.assistant.media.MediaMonitorService;
 
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 /**
  * 「媒体监听」界面 —— 看一眼车机现在在放什么歌。
  *
@@ -37,7 +49,7 @@ import com.aion.assistant.media.MediaMonitorService;
  * <p>业务逻辑全在 {@link MediaMonitor} 里，本类只负责「读 → 显示 → 响应点击」。
  * 读 MediaSession 要跨进程访问系统服务，所以放在后台线程做，读完 post 回主线程更新界面。</p>
  *
- * <p>注意：本界面不做轮询（车机上省电），只在进入页面 / 从系统设置返回（onResume）和点「刷新」时读一次。</p>
+ * <p>注意：本界面不做轮询（车机上省电），仅在前台监听会话变化，进入及手动刷新仍可主动读取。</p>
  */
 public class MediaActivity extends ImmersiveBaseActivity {
 
@@ -77,6 +89,100 @@ public class MediaActivity extends ImmersiveBaseActivity {
     private int mRequestSeq = NO_REQUEST;
     /** 正在等待回调的请求序号；{@link #NO_REQUEST} 表示当前没有在途请求 */
     private int mPendingSeq = NO_REQUEST;
+    private boolean mResumed;
+    private boolean mRefreshAgain;
+    private SessionObserver mObserver;
+
+    /** MediaController membership is reconciled with the worker's single enumeration. */
+    private final class SessionObserver {
+        private final MediaSessionManager manager;
+        private final MediaSessionManager.OnActiveSessionsChangedListener active = sessions -> changed();
+        private final Map<MediaSession.Token, MediaController> controllers = new HashMap<>();
+        private boolean listening;
+        private boolean closed;
+        private final MediaController.Callback callback = new MediaController.Callback() {
+            @Override public void onMetadataChanged(MediaMetadata metadata) { changed(); }
+            @Override public void onPlaybackStateChanged(PlaybackState state) { changed(); }
+            @Override public void onSessionDestroyed() { changed(); }
+        };
+
+        SessionObserver(MediaSessionManager manager) { this.manager = manager; }
+
+        void start() {
+            if (manager == null) return;
+            try {
+                manager.addOnActiveSessionsChangedListener(active,
+                        MediaMonitorService.getListenerComponent(MediaActivity.this), mHandler);
+                listening = true;
+            } catch (RuntimeException componentDenied) {
+                try {
+                    manager.addOnActiveSessionsChangedListener(active, null, mHandler);
+                    listening = true;
+                } catch (RuntimeException denied) {
+                    Log.w(TAG, "监听活动媒体会话失败，保留手动读取", denied);
+                }
+            }
+        }
+
+        private void changed() {
+            if (mObserver != this || !mResumed || isFinishing() || isDestroyed()) return;
+            if (mPendingSeq == NO_REQUEST) refresh();
+            else mRefreshAgain = true;
+        }
+
+        synchronized void reconcile(List<MediaController> sessions) {
+            if (closed) return;
+            Set<MediaSession.Token> current = new HashSet<>();
+            if (sessions != null) for (MediaController controller : sessions) {
+                if (controller == null) continue;
+                try {
+                    MediaSession.Token token = controller.getSessionToken();
+                    if (current.add(token) && !controllers.containsKey(token)) {
+                        controller.registerCallback(callback, mHandler);
+                        controllers.put(token, controller);
+                    }
+                } catch (RuntimeException error) {
+                    Log.w(TAG, "监听单个媒体会话失败", error);
+                }
+            }
+            Iterator<Map.Entry<MediaSession.Token, MediaController>> it = controllers.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<MediaSession.Token, MediaController> entry = it.next();
+                if (!current.contains(entry.getKey())) {
+                    unregister(entry.getValue());
+                    it.remove();
+                }
+            }
+        }
+
+        private void unregister(MediaController controller) {
+            try {
+                controller.unregisterCallback(callback);
+            } catch (RuntimeException error) {
+                Log.w(TAG, "移除媒体会话监听失败", error);
+            }
+        }
+
+        synchronized void close() {
+            closed = true;
+            if (listening) {
+                try {
+                    manager.removeOnActiveSessionsChangedListener(active);
+                } catch (RuntimeException error) {
+                    Log.w(TAG, "移除活动媒体会话监听失败", error);
+                }
+                listening = false;
+            }
+            for (MediaController controller : controllers.values()) unregister(controller);
+            controllers.clear();
+        }
+    }
+
+    private void stopObserving() {
+        SessionObserver old = mObserver;
+        mObserver = null;
+        if (old != null) old.close();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -91,6 +197,7 @@ public class MediaActivity extends ImmersiveBaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        mResumed = true;
         // 上一轮读取如果在页面切走时被打断（回调被 removeCallbacks 清掉 / 被 isFinishing 拦掉），
         // 这里无条件复位「读取中」状态，保证按钮永远是可点的「刷新」，不会卡死
         resetRefreshState();
@@ -99,7 +206,20 @@ public class MediaActivity extends ImmersiveBaseActivity {
     }
 
     @Override
+    protected void onPause() {
+        mResumed = false;
+        stopObserving();
+        // Binder 已在途时不能强制中止，但旧结果不得再回写视图。
+        mPendingSeq = NO_REQUEST;
+        mHandler.removeCallbacksAndMessages(null);
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        mResumed = false;
+        stopObserving();
+        mPendingSeq = NO_REQUEST;
         // 清掉还没执行完的回调，避免界面销毁后还去碰 View
         mHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -167,11 +287,13 @@ public class MediaActivity extends ImmersiveBaseActivity {
     }
 
     private void refresh() {
+        if (!mResumed || isFinishing() || isDestroyed()) return;
         final boolean granted = hasMediaAccess();
         updatePermissionView(granted);
 
         if (!granted) {
             // 没授权：不用起线程，直接显示引导文案（顺手作废在途请求 + 复位按钮）
+            stopObserving();
             resetRefreshState();
             showEmpty("未获得通知使用权\n\n"
                     + "点下方「去授权通知使用权」，在系统列表里找到「Aion Assistant」并打开开关，"
@@ -189,6 +311,18 @@ public class MediaActivity extends ImmersiveBaseActivity {
             MediaMonitorService.requestRebind(this);
         }
 
+        if (mObserver == null) {
+            MediaSessionManager manager = null;
+            try {
+                manager = (MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
+            } catch (RuntimeException error) {
+                Log.w(TAG, "无法取得媒体会话管理器", error);
+            }
+            mObserver = new SessionObserver(manager);
+            mObserver.start();
+        }
+        final SessionObserver observer = mObserver;
+
         // 领序号 + 进入「读取中」状态
         final int seq = ++mRequestSeq;
         mPendingSeq = seq;
@@ -199,7 +333,10 @@ public class MediaActivity extends ImmersiveBaseActivity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final MediaMonitor.PlaybackResult result = MediaMonitor.readNowPlaying(appContext);
+                final List<MediaController> sessions = MediaMonitor.getActiveSessions(appContext);
+                // 先订阅，再读元数据；会话不变时不重复注册。
+                observer.reconcile(sessions);
+                final MediaMonitor.PlaybackResult result = MediaMonitor.readSessions(sessions);
                 mHandler.post(new Runnable() {
                     @Override
                     public void run() {
@@ -220,6 +357,11 @@ public class MediaActivity extends ImmersiveBaseActivity {
                             return;
                         }
                         updatePermissionView(true);
+                        if (mRefreshAgain) {
+                            mRefreshAgain = false;
+                            refresh();
+                            return;
+                        }
                         showResult(result);
                     }
                 });
@@ -244,6 +386,7 @@ public class MediaActivity extends ImmersiveBaseActivity {
      * <p>在 {@link #onResume()} 开头和「未授权」分支里调用，保证按钮不会因为回调被丢掉而卡死。</p>
      */
     private void resetRefreshState() {
+        mRefreshAgain = false;
         mPendingSeq = NO_REQUEST;
         setRefreshBusy(false);
     }
@@ -262,23 +405,35 @@ public class MediaActivity extends ImmersiveBaseActivity {
             case MediaMonitor.PlaybackResult.STATE_NO_SESSION:
                 // 读到了（有权限），但确实没有任何 App 在提供媒体会话
                 showEmpty("暂无播放\n\n"
-                        + "当前没有任何 App 提供媒体会话。\n"
-                        + "打开音乐 App 播放一首歌，再回来点「刷新」。");
+                        + "尚未收到播放信息。\n"
+                        + "请先播放音乐，再点「刷新」。");
                 break;
 
             case MediaMonitor.PlaybackResult.STATE_NO_METADATA:
                 // 有会话，但对方没填歌曲信息（常见于非播放器的会话）
-                showEmpty("读到 " + result.getSessionCount() + " 个媒体会话，但都拿不到歌曲信息\n\n"
-                        + "这些会话没有提供 MediaMetadata（歌曲名 / 歌手 / 专辑）。\n"
-                        + "可能是该 App 没做适配，或者它只是占了个会话、并不真的在放歌。");
+                StringBuilder message = new StringBuilder();
+                message.append("检测到 ").append(result.getSessionCount())
+                        .append(" 个媒体会话，系统未返回歌名、歌手或专辑");
+                if (!result.getSources().isEmpty()) {
+                    message.append("\n\n来源：");
+                    for (int i = 0; i < result.getSources().size(); i++) {
+                        if (i > 0) {
+                            message.append("；");
+                        }
+                        message.append(result.getSources().get(i));
+                    }
+                }
+                message.append("\n\n以上是各媒体会话自报的来源与会话状态，可能与车机实际出声不一致；"
+                        + "CarPlay、蓝牙等外部音源通常不提供曲目信息，请以车载播放器显示为准。");
+                showEmpty(message.toString());
                 break;
 
             case MediaMonitor.PlaybackResult.STATE_UNAVAILABLE:
             default:
                 // 无权限 / 被系统拒绝 / 读取异常 —— 和「没有会话」是两码事，文案分开
-                showEmpty("读取失败：系统拒绝了 MediaSession 读取\n\n"
-                        + "明明已授权却还是读不到时，多半是通知使用权还没生效：\n"
-                        + "点下方「去授权通知使用权」确认开关是打开的，返回本页重试。");
+                showEmpty("系统拒绝读取播放信息。\n"
+                        + "通知使用权可能尚未生效。"
+                        + "请确认已开启「通知使用权」，返回本页重试。");
                 break;
         }
     }

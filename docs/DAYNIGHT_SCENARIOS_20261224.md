@@ -1,10 +1,10 @@
 # 昼夜监控全场景矩阵 + 缺口修复（2026-12-24，任务 B）
 
-工程：`/root/aion_morning_20261223`（v0.5.20 / versionCode 70，本次**未改**版本号）
+工程：仓库根目录（历史基线 v0.5.20 / versionCode 70）
 范围：只改 `daynight/DayNightController.java`、`daynight/LampObserverService.java`、`daynight/LampBootReceiver.java`、`AndroidManifest.xml`（LampBootReceiver 的 intent-filter 两行）。
 广播格式**未变**：`action=AUTONAVI_STANDARD_BROADCAST_RECV`、`setPackage("com.autonavi.amapauto")`、`KEY_TYPE=10048`、`EXTRA_DAY_NIGHT_MODE=1|2`、`flags=32(FLAG_INCLUDE_STOPPED_PACKAGES)`；仍然从不发 0。
 
-> 行号约定：矩阵里「当前代码实际行为」引的是**改动前**的行号（原件备份在 VPS `/root/taskb_backup_20261224/`，同 v0.5.20 工作区版本）；「修法」引的是**改动后**的行号。
+> 行号约定：矩阵里「当前代码实际行为」引的是**改动前**的行号（以 git 历史提交为准）；「修法」引的是**改动后**的行号。
 
 ---
 
@@ -135,8 +135,8 @@
 ## 4. 验证（VPS 实跑）
 
 ```
-$ cd /root/aion_morning_20261223
-$ JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64 ./gradlew :app:assembleRelease :app:lintRelease --offline
+$ cd <repo-root>
+$ ./gradlew :app:assembleRelease :app:lintRelease --offline
 BUILD SUCCESSFUL in 1m            （首次：编译 + 打包 + lint 分析；复跑 2s 全 UP-TO-DATE）
 > Task :app:lintRelease
 $ tail -1 app/build/reports/lint-results-release.txt
@@ -177,4 +177,4 @@ HOST_REGRESSIONS_PASS (not Android UID/system/car acceptance)
 - 没写任何厂商属性读取（`persist.sv.brightness.day/night` 无实车证据，见 §1.3）。
 - 没加「按时间强行翻昼夜」的逻辑（只在双源都失效时兜底）。
 
-**回滚方式**：`cp -a /root/taskb_backup_20261224/daynight/*.java app/src/main/java/com/aion/assistant/daynight/ && cp -a /root/taskb_backup_20261224/AndroidManifest.xml app/src/main/AndroidManifest.xml`。
+**回滚方式**：通过 `git checkout <commit> -- app/src/main/java/com/aion/assistant/daynight/ app/src/main/AndroidManifest.xml` 回滚。

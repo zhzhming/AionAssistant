@@ -217,20 +217,20 @@ public final class DisplayController {
         return backup == null ? "" : backup;
     }
 
-    /** 把 policy_control 当前值备份进 SharedPreferences（空串也会被记录下来）。 */
-    private static void savePolicyBackup(Context context, String value) {
-        prefs(context).edit()
+    /** 把 policy_control 当前值同步落盘备份进 SharedPreferences（防紧随其后断电丢失原车策略备份）。 */
+    private static boolean savePolicyBackup(Context context, String value) {
+        return prefs(context).edit()
                 .putString(PREF_POLICY_BACKUP, value == null ? "" : value)
                 .putBoolean(PREF_POLICY_BACKUP_VALID, true)
-                .apply();
+                .commit();
     }
 
-    /** 清掉备份（本模块目前不使用，预留给「清空备份」类需求）。 */
-    public static void clearPolicyBackup(Context context) {
-        prefs(context).edit()
+    /** 清掉备份（同步落盘）。 */
+    public static boolean clearPolicyBackup(Context context) {
+        return prefs(context).edit()
                 .remove(PREF_POLICY_BACKUP)
                 .putBoolean(PREF_POLICY_BACKUP_VALID, false)
-                .apply();
+                .commit();
     }
 
     /**
@@ -1097,14 +1097,116 @@ public final class DisplayController {
 
     // Written BEFORE a fallback is allowed to start. A crash or unconfirmed cleanup
     // keeps the durable latch set, so recreating the Activity/process cannot permit B.
-    // No automatic reset: recovery requires verifying outstanding writers externally.
     private static final String PREF_SHELL_PENDING = "settings_shell_pending_v1";
+    private static final String PREF_SHELL_PENDING_BOOT = "settings_shell_pending_boot_v1";
     private static volatile boolean sSettingsQuarantined;
+
+    private static String readKernelBootId() {
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.FileReader("/proc/sys/kernel/random/boot_id"))) {
+            String value = reader.readLine();
+            if (value != null && value.matches("[0-9a-fA-F-]{36}")) return value;
+        } catch (Exception unavailable) { }
+        return "";
+    }
+
+    /** Clear stale persisted shell-pending latch when no active uncleaned shell group remains. */
+    public static boolean resetSettingsQuarantine(Context context) {
+        if (context == null || BootTaskExecutor.isShellQuarantined()) return false;
+        try {
+            if (!prefs(context).edit()
+                    .putBoolean(PREF_SHELL_PENDING, false)
+                    .remove(PREF_SHELL_PENDING_BOOT)
+                    .commit()) {
+                return false;
+            }
+            sSettingsQuarantined = false;
+            return true;
+        } catch (Exception failure) {
+            return false;
+        }
+    }
+
+    /**
+     * 用户显式触发的紧急逃生出口（悬浮球「关闭全局沉浸」/ 显示页「全部关闭并恢复」）：
+     * 绝不因历史 shell 隔离锁死小白车主的原车底栏恢复；若无活跃未清 shell 组则顺带自动复位锁，
+     * 并优先使用无子进程副作用的 Java Settings.Global 直写移除全部沉浸规则。
+     */
+    public static void emergencyExitAllImmersive(Context context, ResultCallback callback) {
+        if (context == null) { notifyResult(callback, false); return; }
+        final Context app = context.getApplicationContext();
+        shellExecutor().execute(() -> {
+            try {
+                setAppImmersiveEnabled(app, false);
+                prefs(app).edit().putBoolean(PREF_GLOBAL_IMMERSIVE_ENABLED, false).apply();
+            } catch (Exception ignored) { }
+            if (!BootTaskExecutor.isShellQuarantined()) {
+                resetSettingsQuarantine(app);
+            }
+            final String current;
+            try {
+                current = Settings.Global.getString(app.getContentResolver(), KEY_POLICY_CONTROL);
+            } catch (Exception unknown) {
+                notifyResult(callback, false);
+                return;
+            }
+            String target = stripImmersiveRules(current);
+            if (!sSettingsQuarantined && !BootTaskExecutor.isShellQuarantined()) {
+                putGlobalStringOrdered(app, KEY_POLICY_CONTROL, target, callback);
+                return;
+            }
+            // Even if shell fallback is quarantined, still attempt safe Java direct API rescue!
+            boolean ok = false;
+            try {
+                if (Settings.Global.putString(app.getContentResolver(), KEY_POLICY_CONTROL, target)) {
+                    String after = Settings.Global.getString(app.getContentResolver(), KEY_POLICY_CONTROL);
+                    String normTarget = target == null ? "" : target;
+                    String normAfter = after == null ? "" : after;
+                    ok = normTarget.equals(normAfter);
+                }
+            } catch (Exception directFailed) {
+                ok = false;
+            }
+            notifyResult(callback, ok);
+        });
+    }
+
+    /** Read-only quarantine diagnosis. Never clears latches or starts a writer. */
+    public static String settingsQuarantineDiagnostic(Context context) {
+        StringBuilder reasons = new StringBuilder();
+        try {
+            // This is the preference view, not proof of disk persistence after a failed commit.
+            if (prefs(context).getBoolean(PREF_SHELL_PENDING, false))
+                reasons.append("\n持久化标记 pending：写入或清理尚未确认；新写入仍被门禁拦截");
+        } catch (Exception unreadable) {
+            reasons.append("\n无法读取 pending 标记，按未知处理");
+        }
+        if (sSettingsQuarantined) reasons.append("\n当前进程已隔离设置写入");
+        if (BootTaskExecutor.isShellQuarantined()) reasons.append("\nShell 进程组清理未确认");
+        return reasons.length() == 0 ? "设置写入：未发现隔离标记" : "设置写入受限：" + reasons;
+    }
+
+    /** 隔离时优先显示实际原因，不再猜测权限不足或建议重试。 */
+    public static String settingsFailureMessage(Context context, String fallback) {
+        String diagnostic = settingsQuarantineDiagnostic(context);
+        return diagnostic.startsWith("设置写入受限：") ? diagnostic.replace('\n', ' ') : fallback;
+    }
 
     private static boolean allowSettingsWrite(Context context) {
         try {
-            if (!sSettingsQuarantined && !BootTaskExecutor.isShellQuarantined()
-                    && !prefs(context).getBoolean(PREF_SHELL_PENDING, false)) return true;
+            if (!sSettingsQuarantined && !BootTaskExecutor.isShellQuarantined()) {
+                android.content.SharedPreferences p = prefs(context);
+                if (!p.getBoolean(PREF_SHELL_PENDING, false)) return true;
+                String savedBoot = p.getString(PREF_SHELL_PENDING_BOOT, "");
+                String currentBoot = readKernelBootId();
+                if (!savedBoot.isEmpty() && !currentBoot.isEmpty() && !savedBoot.equals(currentBoot)) {
+                    if (p.edit().putBoolean(PREF_SHELL_PENDING, false)
+                            .remove(PREF_SHELL_PENDING_BOOT).commit()) {
+                        Log.i(TAG, "跨开机周期自动清除旧次断电遗留的 settings pending 标记");
+                        return true;
+                    }
+                }
+            }
         } catch (Exception unknown) { /* Read failure is not permission to write. */ }
         sSettingsQuarantined = true;
         Log.w(TAG, "设置作业清理 UNKNOWN，禁止后续直写和回退；须先核实残留");
@@ -1115,7 +1217,11 @@ public final class DisplayController {
     private static boolean runShellBlocking(Context context, String command, long timeoutMs) {
         if (Looper.myLooper() == Looper.getMainLooper() || !allowSettingsWrite(context)) return false;
         try {
-            if (!prefs(context).edit().putBoolean(PREF_SHELL_PENDING, true).commit()) {
+            android.content.SharedPreferences.Editor startEd = prefs(context).edit()
+                    .putBoolean(PREF_SHELL_PENDING, true);
+            String bootId = readKernelBootId();
+            if (!bootId.isEmpty()) startEd.putString(PREF_SHELL_PENDING_BOOT, bootId);
+            if (!startEd.commit()) {
                 sSettingsQuarantined = true;
                 return false;
             }
@@ -1124,7 +1230,8 @@ public final class DisplayController {
                 sSettingsQuarantined = true;
                 return false; // Durable pending remains set, including across process death.
             }
-            if (!prefs(context).edit().putBoolean(PREF_SHELL_PENDING, false).commit()) {
+            if (!prefs(context).edit().putBoolean(PREF_SHELL_PENDING, false)
+                    .remove(PREF_SHELL_PENDING_BOOT).commit()) {
                 sSettingsQuarantined = true;
                 return false;
             }

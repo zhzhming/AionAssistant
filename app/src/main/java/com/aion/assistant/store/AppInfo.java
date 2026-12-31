@@ -14,17 +14,24 @@ public class AppInfo {
     private final String version;     // 版本号（仅展示用）
     private final String category;    // 分类，内置数据里可能为空
     private final String description; // 描述，内置数据里可能为空
-    private final String url;         // APK 下载地址（内置 URL，不依赖服务端接口）
+    private final String url;         // APK 下载地址（1.0 要求 HTTPS）
     private final String icon;        // 图标地址，内置数据里可能为空
+    private final String sha256;      // APK 文件 SHA-256 校验值（64 位十六进制）
 
     public AppInfo(String name, String version, String category,
                    String description, String url, String icon) {
+        this(name, version, category, description, url, icon, "");
+    }
+
+    public AppInfo(String name, String version, String category,
+                   String description, String url, String icon, String sha256) {
         this.name = name;
         this.version = version;
         this.category = category;
         this.description = description;
         this.url = url;
         this.icon = icon;
+        this.sha256 = sha256 == null ? "" : sha256.trim();
     }
 
     /**
@@ -42,7 +49,8 @@ public class AppInfo {
                 optString(json, "category"),
                 optString(json, "description"),
                 optString(json, "url"),
-                optString(json, "icon")
+                optString(json, "icon"),
+                optString(json, "sha256")
         );
     }
 
@@ -74,6 +82,10 @@ public class AppInfo {
 
     public String getIcon() {
         return icon;
+    }
+
+    public String getSha256() {
+        return sha256;
     }
 
     /** 便于日志与调试的展示形式。 */

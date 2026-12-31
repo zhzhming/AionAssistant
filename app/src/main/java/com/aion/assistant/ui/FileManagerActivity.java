@@ -45,19 +45,23 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
     private void updateServiceStatus() {
         boolean desired = FileSharePrefs.isEnabled(this);
         String state = FileShareService.getRuntimeState();
-        String label = "RUNNING".equals(state) ? "已监听（端口 " + HTTP_PORT + "）"
+        boolean listening = desired && "RUNNING".equals(state);
+        String label = !desired ? "未启用"
+                : listening ? "已监听（端口 " + HTTP_PORT + "）"
                 : "FAILED".equals(state) ? "启动失败，请关闭后重试"
-                : desired ? "正在启动，尚未确认监听" : "未启动";
+                : "正在启动，尚未确认监听";
         String statusText = "当前：" + label;
         if (!android.text.TextUtils.equals(tvServiceState.getText(), statusText))
             tvServiceState.setText(statusText);
-        char[] pin = FileShareService.getCurrentPin();
-        String pinText = "RUNNING".equals(state) && pin != null ? new String(pin) : "未启动";
+        char[] pin = listening ? FileShareService.getCurrentPin() : null;
+        String pinText = pin != null ? new String(pin) : "不可用";
         if (!android.text.TextUtils.equals(tvPin.getText(), pinText)) tvPin.setText(pinText);
+        rotatePinButton.setEnabled(pin != null);
+        rotatePinButton.setAlpha(pin != null ? 1f : 0.5f);
     }
 
-    /** HTTP 服务端口，与 FileShareServer 保持一致，仅用于展示访问地址。 */
-    private static final int HTTP_PORT = 8088;
+    /** HTTP 服务端口，复用 FileShareService.PORT。 */
+    private static final int HTTP_PORT = FileShareService.PORT;
     /** 日志最多显示的行数。 */
     private static final int MAX_LOG_LINES = 20;
 
@@ -70,6 +74,7 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
     private SwitchCompat swServiceEnabled;
     private TextView tvServiceState;
     private TextView tvPin;
+    private View rotatePinButton;
     private LinearLayout llUrls;
     private SwitchCompat swBrowse;
     private SwitchCompat swDownload;
@@ -146,10 +151,11 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
         swServiceEnabled.setOnCheckedChangeListener(
                 (button, checked) -> onServiceToggle(checked));
 
-        findViewById(R.id.btn_rotate_pin).setOnClickListener(v -> {
-            FileShareService.rotatePin();
+        rotatePinButton = findViewById(R.id.btn_rotate_pin);
+        rotatePinButton.setOnClickListener(v -> {
+            boolean changed = FileShareService.rotatePin();
             refresh();
-            toast("PIN 已更换");
+            toast(changed ? "PIN 已更换" : "服务尚未启动，无法更换 PIN");
         });
 
         bindPermission(swBrowse, PERM_BROWSE);
@@ -246,6 +252,28 @@ public class FileManagerActivity extends ImmersiveBaseActivity {
             return;
         }
         if (checked) {
+            if (!FileSharePrefs.isLanNoticeAcked(this)) {
+                immersiveBuilder()
+                        .setTitle("局域网传输安全提示")
+                        .setMessage("本地文件管理采用明文 HTTP 协议（需 6 位随机 PIN 访问），仅建议在个人手机热点或可信车内局域网下使用。\n\n切勿在公共 Wi-Fi 下长期开启；用完请及时关闭。")
+                        .setNegativeButton("取消", (d, w) -> {
+                            setCheckedQuietly(swServiceEnabled, false);
+                            updateServiceStatus();
+                        })
+                        .setPositiveButton("我知道了，开启", (d, w) -> {
+                            FileSharePrefs.setLanNoticeAcked(this);
+                            FileSharePrefs.setEnabled(this, true);
+                            FileShareService.start(this);
+                            refresh();
+                            toast("启动请求已发送，请以监听状态为准");
+                        })
+                        .setOnCancelListener(d -> {
+                            setCheckedQuietly(swServiceEnabled, false);
+                            updateServiceStatus();
+                        })
+                        .show();
+                return;
+            }
             FileSharePrefs.setEnabled(this, true);
             FileShareService.start(this);
             refresh();

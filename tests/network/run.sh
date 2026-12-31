@@ -2,7 +2,8 @@
 # Test-only: production source is read, never copied over or edited.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SOURCE=${1:-/root/aion_morning_20261223}
+REPO_ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
+SOURCE=${1:-$REPO_ROOT}
 MODE=${2:-strict}
 ROUNDS=${3:-64}
 case "$SOURCE" in *.java) SERVER=$SOURCE;; *) SERVER=$SOURCE/app/src/main/java/com/aion/assistant/fileshare/FileShareServer.java;; esac

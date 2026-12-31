@@ -74,6 +74,7 @@ public class AionWallpaperService extends WallpaperService {
         private long lastToken = -1L;
         private boolean nightMode;
         private boolean destroyed, prepared;
+        private boolean nightObserverRegistered;
         private final LatestImageLoader imageLoader = new LatestImageLoader();
         private final LatestImageLoader.Callback imageCallback = loaded -> {
             if (destroyed || !surfaceReady || activeVideo) {
@@ -99,6 +100,7 @@ public class AionWallpaperService extends WallpaperService {
 
             @Override
             public void onChange(boolean selfChange, Uri uri) {
+                if (destroyed || !WallpaperPrefs.isEnabled(AionWallpaperService.this)) return;
                 boolean now = isNight(AionWallpaperService.this);
                 if (now != nightMode) {
                     nightMode = now;
@@ -127,8 +129,12 @@ public class AionWallpaperService extends WallpaperService {
             WallpaperPrefs.registerListener(AionWallpaperService.this, this);
             ContentResolver cr = getContentResolver();
             if (cr != null) {
-                cr.registerContentObserver(
-                        Settings.Secure.getUriFor("ui_night_mode"), false, nightObserver);
+                try {
+                    cr.registerContentObserver(Settings.Secure.getUriFor("ui_night_mode"), false, nightObserver);
+                    nightObserverRegistered = true;
+                } catch (RuntimeException failure) {
+                    Log.w(TAG, "wallpaper night observer unavailable", failure);
+                }
             }
             Log.i(TAG, "Engine onCreate, night=" + nightMode);
         }
@@ -142,8 +148,10 @@ public class AionWallpaperService extends WallpaperService {
             engines.remove(this);
             WallpaperPrefs.unregisterListener(AionWallpaperService.this, this);
             ContentResolver cr = getContentResolver();
-            if (cr != null) {
-                cr.unregisterContentObserver(nightObserver);
+            if (cr != null && nightObserverRegistered) {
+                try { cr.unregisterContentObserver(nightObserver); }
+                catch (RuntimeException failure) { Log.w(TAG, "wallpaper night observer cleanup failed", failure); }
+                nightObserverRegistered = false;
             }
             releaseMedia();
             closeRenderer();
@@ -228,6 +236,15 @@ public class AionWallpaperService extends WallpaperService {
         @Override
         public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
             if (destroyed) return;
+            if ((key == null || WallpaperPrefs.KEY_ENABLED.equals(key))
+                    && !WallpaperPrefs.isEnabled(AionWallpaperService.this)) {
+                // 组件恢复被 ROM 拒绝时，旧 Engine 仍可能存活，不能继续持有解码/渲染资源。
+                handler.removeCallbacks(redrawTask);
+                forceSourceRefresh = false;
+                releaseMedia();
+                closeRenderer();
+                return;
+            }
             boolean source = key == null || WallpaperPrefs.KEY_ENGINE_REFRESH_TOKEN.equals(key)
                     || WallpaperPrefs.KEY_DAY_PATH.equals(key) || WallpaperPrefs.KEY_NIGHT_PATH.equals(key)
                     || WallpaperPrefs.KEY_DAY_IS_VIDEO.equals(key) || WallpaperPrefs.KEY_NIGHT_IS_VIDEO.equals(key);
@@ -241,7 +258,8 @@ public class AionWallpaperService extends WallpaperService {
 
         /** 渲染入口：根据昼夜 + prefs 选择图源，静态走 Canvas，视频走 MediaPlayer。 */
         void redraw() {
-            if (destroyed || !surfaceReady || surfaceWidth <= 0 || surfaceHeight <= 0) {
+            if (destroyed || !surfaceReady || surfaceWidth <= 0 || surfaceHeight <= 0
+                    || !WallpaperPrefs.isEnabled(AionWallpaperService.this)) {
                 return;
             }
             final String path = nightMode

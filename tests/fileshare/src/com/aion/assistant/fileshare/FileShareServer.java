@@ -5,6 +5,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 
 public class FileShareServer {
+ public interface PinProvider { String getPinSnapshot(); }
  public interface PermissionProvider { boolean browse(); boolean download(); boolean upload(); boolean delete(); boolean rename(); }
  public interface LogSink { void log(String s); }
  public interface TransferCallback { void onTransferStart(); void onTransferEnd(); }
@@ -21,12 +22,16 @@ public class FileShareServer {
  public static final Queue<Plan> plans = new ConcurrentLinkedQueue<>();
  public static final List<FileShareServer> created = new CopyOnWriteArrayList<>();
  public final char[] pin;
+ public final PinProvider pinProvider;
  public final Plan plan;
  public final AtomicInteger stopCalls = new AtomicInteger();
  public volatile boolean running;
  public final TransferCallback cb;
- public FileShareServer(File f,char[] p,PermissionProvider a,LogSink l,TransferCallback c) {
-  plan=plans.remove(); pin=p; cb=c; plan.instance=this; created.add(this);
+ public static FileShareServer withPinProvider(File f,PinProvider provider,PermissionProvider a,LogSink l,TransferCallback c) {
+  Plan plan=plans.remove(); FileShareServer server=new FileShareServer(plan,f,provider,c); return server;
+ }
+ private FileShareServer(Plan p,File f,PinProvider provider,TransferCallback c) {
+  plan=p; pinProvider=provider; pin=provider.getPinSnapshot().toCharArray(); cb=c; plan.instance=this; created.add(this);
   plan.ctorEntered.countDown(); await(plan.ctorRelease);
   if(plan.ctorThrows) throw new IllegalArgumentException("injected constructor runtime");
  }

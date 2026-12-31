@@ -20,17 +20,23 @@ classes=build/'classes';classes.mkdir()
 files=list(src.rglob('*.java'))+list((HERE/'tests').rglob('*.java'))
 r=subprocess.run(['javac','-J-XX:TieredStopAtLevel=1','-encoding','UTF-8','-d',str(classes)]+list(map(str,files)),capture_output=True,text=True);(out/'compile.log').write_text(r.stdout+r.stderr)
 if r.returncode:print(r.stdout+r.stderr);sys.exit(r.returncode)
-cases=['concurrency','cross-kind','cancel-before','cancel-during','cancel-final','cancel-after','restore','inflight','restore-failure','commit-1-false','commit-1-throw','commit-2-false','commit-2-throw','commit-3-false','commit-3-throw','worker-throw','callback-throw','bounded','receiver-normal','receiver-concurrent','receiver-busy','receiver-manager-false','receiver-manager-throw','receiver-store-false','receiver-store-throw','receiver-final-false','receiver-final-throw','receiver-empty','receiver-invalid','batch-normal','batch-interrupt','batch-log','owned-preinterrupt','ui-recreate','ui-capture']
+cases=['concurrency','cross-kind','cancel-before','cancel-during','cancel-final','cancel-after','restore','inflight','restore-failure','diagnostics','commit-1-false','commit-1-throw','commit-2-false','commit-2-throw','commit-3-false','commit-3-throw','worker-throw','callback-throw','bounded','receiver-normal','receiver-concurrent','receiver-busy','receiver-manager-false','receiver-manager-throw','receiver-store-false','receiver-store-throw','receiver-final-false','receiver-final-throw','receiver-empty','receiver-invalid','batch-normal','batch-interrupt','batch-log','owned-preinterrupt','ui-recreate','ui-capture']
 cases+=['loader-setup-failure','thread-failure-manager','thread-failure-dispatcher','crash-1','crash-2','batch-cancel-handshake','receiver-manager-setup-failure','restore-commit-false','restore-commit-throw']
 if a.only:
  requested=set(a.only.split(','));unknown=requested-set(cases)
  if unknown:ap.error('unknown cases: '+','.join(sorted(unknown)))
  cases=[x for x in cases if x in requested]
 if not cases:ap.error('zero test cases selected; refusing a false green')
+java_opts=['-XX:TieredStopAtLevel=1']
+ver_out=subprocess.run(['java','-version'],capture_output=True,text=True)
+ver_txt=ver_out.stdout+ver_out.stderr
+import re as _re
+_m=_re.search(r'version "(\d+)',ver_txt)
+if _m and int(_m.group(1))>=18: java_opts.append('-Djava.security.manager=allow')
 results=[]
 for case in cases:
  try:
-  r=subprocess.run(['java','-XX:TieredStopAtLevel=1','-cp',str(classes),'B2Regression',case],capture_output=True,text=True,timeout=20)
+  r=subprocess.run(['java',*java_opts,'-cp',str(classes),'B2Regression',case],capture_output=True,text=True,timeout=20)
   (out/(case+'.log')).write_text(r.stdout+r.stderr);ok=r.returncode==0 and 'RESULT PASS' in r.stdout
   print(('PASS ' if ok else 'FAIL ')+case,flush=True)
   if not ok:print((r.stdout+r.stderr)[-2500:])

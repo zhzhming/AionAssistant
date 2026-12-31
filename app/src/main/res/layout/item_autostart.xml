@@ -75,7 +75,7 @@
         android:paddingTop="2dp"
         android:paddingEnd="10dp"
         android:paddingBottom="2dp"
-        android:text="用户"
+        android:text="@string/common_user"
         android:textColor="@color/ios_green"
         android:textSize="13sp" />
 

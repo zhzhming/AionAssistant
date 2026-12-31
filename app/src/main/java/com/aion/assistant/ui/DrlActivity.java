@@ -272,8 +272,7 @@ public class DrlActivity extends ImmersiveBaseActivity {
         } else if (state == DrlController.STATE_UNKNOWN) {
             tvDrlDetail.setText("状态未知：车机没有回传（还没连上 / 车型不支持）");
         } else {
-            tvDrlDetail.setText("读回值：getValues(0, 27) → arr[0] = "
-                    + (state == DrlController.STATE_ON ? 1 : 0) + "（1 = 开，其它 = 关）");
+            tvDrlDetail.setText(state == DrlController.STATE_ON ? "车机已确认开启" : "车机已确认关闭");
         }
     }
 

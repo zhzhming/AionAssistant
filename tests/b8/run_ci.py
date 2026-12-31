@@ -27,7 +27,7 @@ def run(name,cmd,env=None):
 classes=O/'classes';classes.mkdir(exist_ok=True)
 ok=run('compile',['javac','-encoding','UTF-8','-d',str(classes)]+[str(f) for f in sorted(src.rglob('*.java'))])
 if ok:
- for case in ['suite','unknown','throw','commit-start','commit-clear','prefs-unknown','boot-quarantine','rebuild-write','rebuild-read','animations','policies']:
+ for case in ['suite','unknown','throw','commit-start','commit-clear','prefs-unknown','diagnostic','boot-quarantine','rebuild-write','rebuild-read','animations','policies']:
   d=O/('state-'+('rebuild' if case.startswith('rebuild-') else case));d.mkdir(exist_ok=True);env=os.environ.copy();env['AION_DISPLAY_STATE']=str(d);env['PATH']=str(runtime_bin)+os.pathsep+env['PATH'];cmd=['java','-cp',str(classes)]+(['AnimationTest'] if case=='animations' else ['PolicyTransactionTest'] if case=='policies' else ['B8Test',case]);ok=run(case,cmd,env) and ok
 summary['total_assertions']=sum(x['assertions'] for x in summary['results']);summary['gate']='PASS_SCOPED_FULL_CLASS_STUB' if ok else 'NOT_PASS';summary['production_after_sha256']={f:hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in manifest};summary['source_changed_during_run']=summary['production_after_sha256']!=manifest
 (O/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary,indent=2));raise SystemExit(0 if ok else 1)

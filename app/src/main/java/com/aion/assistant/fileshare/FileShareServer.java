@@ -45,6 +45,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class FileShareServer {
 
+    /** M2：认证 PIN 由服务实例提供不可变快照；轮换只替换快照，不修改共享数组。 */
+    public interface PinProvider {
+        String getPinSnapshot();
+    }
+
     /** M5：五项开关由外部实现，每请求动态调用，改 pref 后即时生效。 */
     public interface PermissionProvider {
         boolean browse();
@@ -86,7 +91,7 @@ public final class FileShareServer {
 
     private final File rootDir;
     private final String rootCanonical;
-    private final char[] pin;
+    private final PinProvider pinProvider;
     private final PermissionProvider perm;
     private final LogSink log;
     private final TransferCallback transferCb;
@@ -130,12 +135,26 @@ public final class FileShareServer {
         }
     };
 
+    /** 保留旧构造器接口；旧调用方得到一次性的不可变 PIN 快照。 */
     public FileShareServer(File rootDir, char[] pin, PermissionProvider perm, LogSink log, TransferCallback cb) {
+        this(rootDir, immutablePinProvider(pin), perm, log, cb);
+    }
+
+    /** 新服务内部工厂：认证通过实例提供者读取当前不可变快照。 */
+    public static FileShareServer withPinProvider(File rootDir, PinProvider pinProvider,
+                                                   PermissionProvider perm, LogSink log,
+                                                   TransferCallback cb) {
+        return new FileShareServer(rootDir, pinProvider, perm, log, cb);
+    }
+
+    private FileShareServer(File rootDir, PinProvider pinProvider, PermissionProvider perm,
+                            LogSink log, TransferCallback cb) {
         if (rootDir == null) {
             throw new IllegalArgumentException("rootDir is null");
         }
-        if (pin == null || pin.length == 0) {
-            throw new IllegalArgumentException("pin is empty");
+        String initialPin = pinProvider == null ? null : pinProvider.getPinSnapshot();
+        if (initialPin == null || initialPin.isEmpty()) {
+            throw new IllegalArgumentException("pin provider is empty");
         }
         this.rootDir = rootDir;
         try {
@@ -143,9 +162,7 @@ public final class FileShareServer {
         } catch (IOException e) {
             throw new IllegalArgumentException("invalid rootDir", e);
         }
-        // M2：PIN 仅在内存持有，不写文件、不进日志。必须与 Service 的 sPin 共享同一引用：
-        // 「更换 PIN」时 Service 会原地改写该数组内容，服务端要立刻用上新 PIN，故不能 copyOf。
-        this.pin = pin;
+        this.pinProvider = pinProvider;
         this.perm = perm;
         this.log = log == null ? new LogSink() {
             @Override
@@ -153,6 +170,19 @@ public final class FileShareServer {
             }
         } : log;
         this.transferCb = cb == null ? NOOP_CALLBACK : cb;
+    }
+
+    private static PinProvider immutablePinProvider(char[] pin) {
+        if (pin == null || pin.length == 0) {
+            throw new IllegalArgumentException("pin is empty");
+        }
+        final String snapshot = new String(pin);
+        return new PinProvider() {
+            @Override
+            public String getPinSnapshot() {
+                return snapshot;
+            }
+        };
     }
 
     /** 绑定到指定端口；失败抛 IOException，由调用方处理，不自动跳端口。 */
@@ -505,16 +535,18 @@ public final class FileShareServer {
         String user = pair.substring(0, colon);
         String supplied = pair.substring(colon + 1);
         // M2：用户名必须是 aion，PIN 用 MessageDigest.isEqual 常量时间比对。
-        byte[] expected = new String(pin).getBytes(UTF8);
+        String expectedPin = pinProvider.getPinSnapshot();
+        if (expectedPin == null) {
+            return false;
+        }
+        byte[] expected = expectedPin.getBytes(UTF8);
         byte[] actual = supplied.getBytes(UTF8);
         return "aion".equals(user) && MessageDigest.isEqual(expected, actual);
     }
 
-    /** M2：全局失败指数退避 —— 全局失败越多，所有来源统一最短请求间隔越大。 */
+    /** M2：全局失败轻限流 —— 仅限制未鉴权高频试探，上限 1 秒，避免其他设备输错 PIN 锁死车主。 */
     private String globalBackoffDecision(String clientIp) {
         synchronized (authLock) {
-            // 修4：窗口衰减 —— 距最近一次全局失败超过 10 分钟，清零计数与退避表，
-            // 主人自己输错 PIN 后等 10 分钟即可恢复，不再被永久锁死。
             long nowCheck = System.currentTimeMillis();
             if (globalFailures > 0 && lastGlobalFailureAt > 0L
                     && nowCheck - lastGlobalFailureAt > GLOBAL_BACKOFF_DECAY_MS) {
@@ -526,15 +558,13 @@ public final class FileShareServer {
             if (failures < 5) {
                 return null;
             }
-            // 修4：窗口衰减清零后只需重算 now（下方按新 now 计算退避）。
             nowCheck = System.currentTimeMillis();
             Long until = globalRetryAfter.get(clientIp);
             if (until != null && nowCheck < until.longValue()) {
                 return "retry-after";
             }
-            // 指数退避：500ms * 2^(min(failures-5, 10))，上限约 512s。
-            int exponent = Math.min(failures - 5, 10);
-            long backoff = GLOBAL_BACKOFF_BASE_MS << exponent;
+            // 全局轻限流封顶 1000ms（单 IP 连续失败由 ipFailureDecision 封禁 60 秒）。
+            long backoff = Math.min(GLOBAL_BACKOFF_BASE_MS << Math.min(failures - 5, 1), 1000L);
             long next = nowCheck + backoff;
             globalRetryAfter.put(clientIp, Long.valueOf(next));
             // 清理过期表项，防止长期运行内存增长。
@@ -599,12 +629,13 @@ public final class FileShareServer {
         }
     }
 
-    /** M2：成功认证清零该 IP 计数。 */
+    /** M2：成功认证清零该 IP 计数，并解除全局轻限流以免车主受其他 IP 输错影响。 */
     private void clearFailure(String clientIp) {
         synchronized (authLock) {
             failuresByIp.remove(clientIp);
-            globalRetryAfter.remove(clientIp);
-            // 全局退避按失败次数指数增长，不在每次成功时递减，避免互相抵消削弱防护。
+            globalRetryAfter.clear();
+            globalFailures = 0;
+            lastGlobalFailureAt = 0L;
         }
     }
 
@@ -803,7 +834,7 @@ public final class FileShareServer {
         SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
         for (File child : entries) {
             String name = child.getName();
-            String shown = html(name) + (isSymlink(child) && !isInsideRootQuiet(child) ? " (链接)" : "");
+            String shown = html(name) + (isSymlink(child) && isOutsideRootQuiet(child) ? " (链接)" : "");
             String childPath = relativePath(child);
             String encoded = urlEncode(childPath);
             sb.append("<li>");
@@ -1388,7 +1419,7 @@ public final class FileShareServer {
     }
 
     /** 非阻塞观察：只标注 canonical 越界的链接；/sdcard fuse 软链仍在 root 内，不误标。 */
-    private boolean isInsideRootQuiet(File file) {
+    private boolean isOutsideRootQuiet(File file) {
         try {
             return !isInsideRoot(file.getCanonicalPath());
         } catch (Throwable t) {

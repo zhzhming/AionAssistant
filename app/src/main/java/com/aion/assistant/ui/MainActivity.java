@@ -21,6 +21,8 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.KeyEvent;
+import android.view.ViewConfiguration;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.View.MeasureSpec;
@@ -47,6 +49,7 @@ import com.aion.assistant.core.AdbController;
 import com.aion.assistant.daynight.DayNightController;
 import com.aion.assistant.daynight.LampObserverService;
 import com.aion.assistant.display.DisplayController;
+import com.aion.assistant.tools.SystemTools;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -74,6 +77,13 @@ public class MainActivity extends ImmersiveBaseActivity {
     private static final java.util.concurrent.ExecutorService toggleExecutor =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
                 Thread t = new Thread(r, "home-toggle");
+                t.setDaemon(true);
+                return t;
+            });
+    /** 页面统计与进程/应用扫描专用线程池，与开关队列隔离，防止相互排队卡顿（B-01） */
+    private static final java.util.concurrent.ExecutorService statsExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "home-stats");
                 t.setDaemon(true);
                 return t;
             });
@@ -183,7 +193,8 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         // 昼夜自动跟随：后台隐藏服务，无 UI 入口；App 启动时自动拉起（默认开启）
         if (DayNightController.isAutoFollowEnabled(this)) {
-            LampObserverService.start(this);
+            try { LampObserverService.start(this); }
+            catch (RuntimeException failure) { android.util.Log.w("AionAssistant", "day/night startup rejected", failure); }
         }
 
         // 悬浮返回键：按上次开关状态恢复（默认关闭，首次需在「返回键」里手动开）
@@ -197,27 +208,38 @@ public class MainActivity extends ImmersiveBaseActivity {
         ThemeManager.recolor(this, root);
         root.setBackground(new HomeGlassDrawable(palette.night));
         buildSections();
-        refreshAdbStatus();
     }
 
     /**
-     * B-004：首次安装后第一次打开 App 自动把 ADB 打开，Toast「已打开 ADB」（LENGTH_SHORT ≈ 2 秒）；
-     * 只做一次（SharedPreferences 标记），之后由用户自己用「ADB 开关」控制。
+     * 首次安装打开 App 时弹一次可选提示，由用户自主决定是否开启 ADB（不再静默开启）；
+     * 无论确认还是取消，均记录标记，之后统一由「ADB 开关」手动控制。
      */
     private void autoEnableAdbOnFirstRun() {
-        SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        final SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (sp.getBoolean(KEY_FIRST_ADB_DONE, false)) {
             return;
         }
-        AdbController.enableAdb(this);
-        int now = AdbController.readAdbEnabled(this);
-        if (now == 1) {
-            Toast.makeText(this, "已打开 ADB", Toast.LENGTH_SHORT).show();
+        if (AdbController.readAdbEnabled(this) == 1) {
             sp.edit().putBoolean(KEY_FIRST_ADB_DONE, true).apply();
-            refreshAdbStatusLater();
-        } else {
-            Toast.makeText(this, "自动打开 ADB 失败（adb_enabled=" + now + "）", Toast.LENGTH_SHORT).show();
+            return;
         }
+        getWindow().getDecorView().post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            sp.edit().putBoolean(KEY_FIRST_ADB_DONE, true).apply();
+            immersiveBuilder()
+                    .setTitle("是否开启 ADB 调试？")
+                    .setMessage("ADB 调试便于电脑连接车机安装软件或排查问题。\n\n日常用车可保持关闭；需要时随时可在「系统控制 → ADB 调试」中开关。")
+                    .setNegativeButton("暂不开启", null)
+                    .setPositiveButton("立即开启", (d, w) -> {
+                        AdbController.enableAdb(MainActivity.this);
+                        int now = AdbController.readAdbEnabled(MainActivity.this);
+                        Toast.makeText(MainActivity.this,
+                                now == 1 ? "已打开 ADB" : "打开 ADB 失败（开关状态=" + now + "）",
+                                Toast.LENGTH_SHORT).show();
+                        refreshAdbStatusLater();
+                    })
+                    .show();
+        });
     }
 
     @Override
@@ -313,7 +335,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             if (now == (on ? 1 : 0)) {
                 return on ? "✅ ADB 已开启" : "✅ ADB 已关闭";
             }
-            return "❌ 写入未生效（当前 adb_enabled=" + now + "）";
+            return (now == 1 ? "未能关闭 ADB" : "未能开启 ADB");
         }
     };
 
@@ -325,11 +347,12 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         @Override protected String setSync(boolean on) {
             if (on) {
-                BackKeyService.start(getApplicationContext());
+                return BackKeyService.start(getApplicationContext())
+                        ? "已请求启动返回键" : "返回键启动失败，请重试";
             } else {
                 BackKeyService.stop(getApplicationContext());
             }
-            return on ? "返回键已开启（屏幕边缘悬浮按钮）" : "返回键已关闭";
+            return "已请求关闭返回键";
         }
     };
 
@@ -342,12 +365,12 @@ public class MainActivity extends ImmersiveBaseActivity {
         @Override protected String setSync(boolean on) {
             if (on) {
                 com.aion.assistant.wallpaper.WallpaperPrefs.setEnabled(getApplicationContext(), true);
-                boolean ok = com.aion.assistant.wallpaper.WallpaperController.attachSelf(getApplicationContext());
-                return ok ? "已接管壁纸（桌面车模模式可见）" : "接管失败：系统拒绝设置壁纸组件";
+                boolean ok = WallpaperController.attachSelf(getApplicationContext());
+                if (!ok) WallpaperPrefs.setEnabled(getApplicationContext(), false);
+                return ok ? "已提交车机壁纸接管请求" : "接管失败，自动接管仍关闭";
             }
-            com.aion.assistant.wallpaper.WallpaperPrefs.setEnabled(getApplicationContext(), false);
             boolean ok = com.aion.assistant.wallpaper.WallpaperController.restoreOriginal(getApplicationContext());
-            return ok ? "已关闭，原壁纸已还原" : "还原失败，请检查系统壁纸设置";
+            return ok ? "已关闭自动接管，已提交壁纸恢复请求" : "还原失败，请检查系统壁纸设置";
         }
     };
 
@@ -363,13 +386,13 @@ public class MainActivity extends ImmersiveBaseActivity {
             } else {
                 com.aion.assistant.fileshare.FileShareService.stop(getApplicationContext());
             }
-            return on ? "文件管理已开启" : "文件管理已关闭";
+            return on ? "已请求启动文件管理，请查看服务状态" : "已请求停止文件管理";
         }
     };
 
     /**
      * 日行灯：车机服务是异步的，状态有开 / 关 / 无法读取三种。
-     * 未连接时胶囊显示“无法读取”；点击时先 bind 连接，连上后再读回，读到才切换。
+     * 未连接时胶囊显示“无法读取”；点击时先 bind 连接，只读回状态，确认状态后再次点击才切换。
      * 超时沿用 DrlController 自己的 BIND_TIMEOUT_MS（4 秒）和 RPC_TIMEOUT_MS（4 秒）。
      */
     private final Toggle drlToggle = new Toggle() {
@@ -457,12 +480,12 @@ public class MainActivity extends ImmersiveBaseActivity {
             if (on) {
                 com.aion.assistant.display.DisplayController.enableImmersive(getApplicationContext(), success -> {
                     if (success) applyImmersiveFullscreen();
-                    report(callback, success ? null : "开启沉浸未生效（权限不足？）");
+                    report(callback, success ? null : DisplayController.settingsFailureMessage(appCtx(), "开启沉浸未生效（权限不足？）"));
                 });
             } else {
                 com.aion.assistant.display.DisplayController.restorePolicyControl(getApplicationContext(), success -> {
                     if (success) applyImmersiveFullscreen();
-                    report(callback, success ? null : "关闭沉浸未生效（权限不足？）");
+                    report(callback, success ? null : DisplayController.settingsFailureMessage(appCtx(), "关闭沉浸未生效（权限不足？）"));
                 });
             }
         }
@@ -470,9 +493,9 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     private List<Feature> sysFeatures() {
         List<Feature> sys = new ArrayList<>();
-        sys.add(new Feature("⚙", "ADB 开关", "开启或关闭 ADB 调试连接", R.color.ios_blue, R.drawable.ic_adb, this::showAdbDialog,
+        sys.add(new Feature("⚙", "ADB 开关", "仅连接可信设备，用后请关闭", R.color.ios_blue, R.drawable.ic_adb, this::showAdbDialog,
                 MOD_SYSTEM, adbToggle));
-        sys.add(new Feature("⚒", "系统工具", "内存与动画速度", R.color.ios_teal, R.drawable.ic_tools, this::openTools,
+        sys.add(new Feature("⚒", "系统工具", "网络诊断与性能设置", R.color.ios_teal, R.drawable.ic_tools, this::openTools,
                 MOD_SYSTEM, null));
         sys.add(new Feature("♪", "媒体监听", "正在播放的歌名与进度", R.color.ios_orange, R.drawable.ic_media, this::openMedia,
                 MOD_MEDIA, null));
@@ -487,7 +510,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                 MOD_SYSTEM, null, screenOffOptions));
         sys.add(new Feature("▧", "车机壁纸", "更换桌面壁纸与主题背景", R.color.ios_purple, R.drawable.ic_wallpaper, this::openWallpaper,
                 MOD_MEDIA, wallpaperToggle));
-        sys.add(new Feature("☼", "日行灯", "通过车机服务开关日行灯", R.color.ios_orange, R.drawable.ic_drl, this::openDrl,
+        sys.add(new Feature("☼", "日行灯", "仅部分车型支持", R.color.ios_orange, R.drawable.ic_drl, this::openDrl,
                 MOD_SYSTEM, drlToggle));
         sys.add(new Feature("▤", "文件管理", "局域网内网页浏览/传文件（PIN 保护）", R.color.ios_blue, R.drawable.ic_files, this::openFileManager,
                 MOD_QUICK, fileShareToggle));
@@ -498,7 +521,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         List<Feature> apps = new ArrayList<>();
         apps.add(new Feature("▤", "应用管理", "安装、卸载与管理车机应用", R.color.ios_indigo, R.drawable.ic_apps, this::openApps,
                 MOD_APPS, null));
-        apps.add(new Feature("▣", "本地商店", "浏览本地应用包并安装", R.color.ios_green, R.drawable.ic_store, this::openStore,
+        apps.add(new Feature("▣", "本地商店", "浏览并下载安装应用", R.color.ios_green, R.drawable.ic_store, this::openStore,
                 MOD_APPS, null));
         apps.add(new Feature("✔", "权限管理", "管理应用的系统权限", R.color.ios_indigo, R.drawable.ic_perms, this::openPermissions,
                 MOD_SETTINGS, null));
@@ -511,9 +534,9 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     private List<Feature> taskFeatures() {
         List<Feature> tasks = new ArrayList<>();
-        tasks.add(new Feature("↻", "开机任务", "自定义开机自动执行任务", R.color.ios_orange, R.drawable.ic_boottask, this::openBootTask,
+        tasks.add(new Feature("↻", "开机任务", "开机自动执行命令", R.color.ios_orange, R.drawable.ic_boottask, this::openBootTask,
                 MOD_TASKS, null));
-        tasks.add(new Feature(">_", "Shell 终端", "进入系统 Shell 命令终端", R.color.ios_gray, R.drawable.ic_shell, this::openShell,
+        tasks.add(new Feature(">_", "Shell 终端", "执行系统命令", R.color.ios_gray, R.drawable.ic_shell, this::openShell,
                 MOD_TASKS, null));
         return tasks;
     }
@@ -604,11 +627,71 @@ public class MainActivity extends ImmersiveBaseActivity {
         return gd;
     }
 
+    // 仅用于概览和应用的展示统计。主线程更换标记，工作线程不访问 View。
+    private volatile Object statsPage;
+
+    @Override protected void onDestroy() {
+        statsPage = null;
+        clearPageCache();
+        super.onDestroy();
+    }
+
     /** 单一主题（Gnoix 风格）：只构建左导航 + 右侧分组卡片页面。 */
     private void buildSections() {
+        statsPage = new Object();
+        mediaPreviewRefresh = null;
+        mediaPreviewGeneration++;
         LinearLayout container = findViewById(R.id.ll_sections);
-        container.removeAllViews();
-        buildSwiftUI(container);
+        clearPageCache();
+        if (navItems == null) {
+            buildSwiftUI(container);
+        } else if (selectedNav != sidebarFilter) {
+            replaceNavItem(selectedNav);
+            replaceNavItem(sidebarFilter);
+            selectedNav = sidebarFilter;
+        }
+        if (container.getChildCount() > 1) container.removeViewAt(1);
+        buildPage(container);
+    }
+
+    // 侧栏切页缓存：同一 Activity 内保留已构建的模块页，切回时直接复用，只刷新胶囊与动态卡片。
+    // 开关切换、昼夜/壁纸等布局变化仍走 buildSections() 整页重建并丢弃缓存。
+    private final View[] pageCache = new View[SW_MODULE_NAMES.length];
+    private final Runnable[] pageRefreshers = new Runnable[SW_MODULE_NAMES.length];
+    private final android.widget.ScrollView[] pageScrolls = new android.widget.ScrollView[SW_MODULE_NAMES.length];
+    private final TextView[] pageAdbTexts = new TextView[SW_MODULE_NAMES.length];
+    private final View[] pageAdbDots = new View[SW_MODULE_NAMES.length];
+
+    private void clearPageCache() {
+        java.util.Arrays.fill(pageCache, null);
+        java.util.Arrays.fill(pageRefreshers, null);
+        java.util.Arrays.fill(pageScrolls, null);
+        java.util.Arrays.fill(pageAdbTexts, null);
+        java.util.Arrays.fill(pageAdbDots, null);
+    }
+
+    /** 侧栏切页：优先复用已构建页面，避免每次点击整页重建（statsPage 令牌语义与整页重建一致）。 */
+    private void switchModule(int idx) {
+        if (idx < 0 || idx >= SW_MODULE_NAMES.length) return;
+        final boolean same = idx == sidebarFilter;
+        sidebarFilter = idx;
+        statsPage = new Object();
+        mediaPreviewRefresh = null;
+        mediaPreviewGeneration++;
+        LinearLayout container = findViewById(R.id.ll_sections);
+        if (navItems == null) {
+            buildSections();
+            refreshAdbStatus();
+            return;
+        }
+        if (!same) {
+            replaceNavItem(selectedNav);
+            replaceNavItem(sidebarFilter);
+            selectedNav = sidebarFilter;
+        }
+        if (container.getChildCount() > 1) container.removeViewAt(1);
+        buildPage(container);
+        refreshAdbStatus();
     }
 
 
@@ -682,13 +765,13 @@ public class MainActivity extends ImmersiveBaseActivity {
     private static final int[] SW_MODULE_COLORS = {SW_BLUE, SW_ORANGE, SW_GREEN, SW_PURPLE, SW_PINK, SW_TEAL, SW_YELLOW};
     private static final String[] SW_MODULE_NAMES = {"概览", "系统控制", "应用管理", "媒体与壁纸", "快捷操作", "任务与终端", "设置"};
     private static final String[] SW_MODULE_DESCS = {
-            "设备与系统信息，一眼掌握。",
-            "开关类功能直接在这里切换，子选项就地展开。",
-            "安装、卸载与管理车机应用。",
-            "更换桌面壁纸与主题背景。",
-            "局域网内网页浏览 / 传文件（PIN 保护）。",
-            "开机任务与系统 Shell 终端。",
-            "权限、自启与外观。"};
+            "设备与运行状态",
+            "快捷开关与屏幕设置",
+            "安装、卸载与后台清理",
+            "播放信息与昼夜壁纸",
+            "局域网文件共享",
+            "开机任务与命令执行",
+            "外观、权限与自启"};
 
     /** 各功能图标块的颜色（原型逐个指定），找不到时回退到模块色 */
     private static final java.util.Map<String, Integer> SW_FEATURE_COLORS = new java.util.HashMap<>();
@@ -932,6 +1015,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     private static class SwGlyph extends View {
         static final int CAR = 0, HOME = 1, PALETTE = 2;
         private final int kind;
+        private final Path glyphPath = new Path();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float unit;
 
@@ -953,7 +1037,8 @@ public class MainActivity extends ImmersiveBaseActivity {
             canvas.translate((w - 24f * s) / 2f, (h - 24f * s) / 2f);
             canvas.scale(s, s);
             paint.setStrokeWidth(1.8f);
-            Path p = new Path();
+            Path p = glyphPath;
+            p.rewind();
             if (kind == CAR) {
                 p.moveTo(5f, 11f);
                 p.lineTo(6.6f, 6.8f);
@@ -962,7 +1047,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                 p.quadTo(17.0f, 5.5f, 17.4f, 6.8f);
                 p.lineTo(19f, 11f);
                 canvas.drawPath(p, paint);
-                canvas.drawRoundRect(new RectF(3f, 11f, 21f, 17f), 2f, 2f, paint);
+                canvas.drawRoundRect(3f, 11f, 21f, 17f, 2f, 2f, paint);
                 canvas.drawCircle(7f, 17.5f, 1.6f, paint);
                 canvas.drawCircle(17f, 17.5f, 1.6f, paint);
             } else if (kind == HOME) {
@@ -1004,7 +1089,11 @@ public class MainActivity extends ImmersiveBaseActivity {
         private float pos;
         private String label;      // 非空时显示文字（处理中 / 无法读取），不画白钮
         private OnChange listener;
+        private Runnable retryRead;
+        private View.OnKeyListener retryKeysGuard;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF track = new RectF();
+        private final Paint.FontMetrics metrics = new Paint.FontMetrics();
         private final float unit;
         private ValueAnimator animator;
 
@@ -1019,6 +1108,8 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         /** 仅改变外观，不触发回调 */
         void setChecked(boolean c) {
+            if (checked == c && (pos == (c ? 1f : 0f)
+                    || (animator != null && animator.isRunning()))) return;
             checked = c;
             if (animator != null) { animator.cancel(); animator = null; }
             float target = c ? 1f : 0f;
@@ -1035,17 +1126,37 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         boolean isChecked() { return checked; }
 
-        void setLabel(String text) { label = text; invalidate(); }
+        void setLabel(String text) {
+            if (android.text.TextUtils.equals(label, text)) return;
+            label = text;
+            invalidate();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (animator != null) { animator.cancel(); animator = null; }
+            pos = checked ? 1f : 0f;
+            super.onDetachedFromWindow();
+        }
 
         @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             setMeasuredDimension(Math.round(62 * unit), Math.round(36 * unit));
         }
 
+        // 禁用期间 View 跳过 OnKeyListener；也要记住此时送达的确认键按下。
+        @Override public boolean dispatchKeyEvent(KeyEvent event) {
+            if (retryKeysGuard != null && retryKeysGuard.onKey(this, event.getKeyCode(), event)) return true;
+            return super.dispatchKeyEvent(event);
+        }
+
         @Override public boolean performClick() {
+            if (!isEnabled()) return false;
             boolean handled = super.performClick();
+            if (label != null && retryRead != null) {
+                retryRead.run();
+                return true;
+            }
             if (label == null) {
-                checked = !checked;
-                setChecked(checked);
+                setChecked(!checked);
                 if (listener != null) listener.onChanged(checked);
             }
             return handled;
@@ -1055,7 +1166,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             float w = getWidth(), h = getHeight();
             float trackW = Math.min(w, 62 * unit), trackH = Math.min(h, 36 * unit);
             float left = (w - trackW) / 2f, top = (h - trackH) / 2f;
-            RectF track = new RectF(left, top, left + trackW, top + trackH);
+            track.set(left, top, left + trackW, top + trackH);
             if (label != null) {
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(0x61787880);
@@ -1063,8 +1174,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                 paint.setColor(0xFFFFFFFF);
                 paint.setTextSize(trackH * 0.34f);
                 paint.setTextAlign(Paint.Align.CENTER);
-                Paint.FontMetrics fm = paint.getFontMetrics();
-                float baseY = top + trackH / 2f - (fm.ascent + fm.descent) / 2f;
+                paint.getFontMetrics(metrics);
+                float baseY = top + trackH / 2f - (metrics.ascent + metrics.descent) / 2f;
                 canvas.drawText(label, left + trackW / 2f, baseY, paint);
                 paint.setTextAlign(Paint.Align.LEFT);
                 return;
@@ -1124,13 +1235,13 @@ public class MainActivity extends ImmersiveBaseActivity {
             float cy = h / 2f;
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(trackColor);
-            canvas.drawRoundRect(new RectF(pad, cy - trackH / 2f, w - pad, cy + trackH / 2f),
+            canvas.drawRoundRect(pad, cy - trackH / 2f, w - pad, cy + trackH / 2f,
                     trackH / 2f, trackH / 2f, paint);
             float frac = max <= 0 ? 0f : Math.max(0f, Math.min(1f, progress / (float) max));
             float x = pad + frac * Math.max(1f, w - 2 * pad);
             paint.setColor(accent);
             if (x > pad + trackH / 2f) {
-                canvas.drawRoundRect(new RectF(pad, cy - trackH / 2f, x, cy + trackH / 2f),
+                canvas.drawRoundRect(pad, cy - trackH / 2f, x, cy + trackH / 2f,
                         trackH / 2f, trackH / 2f, paint);
             }
             paint.setColor(0x33000000);
@@ -1228,55 +1339,13 @@ public class MainActivity extends ImmersiveBaseActivity {
         ScrollView navScroll = new ScrollView(this);
         navScroll.setVerticalScrollBarEnabled(false);
         navScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        LinearLayout navItems = new LinearLayout(this);
+        navItems = new LinearLayout(this);
         navItems.setOrientation(LinearLayout.VERTICAL);
         navScroll.addView(navItems, new ScrollView.LayoutParams(-1, -2));
         for (int i = 0; i < SW_MODULE_NAMES.length; i++) {
-            final int idx = i;
-            final boolean selected = idx == sidebarFilter;
-            int accent = gxColor(SW_MODULE_COLORS[idx]);
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.HORIZONTAL);
-            item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setPadding(dp(12), 0, dp(12), 0);
-            if (selected) {
-                GradientDrawable sel = new GradientDrawable();
-                sel.setCornerRadius(dp(18));
-                sel.setColor(gxElevated());
-                sel.setStroke(Math.max(1, dp(1)), gxBorder());
-                item.setBackground(sel);
-            }
-            FrameLayout tile = new FrameLayout(this);
-            GradientDrawable tg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    new int[]{androidx.core.graphics.ColorUtils.blendARGB(accent, 0xFFFFFFFF, 0.18f),
-                              androidx.core.graphics.ColorUtils.blendARGB(accent, 0xFF000000, 0.14f)});
-            tg.setCornerRadius(dp(13));
-            tile.setBackground(tg);
-            ImageView iv = new ImageView(this);
-            iv.setLayoutParams(new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
-            iv.setImageResource(navModuleGlyph(idx));
-            iv.setColorFilter(0xFFFFFFFF);
-            tile.addView(iv);
-            item.addView(tile, new LinearLayout.LayoutParams(dp(44), dp(44)));
-            TextView label = swText(SW_MODULE_NAMES[i], 22, gxText(), selected);
-            label.setGravity(Gravity.CENTER_VERTICAL);
-            label.setSingleLine(true);
-            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, -2, 1f);
-            llp.leftMargin = dp(14);
-            label.setLayoutParams(llp);
-            item.addView(label);
-            if (selected) {
-                TextView chev = swText("›", 30, gxTertiary(), false);
-                chev.setGravity(Gravity.CENTER);
-                item.addView(chev);
-            }
-            item.setContentDescription(SW_MODULE_NAMES[i] + (selected ? "，当前页面" : ""));
-            addRipple(item);
-            item.setOnClickListener(v -> { sidebarFilter = idx; buildSections(); refreshAdbStatus(); });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(70));
-            lp.bottomMargin = dp(6);
-            navItems.addView(item, lp);
+            navItems.addView(buildNavItem(i));
         }
+        selectedNav = sidebarFilter;
         nav.addView(navScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         // 底部 3 个按钮：返回 / 车机主页 / 主题
@@ -1297,7 +1366,80 @@ public class MainActivity extends ImmersiveBaseActivity {
         ver.setPadding(0, dp(4), 0, 0);
         nav.addView(ver);
 
-        // ---------------- 右侧 ----------------
+    }
+
+    // 侧栏属于当前 Activity；换页只替换新旧选中项，保留滚动位置和底部按钮。
+    private LinearLayout navItems;
+    private int selectedNav;
+
+    private void replaceNavItem(int index) {
+        navItems.removeViewAt(index);
+        navItems.addView(buildNavItem(index), index);
+    }
+
+    private View buildNavItem(int i) {
+        final int idx = i;
+        final boolean selected = idx == sidebarFilter;
+        int accent = gxColor(SW_MODULE_COLORS[idx]);
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.HORIZONTAL);
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setPadding(dp(12), 0, dp(12), 0);
+        if (selected) {
+            GradientDrawable sel = new GradientDrawable();
+            sel.setCornerRadius(dp(18));
+            sel.setColor(gxElevated());
+            sel.setStroke(Math.max(1, dp(1)), gxBorder());
+            item.setBackground(sel);
+        }
+        FrameLayout tile = new FrameLayout(this);
+        GradientDrawable tg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{androidx.core.graphics.ColorUtils.blendARGB(accent, 0xFFFFFFFF, 0.18f),
+                          androidx.core.graphics.ColorUtils.blendARGB(accent, 0xFF000000, 0.14f)});
+        tg.setCornerRadius(dp(13));
+        tile.setBackground(tg);
+        ImageView iv = new ImageView(this);
+        iv.setLayoutParams(new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+        iv.setImageResource(navModuleGlyph(idx));
+        iv.setColorFilter(0xFFFFFFFF);
+        tile.addView(iv);
+        item.addView(tile, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        TextView label = swText(SW_MODULE_NAMES[i], 22, gxText(), selected);
+        label.setGravity(Gravity.CENTER_VERTICAL);
+        label.setSingleLine(true);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, -2, 1f);
+        llp.leftMargin = dp(14);
+        label.setLayoutParams(llp);
+        item.addView(label);
+        if (selected) {
+            TextView chev = swText("›", 30, gxTertiary(), false);
+            chev.setGravity(Gravity.CENTER);
+            item.addView(chev);
+        }
+        item.setContentDescription(SW_MODULE_NAMES[i] + (selected ? "，当前页面" : ""));
+        addRipple(item);
+        item.setOnClickListener(v -> switchModule(idx));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(70));
+        lp.bottomMargin = dp(6);
+        item.setLayoutParams(lp);
+        return item;
+    }
+
+    private void buildPage(LinearLayout container) {
+        final int module = sidebarFilter;
+        final View cached = pageCache[module];
+        if (cached != null) {
+            // 复用已构建页面：不重建视图树，只恢复引用并按当前状态刷新胶囊/动态卡片。
+            container.addView(cached, new LinearLayout.LayoutParams(0, -1, 1f));
+            tvHeaderStatus = pageAdbTexts[module];
+            adbPillDot = pageAdbDots[module];
+            rowsScrollView = pageScrolls[module];
+            mediaPreviewRefresh = module == MOD_MEDIA ? pageRefreshers[module] : null;
+            final Runnable refresher = pageRefreshers[module];
+            if (refresher != null && (module != MOD_MEDIA || resumed)) refresher.run();
+            if (resumed) refreshAllPills(cached);
+            return;
+        }
         LinearLayout main = new LinearLayout(this);
         main.setOrientation(LinearLayout.VERTICAL);
         container.addView(main, new LinearLayout.LayoutParams(0, -1, 1f));
@@ -1333,7 +1475,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         main.addView(pageScroll, slp);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        pageScroll.addView(page, new ScrollView.LayoutParams(-1, -1));
+        pageScroll.addView(page, new ScrollView.LayoutParams(-1, -2));
         rowsScrollView = pageScroll;
 
         switch (sidebarFilter) {
@@ -1345,7 +1487,13 @@ public class MainActivity extends ImmersiveBaseActivity {
             case 6: buildSettingsPage(page); break;
             default: buildOverviewPage(page); break;
         }
-        refreshAllPills(page);
+        if (module == MOD_MEDIA) pageRefreshers[MOD_MEDIA] = mediaPreviewRefresh;
+        pageCache[module] = main;
+        pageScrolls[module] = pageScroll;
+        pageAdbTexts[module] = tvHeaderStatus;
+        pageAdbDots[module] = adbPillDot;
+        // 首次在 onResume 统一回读，避免冷启动同时发起两轮请求。
+        if (resumed) refreshAllPills(page);
     }
 
     /** 左栏底部按钮：图标在上、文字在下（Gnoix 胶囊按钮风格）。 */
@@ -1451,9 +1599,12 @@ public class MainActivity extends ImmersiveBaseActivity {
      * 无法读取 = 灰底「?」，处理中 = 灰底文字；写后读回，以读回值为准（逻辑与原胶囊一致）。
      */
     private View buildPill(final Feature f, int accent, final SwPillWatcher watcher) {
+        return buildPill(f, accent, watcher, new boolean[1]);
+    }
+
+    private View buildPill(final Feature f, int accent, final SwPillWatcher watcher, final boolean[] busy) {
         final SwSwitch sw = new SwSwitch(this, dp(1));
         final Runnable[] refresh = new Runnable[1];
-        final boolean[] busy = {false};
         final ToggleState[] current = {ToggleState.UNKNOWN};
 
         refresh[0] = () -> {
@@ -1486,41 +1637,58 @@ public class MainActivity extends ImmersiveBaseActivity {
             if (watcher != null) watcher.onState(st, busy[0]);
         };
 
-        sw.setOnChange(checked -> {
-            if (busy[0]) return;
-            busy[0] = true;
-            refresh[0].run();
-            if (current[0] == ToggleState.UNKNOWN) {
+        // 主线程串行处理。恢复前台时允许刷新接替失去回调的重读，但绝不接替写入。
+        class Reader {
+            int generation;
+            boolean retrying;
+
+            void read(boolean retry) {
+                if (isFinishing() || isDestroyed()) return;
+                if (busy[0] && (retry || !retrying)) return;
+                if (retry && current[0] != ToggleState.UNKNOWN) return;
+                final int ticket = ++generation;
+                if (retry) {
+                    retrying = true;
+                    busy[0] = true;
+                    refresh[0].run();
+                }
                 f.toggle.read((state, message) -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (state == ToggleState.UNKNOWN) {
-                        busy[0] = false;
-                        current[0] = ToggleState.UNKNOWN;
-                        refresh[0].run();
-                        if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
-                        return;
-                    }
+                    if (ticket != generation || isFinishing() || isDestroyed()) return;
+                    if (busy[0] && !retrying) return;
+                    generation++;
+                    retrying = false;
+                    busy[0] = false;
                     current[0] = state;
-                    applyAndToggle(f, state == ToggleState.ON ? ToggleState.OFF : ToggleState.ON,
-                            busy, current, refresh[0], null);
+                    refresh[0].run();
+                    if (retry && state == ToggleState.UNKNOWN && message != null && sw.isAttachedToWindow()) {
+                        Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                    }
                 });
-                return;
             }
-            applyAndToggle(f, current[0] == ToggleState.ON ? ToggleState.OFF : ToggleState.ON,
-                    busy, current, refresh[0], null);
+        }
+        final Reader reader = new Reader();
+        sw.retryRead = () -> reader.read(true);
+        guardRetryInput(sw, sw);
+        sw.setOnChange(checked -> {
+            if (busy[0] || current[0] == ToggleState.UNKNOWN || isFinishing() || isDestroyed()) return;
+            final ToggleState target = current[0] == ToggleState.ON ? ToggleState.OFF : ToggleState.ON;
+            Runnable apply = () -> {
+                if (busy[0] || isFinishing() || isDestroyed() || !sw.isAttachedToWindow()) return;
+                reader.generation++; // 过期的自动读取不能覆盖写后读回
+                busy[0] = true;
+                refresh[0].run();
+                applyAndToggle(f, target, busy, current, refresh[0], null);
+            };
+            if (f.toggle == wallpaperToggle && target == ToggleState.ON) {
+                refresh[0].run(); // 取消前后始终显示读回的状态
+                WallpaperActivity.confirmTakeover(this, apply);
+            } else {
+                apply.run();
+            }
         });
 
         refresh[0].run();
-        sw.setTag(new Runnable() {
-            @Override public void run() {
-                if (busy[0]) return;
-                f.toggle.read((state, message) -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    current[0] = state;
-                    refresh[0].run();
-                });
-            }
-        });
+        sw.setTag((Runnable) () -> reader.read(false));
         return sw;
     }
 
@@ -1534,8 +1702,8 @@ public class MainActivity extends ImmersiveBaseActivity {
             current[0] = state;
             refresh.run();
             if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
-            else if (state != target && state != ToggleState.UNKNOWN) {
-                Toast.makeText(this, f.title + "：读回为" + (state == ToggleState.ON ? "已开启" : "已关闭"),
+            else if (f.toggle != backKeyToggle && state != target && state != ToggleState.UNKNOWN) {
+                Toast.makeText(this, f.title + "：当前" + (state == ToggleState.ON ? "已开启" : "已关闭"),
                         Toast.LENGTH_SHORT).show();
             }
             final int keepY = rowsScrollView == null ? 0 : rowsScrollView.getScrollY();
@@ -1567,6 +1735,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         seg.setBackground(segBg);
         seg.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         final String[] labels = f.options.labels();
+        final TextView unknown = f.options == rotateOptions ? swText("未知", 15, gxSub(), false) : null;
+        if (unknown != null) seg.addView(unknown);
         final TextView[] views = new TextView[labels.length];
         final boolean[] busy = {false};
         final int[] current = {-1};
@@ -1592,7 +1762,9 @@ public class MainActivity extends ImmersiveBaseActivity {
                 }
                 tv.setAlpha(busy[0] ? 0.45f : 1f);
             }
-            String sel = current[0] >= 0 && current[0] < labels.length ? labels[current[0]] : "未选中";
+            if (unknown != null) unknown.setVisibility(current[0] < 0 ? View.VISIBLE : View.GONE);
+            String sel = current[0] >= 0 && current[0] < labels.length ? labels[current[0]]
+                    : unknown != null ? "状态未知" : "未选中";
             seg.setContentDescription(f.title + "：" + sel + (busy[0] ? "，处理中" : "，点选项即切换"));
         };
 
@@ -1621,8 +1793,9 @@ public class MainActivity extends ImmersiveBaseActivity {
                     if (message != null) {
                         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
                     } else if (actual != idx) {
-                        String shown = actual >= 0 && actual < labels.length ? labels[actual] : "未选中";
-                        Toast.makeText(this, f.title + "：读回为「" + shown + "」", Toast.LENGTH_SHORT).show();
+                        String shown = actual >= 0 && actual < labels.length ? labels[actual]
+                                : unknown != null ? "状态未知" : "未选中";
+                        Toast.makeText(this, f.title + "：当前「" + shown + "」", Toast.LENGTH_SHORT).show();
                     }
                     refreshAdbStatus();
                 });
@@ -1733,14 +1906,86 @@ public class MainActivity extends ImmersiveBaseActivity {
     /**
      * 开关卡整卡点击 = 切换：把卡片点击转发到胶囊（SwSwitch）自己的 performClick()。
      * 胶囊是 clickable 的子 View，直接点它时由它消费事件、不会重复触发；busy 期间胶囊
-     * label 非空，转发进去也是空操作，天然防连点。入口卡（buildEntryCard / buildEntryRow）
+     * 已禁用；问号仅重读状态，不触发写入，天然防连点。入口卡（buildEntryCard / buildEntryRow）
      * 不走这里，点了仍然进页面。
      */
     private void bindWholeCardToggle(final View card, final View pill, final String title) {
         if (card == null || pill == null) return;
         addRipple(card);
         card.setContentDescription(title + "，点卡片或开关切换");
+        guardRetryInput(card, pill);
         card.setOnClickListener(v -> pill.performClick());
+    }
+
+    // Android 可在 UP 后排队 performClick。只接管问号/忙态起手，不给这次输入排普通切换。
+    // 每个触点目标独立；已知态和无障碍直接点击保留原路径。
+    private void guardRetryInput(View target, View pill) {
+        if (!(pill instanceof SwSwitch)) return;
+        SwSwitch sw = (SwSwitch) pill;
+        final int slop = ViewConfiguration.get(target.getContext()).getScaledTouchSlop();
+        class Guard implements View.OnTouchListener, View.OnKeyListener {
+            float downX, downY;
+            boolean captured, tap;
+            int capturedKeys, retryKeys;
+
+            boolean blocked() { return !sw.isEnabled() || sw.label != null; }
+
+            boolean needsRetry() { return sw.isEnabled() && sw.label != null; }
+
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                int action = e.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downX = e.getX(); downY = e.getY();
+                    captured = blocked();
+                    tap = captured && sw.isEnabled();
+                }
+                if (!captured) return false;
+                if (action == MotionEvent.ACTION_CANCEL) {
+                    captured = false;
+                } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                    tap = false;
+                } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+                    if (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop) tap = false;
+                    if (action == MotionEvent.ACTION_UP) {
+                        captured = false;
+                        if (tap && needsRetry()) pill.performClick();
+                    }
+                }
+                return true;
+            }
+
+            @Override public boolean onKey(View v, int code, KeyEvent e) {
+                // View 共享 pressed 状态；不同确认键交错时不能让后按的键释放先前的保护。
+                int bit;
+                switch (code) {
+                    case KeyEvent.KEYCODE_ENTER: bit = 1; break;
+                    case KeyEvent.KEYCODE_NUMPAD_ENTER: bit = 2; break;
+                    case KeyEvent.KEYCODE_DPAD_CENTER: bit = 4; break;
+                    case KeyEvent.KEYCODE_SPACE: bit = 8; break;
+                    default: return false;
+                }
+                if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                    capturedKeys &= ~bit;
+                    retryKeys &= ~bit;
+                    if (blocked()) {
+                        capturedKeys |= bit;
+                        if (sw.isEnabled()) retryKeys |= bit;
+                    }
+                }
+                if ((capturedKeys & bit) == 0) return false;
+                if (e.getAction() == KeyEvent.ACTION_UP) {
+                    boolean retry = (retryKeys & bit) != 0;
+                    capturedKeys &= ~bit;
+                    retryKeys &= ~bit;
+                    if (retry && !e.isCanceled() && needsRetry()) pill.performClick();
+                }
+                return true;
+            }
+        }
+        Guard guard = new Guard();
+        target.setOnTouchListener(guard);
+        if (target == sw) sw.retryKeysGuard = guard;
+        else target.setOnKeyListener(guard);
     }
 
     /** 入口行：44dp 图标块 + 标题/说明 + 可选 chip + 右箭头 */
@@ -1959,6 +2204,87 @@ public class MainActivity extends ImmersiveBaseActivity {
         return row;
     }
 
+    /** 隐藏不等于关闭。整行恢复显示，右侧主开关仍可直接停用服务。 */
+    private LinearLayout backKeyRow(List<Feature> sys) {
+        final String title = "悬浮返回键";
+        TextView value = swText("读取中…", 17, gxSub(), false);
+        final boolean[] hidden = {false};
+        final boolean[] pending = {false};
+        final boolean[] retryLabel = {false};
+        final boolean[] unknown = {true};
+        View pill = buildPill(swFeature(sys, title), SW_ORANGE, (state, busy) -> {
+                unknown[0] = state == ToggleState.UNKNOWN;
+                retryLabel[0] = state == ToggleState.ON && (hidden[0] || BackKeyService.displayFailed());
+                value.setText(busy ? "处理中…" : state == ToggleState.ON ?
+                        (hidden[0] ? "已隐藏 · 点此恢复" :
+                                BackKeyService.displayFailed() ? "显示失败 · 点此重试" :
+                                        BackKeyService.isWindowAttached() ? "显示中" : "已开启 · 尚未确认显示") :
+                        state == ToggleState.OFF ? "已关闭" : "无法读取");
+        }, pending);
+        LinearLayout row = swGroupRowBase(R.drawable.ic_back, SW_ORANGE, title,
+                "屏幕边缘悬浮返回按钮", value, pill, null);
+        addRipple(row);
+        Runnable sync = () -> {
+            hidden[0] = BackKeyPrefs.isEnabled(this) && BackKeyPrefs.isBallHidden(this);
+            row.setContentDescription(hidden[0] ? title + "，已隐藏，点卡片恢复，点开关关闭"
+                    : BackKeyPrefs.isEnabled(this) && BackKeyService.displayFailed()
+                            ? title + "，显示失败，点卡片重试，点开关关闭"
+                            : title + "，点卡片或开关切换");
+            ((Runnable) pill.getTag()).run();
+        };
+        row.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            private final SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
+                if (row.isAttachedToWindow() && BackKeyPrefs.isVisibilityKey(key)) sync.run();
+            };
+            @Override public void onViewAttachedToWindow(View view) {
+                BackKeyPrefs.observe(view.getContext(), listener, true);
+                BackKeyService.observeDisplay(sync, true);
+                sync.run();
+            }
+            @Override public void onViewDetachedFromWindow(View view) {
+                BackKeyPrefs.observe(view.getContext(), listener, false);
+                BackKeyService.observeDisplay(sync, false);
+            }
+        });
+        guardRetryInput(row, pill);
+        row.setOnClickListener(v -> {
+            if (!pill.isEnabled()) return;
+            if (unknown[0]) {
+                pill.performClick(); // 问号期间，整行也只重读，不恢复服务
+                return;
+            }
+            if (retryLabel[0] || (BackKeyPrefs.isEnabled(this)
+                    && (BackKeyPrefs.isBallHidden(this) || BackKeyService.displayFailed()))) {
+                pending[0] = true;
+                pill.setEnabled(false);
+                retryLabel[0] = true;
+                value.setText("恢复中…");
+                toggleExecutor.execute(() -> {
+                    String error = null;
+                    try {
+                        Context ctx = getApplicationContext();
+                        if (BackKeyPrefs.isEnabled(ctx) && (BackKeyPrefs.isBallHidden(ctx) || BackKeyService.displayFailed())
+                                && !BackKeyService.start(ctx)) error = "返回键恢复失败，点此重试";
+                    } catch (RuntimeException e) {
+                        error = "返回键恢复失败，点此重试";
+                    }
+                    final String message = error;
+                    mainHandler.post(() -> {
+                        pending[0] = false;
+                        if (isFinishing() || isDestroyed()) return;
+                        pill.setEnabled(true);
+                        if (!row.isAttachedToWindow()) return;
+                        sync.run();
+                        if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                    });
+                });
+            } else {
+                pill.performClick();
+            }
+        });
+        return row;
+    }
+
     private LinearLayout swInsetRow(int iconRes, int color, String title, String desc, View trailing) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -2088,21 +2414,14 @@ public class MainActivity extends ImmersiveBaseActivity {
     private LinearLayout buildQuickSwitchCard(List<Feature> sys) {
         LinearLayout card = swGroupCard();
         card.addView(swSwitchRow(swFeature(sys, "ADB 开关"), R.drawable.ic_adb, SW_BLUE, "ADB 开关",
-                "开启或关闭 ADB 调试连接",
+                "仅连接可信设备，用后请关闭",
                 (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启 · 端口 " + adbPortText()
                         : state == ToggleState.OFF ? "已关闭 · 端口 " + adbPortText() : "无法读取"));
         card.addView(swDivider(84));
-        card.addView(swSwitchRow(swFeature(sys, "悬浮返回键"), R.drawable.ic_back, SW_ORANGE, "悬浮返回键",
-                "屏幕边缘悬浮返回按钮",
-                (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启"
-                        : state == ToggleState.OFF ? "已关闭" : "无法读取"));
+        card.addView(backKeyRow(sys));
         card.addView(swDivider(84));
         card.addView(swEntryRow(R.drawable.ic_perms, SW_INDIGO, "权限与自启",
-                "管理应用权限与开机自启动", "前往设置", () -> {
-                    sidebarFilter = MOD_SETTINGS;
-                    buildSections();
-                    refreshAdbStatus();
-                }));
+                "管理应用权限与开机自启动", "前往设置", () -> switchModule(MOD_SETTINGS)));
         swFillRows(card);
         return card;
     }
@@ -2173,6 +2492,9 @@ public class MainActivity extends ImmersiveBaseActivity {
                 v.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 v.setPadding(0, dp(4), 0, 0);
                 cell.addView(v);
+                final int idx = r * 3 + c;
+                if (idx == 4) v.setTag((Runnable) () -> v.setText(swMemoryText()));
+                else if (idx == 5) v.setTag((Runnable) () -> v.setText(swNightText()));
                 row.addView(cell, new LinearLayout.LayoutParams(0, -1, 1f));
                 if (c < 2) row.addView(swVLine());
             }
@@ -2205,10 +2527,10 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
     }
 
-    /** 指标卡（Gnoix 2×2）：可用内存 / 存储空间 / 后台进程 / 运行时长。 */
+    /** 指标卡（Gnoix 2×2）：可用内存 / 存储空间 / 任务统计 / 运行时长。 */
     private View buildStatsCard() {
         LinearLayout card = swGroupCard();
-        String[] labels = {"可用内存", "存储空间", "后台进程", "运行时长"};
+        String[] labels = {"可用内存", "存储空间", "任务统计", "运行时长"};
         int[] colors = {SW_GREEN, SW_ORANGE, SW_BLUE, SW_PURPLE};
         final SwStatCell[] cells = new SwStatCell[4];
         for (int i = 0; i < 4; i++) cells[i] = swStatCell(labels[i], colors[i]);
@@ -2222,8 +2544,17 @@ public class MainActivity extends ImmersiveBaseActivity {
             card.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
             if (r == 0) card.addView(swHLine());
         }
+        loadStatsCard(cells);
+        pageRefreshers[MOD_OVERVIEW] = () -> loadStatsCard(cells);
+        return card;
+    }
+
+    /** 指标卡后台读取（按 statsPage 令牌丢弃过期结果）；缓存页复用时重新发起。 */
+    private void loadStatsCard(final SwStatCell[] cells) {
         final Context ctx = appCtx();
-        toggleExecutor.execute(() -> {
+        final Object pageToken = statsPage;
+        statsExecutor.execute(() -> {
+            if (pageToken == null || pageToken != statsPage) return;
             final String[] texts = new String[4];
             final String[] units = new String[4];
             final float[] fracs = new float[4];
@@ -2253,13 +2584,14 @@ public class MainActivity extends ImmersiveBaseActivity {
                 List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running =
                         com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
                 if (running != null) count = running.size();
-                if (count == 0) {
+                boolean processes = count == 0;
+                if (processes) {
                     android.app.ActivityManager am = (android.app.ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
                     List<android.app.ActivityManager.RunningAppProcessInfo> ps = am.getRunningAppProcesses();
                     if (ps != null) count = ps.size();
                 }
-                texts[2] = String.valueOf(count);
-                units[2] = "个运行中";
+                texts[2] = count > 0 ? String.valueOf(count) : "-";
+                units[2] = count == 0 ? "" : (processes ? "个进程" : "个应用");
                 fracs[2] = Math.min(1f, count / 60f);
             } catch (Throwable t) {
                 texts[2] = "-";
@@ -2276,13 +2608,13 @@ public class MainActivity extends ImmersiveBaseActivity {
                 texts[3] = "-";
                 units[3] = "";
             }
+            if (pageToken != statsPage) return;
             mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                if (pageToken != statsPage || isFinishing() || isDestroyed()) return;
                 for (int i = 0; i < 4; i++) swStatApply(cells[i], texts[i] == null ? "-" : texts[i],
                         units[i] == null ? "" : units[i], fracs[i]);
             });
         });
-        return card;
     }
 
     private static class SwStatCell {
@@ -2393,9 +2725,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (state == ToggleState.UNKNOWN) {
             text = "无法读取";
         } else if ("车机壁纸".equals(title)) {
-            text = on ? "已接管" : "未接管";
+            text = on ? "已开启" : "未开启";
         } else if ("文件管理".equals(title)) {
-            text = on ? "运行中 · :8088" : "已关闭";
+            text = on ? "开关已打开" : "开关已关闭";
         } else {
             text = on ? "已开启" : "已关闭";
         }
@@ -2419,6 +2751,17 @@ public class MainActivity extends ImmersiveBaseActivity {
         val.setSingleLine(true);
         val.setEllipsize(android.text.TextUtils.TruncateAt.END);
         return swGroupRowBase(iconRes, color, title, desc, val, null, null);
+    }
+
+    /** 实时信息行：缓存页恢复显示时由 refreshAllPills 重新读取值。 */
+    private LinearLayout swInfoRowLive(int iconRes, int color, String title, String desc,
+            final java.util.function.Supplier<String> value) {
+        final TextView val = swText(value.get(), 17, gxSub(), false);
+        val.setSingleLine(true);
+        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout row = swGroupRowBase(iconRes, color, title, desc, val, null, null);
+        row.setTag((Runnable) () -> val.setText(value.get()));
+        return row;
     }
 
     /** 分段选项行（上下结构）：图标 + 标题/说明，下方胶囊分段（GnoixCompactPillToggle）。 */
@@ -2470,17 +2813,14 @@ public class MainActivity extends ImmersiveBaseActivity {
         swAddBlock(left, swGroupHead("开关", "整行点击即可切换"), 0, 0);
         LinearLayout swCard = swGroupCard();
         swCard.addView(swSwitchRow(swFeature(sys, "ADB 开关"), R.drawable.ic_adb, SW_BLUE, "ADB 开关",
-                "开启或关闭 ADB 调试连接",
+                "仅连接可信设备，用后请关闭",
                 (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启 · 端口 " + adbPortText()
                         : state == ToggleState.OFF ? "已关闭 · 端口 " + adbPortText() : "无法读取"));
         swCard.addView(swDivider(84));
-        swCard.addView(swSwitchRow(swFeature(sys, "悬浮返回键"), R.drawable.ic_back, SW_ORANGE, "悬浮返回键",
-                "屏幕边缘悬浮返回按钮",
-                (state, busy) -> busy ? "处理中…" : state == ToggleState.ON ? "已开启"
-                        : state == ToggleState.OFF ? "已关闭" : "无法读取"));
+        swCard.addView(backKeyRow(sys));
         swCard.addView(swDivider(84));
         swCard.addView(swSwitchRow(swFeature(sys, "日行灯"), R.drawable.ic_drl, SW_ORANGE, "日行灯",
-                "通过车机服务开关日行灯",
+                "仅部分车型支持",
                 (state, busy) -> busy ? "连接中…" : state == ToggleState.ON ? "已开启"
                         : state == ToggleState.OFF ? "已关闭" : "无法读取（车机服务未连接）"));
         swFillRows(swCard);
@@ -2499,10 +2839,10 @@ public class MainActivity extends ImmersiveBaseActivity {
         swAddBlock(left, swGroupHead("更多", null), 0, 0);
         LinearLayout moreCard = swGroupCard();
         moreCard.addView(swEntryRow(R.drawable.ic_tools, SW_ORANGE, "系统工具",
-                "内存、动画速度与屏幕信息", null, this::openTools));
+                "网络诊断、内存、动画与屏幕", null, this::openTools));
         moreCard.addView(swDivider(84));
         moreCard.addView(swEntryRow(R.drawable.ic_shell, SW_GRAY, "Shell 终端",
-                "进入系统 Shell 命令终端", "root · uid 1000", this::openShell));
+                "执行系统命令", "谨慎操作", this::openShell));
         swFillRows(moreCard);
         swAddBlock(left, moreCard, 0.72f, 0);
 
@@ -2511,21 +2851,21 @@ public class MainActivity extends ImmersiveBaseActivity {
         right.setOrientation(LinearLayout.VERTICAL);
         cols.addView(right, new LinearLayout.LayoutParams(0, -1, 1f));
 
-        swAddBlock(right, swGroupHead("显示与沉浸", "子选项就地展开"), 0, 0);
+        swAddBlock(right, swGroupHead("显示与沉浸", "开启后可查看更多选项"), 0, 0);
         swAddBlock(right, buildImmersiveCard(swFeature(sys, "沉浸模式")), 0, 18);
 
         swAddBlock(right, swGroupHead("当前状态", "实时读取"), 0, 0);
         LinearLayout statusCard = swGroupCard();
-        statusCard.addView(swInfoRow(R.drawable.ic_moon, SW_PURPLE, "昼夜模式", "跟随车机 ui_night_mode",
-                swNightText()));
+        statusCard.addView(swInfoRowLive(R.drawable.ic_moon, SW_PURPLE, "昼夜模式", "车机当前模式",
+                this::swNightText));
         statusCard.addView(swDivider(84));
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        statusCard.addView(swInfoRow(R.drawable.ic_display, SW_BLUE, "屏幕", "当前显示分辨率",
-                swScreenText() + " · " + dm.densityDpi + " dpi"));
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        statusCard.addView(swInfoRowLive(R.drawable.ic_display, SW_BLUE, "屏幕", "当前显示分辨率",
+                () -> swScreenText() + " · " + dm.densityDpi + " dpi"));
         statusCard.addView(swDivider(84));
-        statusCard.addView(swInfoRow(R.drawable.ic_taskmgr, SW_GREEN, "可用内存", "系统内存占用", swMemoryText()));
+        statusCard.addView(swInfoRowLive(R.drawable.ic_taskmgr, SW_GREEN, "可用内存", "系统内存占用", this::swMemoryText));
         statusCard.addView(swDivider(84));
-        statusCard.addView(swInfoRow(R.drawable.ic_clock, SW_ORANGE, "运行时长", "本次开机以来", swUptimeText()));
+        statusCard.addView(swInfoRowLive(R.drawable.ic_clock, SW_ORANGE, "运行时长", "本次开机以来", this::swUptimeText));
         swFillRows(statusCard);
         swAddBlock(right, statusCard, 1f, 0);
     }
@@ -2581,11 +2921,11 @@ public class MainActivity extends ImmersiveBaseActivity {
                 policyNow = DisplayController.readPolicyControl(appCtx());
             } catch (Throwable t) { }
             final String policyShown = DisplayController.describePolicyControl(policyNow);
-            sub.addView(swInsetRow(R.drawable.ic_tools, SW_GRAY, "policy_control",
-                    "系统当前策略值：" + policyShown, null));
+            sub.addView(swInsetRow(R.drawable.ic_tools, SW_GRAY, "系统栏设置",
+                    "当前设置：" + policyShown, null));
             sub.addView(swDivider(67));
             sub.addView(swInsetRow(R.drawable.ic_power, SW_RED, "全部关闭并恢复",
-                    "清除策略并恢复系统栏",
+                    "关闭所有沉浸模式",
                     swPillButton("执行", SW_RED, true, this::confirmRestoreAllImmersive)));
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
             slp.setMargins(dp(20), 0, dp(20), dp(18));
@@ -2594,7 +2934,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
             hlp.setMargins(dp(20), 0, dp(20), dp(18));
             card.addView(swHintBox("沉浸已关闭",
-                    "打开后这里会展开：恢复系统栏（临时退出沉浸、显示状态栏与导航栏）、全局沉浸开关（对其他 App 也隐藏系统栏，需二次确认）、policy_control 当前值，以及「全部关闭并恢复」。"), hlp);
+                    "开启后可恢复系统栏，或另行确认开启全局沉浸。"), hlp);
         }
         if (pill != null) bindWholeCardToggle(headRow, pill, "沉浸模式");
         return card;
@@ -2612,7 +2952,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         } catch (Throwable t) { }
         immersiveBuilder()
                 .setTitle("全部关闭并恢复？")
-                .setMessage("将关闭本 App 的沉浸模式与全局沉浸，并把系统 policy_control 恢复为原值。\n\n当前 policy_control："
+                .setMessage("将关闭本 App 的沉浸模式与全局沉浸，并把系统栏设置恢复为原值。\n\n当前系统栏设置："
                         + DisplayController.describePolicyControl(policy)
                         + "\n恢复后状态栏与导航栏会重新显示。")
                 .setPositiveButton("全部关闭并恢复", (dialog, which) -> swRestoreSystemBars())
@@ -2620,15 +2960,15 @@ public class MainActivity extends ImmersiveBaseActivity {
                 .show();
     }
 
-    /** 恢复系统栏：全部关闭沉浸并恢复系统栏（含全局沉浸），与 DisplayActivity 的确认与提示一致 */
+    /** 恢复系统栏：全部关闭沉浸并恢复系统栏（含全局沉浸），走紧急逃生出口不因隔离被挡 */
     private void swRestoreSystemBars() {
-        DisplayController.exitAllImmersive(appCtx(), success -> {
+        DisplayController.emergencyExitAllImmersive(appCtx(), success -> {
             if (isFinishing() || isDestroyed()) return;
             boolean appOn = DisplayController.isAppImmersiveEnabled(appCtx());
             String policy = DisplayController.readPolicyControl(appCtx());
             boolean anyImmersive = !DisplayController.stripImmersiveRules(policy).equals(policy);
             if (!success || appOn || anyImmersive) {
-                Toast.makeText(this, "全部关闭未确认：" + DisplayController.describePolicyControl(policy),
+                Toast.makeText(this, DisplayController.settingsFailureMessage(appCtx(), "全部关闭未确认：" + DisplayController.describePolicyControl(policy)),
                         Toast.LENGTH_LONG).show();
             } else {
                 Toast.makeText(this, "已全部关闭沉浸并恢复系统栏", Toast.LENGTH_SHORT).show();
@@ -2838,14 +3178,14 @@ public class MainActivity extends ImmersiveBaseActivity {
         final List<Feature> apps = appFeatures();
         LinearLayout r0 = swRow(0.8f, 18);
         final LinearLayout m1 = swMiniStatCard(R.drawable.ic_apps, SW_GREEN, "已安装应用", "读取中…", this::openApps);
-        final LinearLayout m2 = swMiniStatCard(R.drawable.ic_store, SW_ORANGE, "本地应用包", "读取中…", this::openStore);
-        final LinearLayout m3 = swMiniStatCard(R.drawable.ic_taskmgr, SW_BLUE, "后台进程", "读取中…", this::openTaskMgr);
+        final LinearLayout m2 = swMiniStatCard(R.drawable.ic_store, SW_ORANGE, "商店目录", "读取中…", this::openStore);
+        final LinearLayout m3 = swMiniStatCard(R.drawable.ic_taskmgr, SW_BLUE, "任务列表", "读取中…", this::openTaskMgr);
         swCell(r0, m1, 1f, 18);
         swCell(r0, m2, 1f, 18);
         swCell(r0, m3, 1f, 0);
         page.addView(r0);
 
-        page.addView(swGroupHead("最近使用", "最近打开或正在运行的应用"));
+        page.addView(swGroupHead("应用速览", "优先显示任务列表中的应用，不足时补充桌面应用"));
 
         LinearLayout r1 = swRow(1.95f, 18);
         final LinearLayout recentCard = swGroupCard();
@@ -2863,10 +3203,10 @@ public class MainActivity extends ImmersiveBaseActivity {
                 "安装、卸载与管理车机应用", "读取中…",
                 appF != null && appF.action != null ? appF.action : this::openApps);
         final LinearLayout rowStore = swEntryRow(R.drawable.ic_store, SW_GREEN, "本地商店",
-                "浏览本地应用包并安装", "读取中…",
+                "浏览并下载安装应用", "读取中…",
                 storeF != null && storeF.action != null ? storeF.action : this::openStore);
         final LinearLayout rowTask = swEntryRow(R.drawable.ic_taskmgr, SW_TEAL, "后台管理",
-                "查看与清理后台进程", "读取中…",
+                "查看任务与清理后台应用", "读取中…",
                 taskF != null && taskF.action != null ? taskF.action : this::openTaskMgr);
         manageCard.addView(rowApp);
         manageCard.addView(swDivider(84));
@@ -2877,9 +3217,104 @@ public class MainActivity extends ImmersiveBaseActivity {
         swCell(r2, manageCard, 1f, 0);
         page.addView(r2);
 
+        loadAppsPage(m1, m2, m3, rowApp, rowStore, rowTask, recentCard);
+        pageRefreshers[MOD_APPS] = () -> loadAppsPage(m1, m2, m3, rowApp, rowStore, rowTask, recentCard);
+    }
+
+    /** 应用速览：优先任务列表，不足 4 个用桌面应用补齐。返回 [icon, label, pkg, chip] */
+    private List<Object[]> swAppPreview(Context ctx,
+            List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running) {
+        List<Object[]> out = new ArrayList<>();
+        android.content.pm.PackageManager resolved;
+        try {
+            resolved = ctx.getPackageManager();
+        } catch (Throwable ignored) {
+            resolved = null;
+        }
+        final android.content.pm.PackageManager pm = resolved;
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        try {
+            if (running != null) {
+                for (com.aion.assistant.taskmgr.TaskManager.RunningApp app : running) {
+                    if (out.size() >= 4) break;
+                    if (app == null || app.packageName == null) continue;
+                    if (app.packageName.equals(ctx.getPackageName()) || seen.contains(app.packageName)) continue;
+                    if (app.packageName.startsWith("android") || app.packageName.contains("systemui")) continue;
+                    android.graphics.drawable.Drawable icon = null;
+                    try {
+                        if (pm != null) icon = pm.getApplicationIcon(app.packageName);
+                    } catch (Throwable ignored) { }
+                    seen.add(app.packageName);
+                    out.add(new Object[]{icon, app.label == null ? app.packageName : app.label, app.packageName, "任务列表"});
+                }
+            }
+        } catch (Throwable ignored) { }
+        if (pm != null && out.size() < 4) {
+            try {
+                android.content.Intent launcher = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                        .addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+                List<android.content.pm.ResolveInfo> acts = pm.queryIntentActivities(launcher, 0);
+                if (acts != null) {
+                    List<android.content.pm.ResolveInfo> sorted = new ArrayList<>(acts);
+                    final java.util.Map<String, Long> installTimes = new java.util.HashMap<>();
+                    for (android.content.pm.ResolveInfo ri : sorted) {
+                        if (ri == null || ri.activityInfo == null || ri.activityInfo.packageName == null) continue;
+                        String p = ri.activityInfo.packageName;
+                        if (!installTimes.containsKey(p)) {
+                            long t = 0L;
+                            try {
+                                t = pm.getPackageInfo(p, 0).firstInstallTime;
+                            } catch (Throwable ignored) { }
+                            installTimes.put(p, Long.valueOf(t));
+                        }
+                    }
+                    java.util.Collections.sort(sorted, (a, b) -> {
+                        long ta = 0L, tb = 0L;
+                        if (a != null && a.activityInfo != null && a.activityInfo.packageName != null) {
+                            Long va = installTimes.get(a.activityInfo.packageName);
+                            if (va != null) ta = va.longValue();
+                        }
+                        if (b != null && b.activityInfo != null && b.activityInfo.packageName != null) {
+                            Long vb = installTimes.get(b.activityInfo.packageName);
+                            if (vb != null) tb = vb.longValue();
+                        }
+                        return Long.compare(tb, ta);
+                    });
+                    for (android.content.pm.ResolveInfo ri : sorted) {
+                        if (out.size() >= 4) break;
+                        if (ri == null || ri.activityInfo == null || ri.activityInfo.packageName == null) continue;
+                        String pkg = ri.activityInfo.packageName;
+                        if (seen.contains(pkg) || pkg.equals(ctx.getPackageName())) continue;
+                        android.graphics.drawable.Drawable icon = null;
+                        try {
+                            icon = ri.loadIcon(pm);
+                        } catch (Throwable ignored) { }
+                        String label;
+                        try {
+                            CharSequence loaded = ri.loadLabel(pm);
+                            label = loaded == null || loaded.toString().trim().isEmpty() ? pkg : loaded.toString();
+                        } catch (Throwable t) {
+                            label = pkg;
+                        }
+                        seen.add(pkg);
+                        out.add(new Object[]{icon, label, pkg, "桌面应用"});
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        return out;
+    }
+
+/** 应用页数据（已安装/商店/任务列表/最近应用）：后台读取，按 statsPage 令牌丢弃过期结果；缓存页复用时重新发起。 */
+    private void loadAppsPage(final LinearLayout m1, final LinearLayout m2, final LinearLayout m3,
+            final LinearLayout rowApp, final LinearLayout rowStore, final LinearLayout rowTask,
+            final LinearLayout recentCard) {
         final Context ctx = appCtx();
-        toggleExecutor.execute(() -> {
-            int installed = 0, local = 0, running = 0;
+        final Object pageToken = statsPage;
+        statsExecutor.execute(() -> {
+            if (pageToken == null || pageToken != statsPage) return;
+            int installed = -1, local = -1;
+            List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running = null;
             try {
                 installed = ctx.getPackageManager().getInstalledApplications(0).size();
             } catch (Throwable ignored) { }
@@ -2889,31 +3324,32 @@ public class MainActivity extends ImmersiveBaseActivity {
                 if (localApps != null) local = localApps.size();
             } catch (Throwable ignored) { }
             try {
-                List<com.aion.assistant.taskmgr.TaskManager.RunningApp> r =
-                        com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
-                if (r != null) running = r.size();
+                running = com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
             } catch (Throwable ignored) { }
-            final int fInstalled = installed, fLocal = local, fRunning = running;
-            final List<Object[]> recent = swRecentApps();
+            // 目录与任务源可能把读取错误折叠为空列表，只报告本次读到的条目。
+            final String installedText = installed < 0 ? "读取失败" : "已安装 " + installed + " 个";
+            final String storeText = local < 0 ? "读取失败" : (local == 0 ? "暂无条目" : "目录 " + local + " 项");
+            final String taskText = running == null ? "读取失败" : (running.isEmpty() ? "暂无条目" : "列出 " + running.size() + " 个应用");
+            final List<Object[]> recent = swAppPreview(ctx, running);
+            if (pageToken != statsPage) return;
             mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                swSetRowValue(m1, "已安装 " + fInstalled + " 个");
-                swSetRowValue(m2, fLocal + " 个");
-                swSetRowValue(m3, "后台进程 " + fRunning + " 个");
-                swSetRowValue(rowApp, "已安装 " + fInstalled + " 个应用");
-                swSetRowValue(rowStore, "本地包 " + fLocal + " 个");
-                swSetRowValue(rowTask, "后台进程 " + fRunning + " 个");
+                if (pageToken != statsPage || isFinishing() || isDestroyed()) return;
+                swSetRowValue(m1, installedText);
+                swSetRowValue(m2, storeText);
+                swSetRowValue(m3, taskText);
+                swSetRowValue(rowApp, installedText);
+                swSetRowValue(rowStore, storeText);
+                swSetRowValue(rowTask, taskText);
                 recentCard.removeAllViews();
                 if (recent.isEmpty()) {
-                    recentCard.addView(swGroupRowBase(R.drawable.ic_apps, SW_GRAY, "暂无最近使用的应用",
-                            "打开过的应用会显示在这里", null, null, null),
+                    recentCard.addView(swGroupRowBase(R.drawable.ic_apps, SW_GRAY, "暂无可展示的应用",
+                            "可从下方进入应用管理", null, null, null),
                             new LinearLayout.LayoutParams(-1, -1));
                 } else {
                     for (int i = 0; i < recent.size(); i++) {
                         Object[] item = recent.get(i);
                         String chip = String.valueOf(item[3]);
-                        int tagColor = "前台运行".equals(chip) ? SW_GREEN
-                                : ("已运行".equals(chip) ? SW_BLUE : SW_GRAY);
+                        int tagColor = "任务列表".equals(chip) ? SW_BLUE : SW_GRAY;
                         LinearLayout row = swAppRow((android.graphics.drawable.Drawable) item[0],
                                 String.valueOf(item[1]), String.valueOf(item[2]), chip, tagColor);
                         recentCard.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -2922,72 +3358,6 @@ public class MainActivity extends ImmersiveBaseActivity {
                 }
             });
         });
-    }
-
-    /** 最近使用：优先正在运行的 App（TaskManager），不足 4 个用桌面应用补齐。返回 [icon, label, pkg, chip] */
-    private List<Object[]> swRecentApps() {
-        List<Object[]> out = new ArrayList<>();
-        Context ctx = appCtx();
-        android.content.pm.PackageManager pm = ctx.getPackageManager();
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        try {
-            List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running =
-                    com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
-            if (running != null) {
-                for (com.aion.assistant.taskmgr.TaskManager.RunningApp app : running) {
-                    if (out.size() >= 4) break;
-                    if (app == null || app.packageName == null) continue;
-                    if (app.packageName.equals(ctx.getPackageName()) || seen.contains(app.packageName)) continue;
-                    if (app.packageName.startsWith("android") || app.packageName.contains("systemui")) continue;
-                    android.graphics.drawable.Drawable icon = null;
-                    try {
-                        icon = pm.getApplicationIcon(app.packageName);
-                    } catch (Throwable ignored) { }
-                    String chip = app.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-                            ? "前台运行" : "已运行";
-                    seen.add(app.packageName);
-                    out.add(new Object[]{icon, app.label == null ? app.packageName : app.label, app.packageName, chip});
-                }
-            }
-        } catch (Throwable ignored) { }
-        if (out.size() < 4) {
-            try {
-                android.content.Intent launcher = new android.content.Intent(android.content.Intent.ACTION_MAIN)
-                        .addCategory(android.content.Intent.CATEGORY_LAUNCHER);
-                List<android.content.pm.ResolveInfo> acts = pm.queryIntentActivities(launcher, 0);
-                if (acts != null) {
-                    List<android.content.pm.ResolveInfo> sorted = new ArrayList<>(acts);
-                    java.util.Collections.sort(sorted, (a, b) -> {
-                        long ta = 0, tb = 0;
-                        try {
-                            ta = pm.getPackageInfo(a.activityInfo.packageName, 0).firstInstallTime;
-                        } catch (Throwable ignored) { }
-                        try {
-                            tb = pm.getPackageInfo(b.activityInfo.packageName, 0).firstInstallTime;
-                        } catch (Throwable ignored) { }
-                        return Long.compare(tb, ta);
-                    });
-                    for (android.content.pm.ResolveInfo ri : sorted) {
-                        if (out.size() >= 4) break;
-                        String pkg = ri.activityInfo.packageName;
-                        if (seen.contains(pkg) || pkg.equals(ctx.getPackageName())) continue;
-                        android.graphics.drawable.Drawable icon = null;
-                        try {
-                            icon = ri.loadIcon(pm);
-                        } catch (Throwable ignored) { }
-                        String label;
-                        try {
-                            label = String.valueOf(ri.loadLabel(pm));
-                        } catch (Throwable t) {
-                            label = pkg;
-                        }
-                        seen.add(pkg);
-                        out.add(new Object[]{icon, label, pkg, "已安装"});
-                    }
-                }
-            } catch (Throwable ignored) { }
-        }
-        return out;
     }
 
     // ---------------- 媒体与壁纸页 ----------------
@@ -3021,8 +3391,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (f != null && f.toggle != null) {
             pill = buildPill(f, accent, (state, busy) -> {
                 if (busy) val.setText("处理中…");
-                else if (state == ToggleState.ON) val.setText("已接管");
-                else if (state == ToggleState.OFF) val.setText("未接管");
+                else if (state == ToggleState.ON) val.setText("已开启");
+                else if (state == ToggleState.OFF) val.setText("未开启");
                 else val.setText("无法读取");
             });
         }
@@ -3041,8 +3411,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         } else {
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
             hlp.setMargins(dp(20), 0, dp(20), dp(14));
-            card.addView(swHintBox("车机壁纸未接管",
-                    "打开后这里会展开：壁纸预览、日间 / 夜间图源、裁剪（焦点 / 缩放）与应用按钮。壁纸只在桌面『车模模式』显示。"), hlp);
+            card.addView(swHintBox("壁纸自动接管已关闭",
+                    "开启后可选昼夜壁纸并调整裁剪，仅在桌面「车模模式」显示。"), hlp);
             card.addView(swGroupRowBase(R.drawable.ic_wallpaper, SW_PURPLE, "只在桌面「车模模式」显示",
                     "地图模式下会被高德地图覆盖", null, null, null));
             card.addView(swDivider(84));
@@ -3052,10 +3422,10 @@ public class MainActivity extends ImmersiveBaseActivity {
             card.addView(swGroupRowBase(R.drawable.ic_tools, SW_ORANGE, "焦点与缩放裁剪",
                     "拖动滑条调整焦点与缩放，松手生效", null, null, null));
             card.addView(swDivider(84));
-            card.addView(swGroupRowBase(R.drawable.ic_power, SW_GRAY, "恢复原厂壁纸",
-                    "随时恢复系统原厂壁纸", null, null, () -> {
+            card.addView(swGroupRowBase(R.drawable.ic_power, SW_GRAY, "尝试恢复壁纸",
+                    "动态壁纸尝试恢复；原静态壁纸回到系统默认", null, null, () -> {
                         boolean ok = WallpaperController.restoreOriginal(appCtx());
-                        Toast.makeText(MainActivity.this, ok ? "已恢复原厂壁纸" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(MainActivity.this, ok ? "已关闭自动接管，已提交壁纸恢复请求" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
                         rebuildKeepScroll();
                     }));
         }
@@ -3108,34 +3478,57 @@ public class MainActivity extends ImmersiveBaseActivity {
         card.addView(openWrap, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         final Context ctx = appCtx();
-        toggleExecutor.execute(() -> {
-            String title = null, who = null;
-            boolean playing = false;
+        mediaPreviewRefresh = () -> {
+            final int request = ++mediaPreviewGeneration;
             try {
-                com.aion.assistant.media.MediaInfo info = com.aion.assistant.media.MediaMonitor.getNowPlaying(ctx);
-                if (info != null && !info.isEmpty()) {
-                    title = info.getTitle();
-                    who = info.getArtist();
-                    playing = info.isPlaying();
-                }
-            } catch (Throwable ignored) { }
-            final String t = title, a = who;
-            final boolean p = playing;
-            mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                song.setText(t == null || t.trim().isEmpty() ? "暂无播放" : t);
-                String sub2 = a == null ? "" : a;
-                artist.setText(sub2.isEmpty() ? (t == null ? "未在播放媒体" : "正在播放") : sub2);
-                float f2 = p ? 0.99f : 0.01f;
-                LinearLayout.LayoutParams flp = (LinearLayout.LayoutParams) fill.getLayoutParams();
-                flp.weight = f2;
-                fill.setLayoutParams(flp);
-                LinearLayout.LayoutParams rlp = (LinearLayout.LayoutParams) rest.getLayoutParams();
-                rlp.weight = 1f - f2;
-                rest.setLayoutParams(rlp);
-            });
-        });
+                android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute(() -> {
+                    String title = null, who = null;
+                    boolean playing = false;
+                    int state = com.aion.assistant.media.MediaMonitor.PlaybackResult.STATE_UNAVAILABLE;
+                    try {
+                        com.aion.assistant.media.MediaMonitor.PlaybackResult result =
+                                com.aion.assistant.media.MediaMonitor.readNowPlaying(ctx);
+                        state = result.getState();
+                        com.aion.assistant.media.MediaInfo info = result.getInfo();
+                        if (info != null && !info.isEmpty()) {
+                            title = info.getTitle();
+                            who = info.getArtist();
+                            playing = info.isPlaying();
+                        }
+                    } catch (Throwable ignored) { }
+                    final String t = title, a = who;
+                    final boolean p = playing;
+                    final int readState = state;
+                    mainHandler.post(() -> {
+                        if (request != mediaPreviewGeneration || !resumed || !card.isAttachedToWindow()
+                                    || isFinishing() || isDestroyed()) return;
+                        song.setText(t == null || t.trim().isEmpty() ? "—" : t);
+                        String sub2 = a == null ? "" : a;
+                        artist.setText(sub2.isEmpty() ? mediaOverviewStatus(readState, p) : sub2);
+                        float f2 = p ? 0.99f : 0.01f;
+                        LinearLayout.LayoutParams flp = (LinearLayout.LayoutParams) fill.getLayoutParams();
+                        flp.weight = f2;
+                        fill.setLayoutParams(flp);
+                        LinearLayout.LayoutParams rlp = (LinearLayout.LayoutParams) rest.getLayoutParams();
+                        rlp.weight = 1f - f2;
+                        rest.setLayoutParams(rlp);
+                    });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                artist.setText("无法读取媒体状态");
+            }
+        };
+        if (resumed) mediaPreviewRefresh.run();
         return card;
+    }
+
+    private static String mediaOverviewStatus(int state, boolean playing) {
+        switch (state) {
+            case com.aion.assistant.media.MediaMonitor.PlaybackResult.STATE_OK: return playing ? "正在播放" : "未在播放";
+            case com.aion.assistant.media.MediaMonitor.PlaybackResult.STATE_NO_SESSION: return "无媒体会话";
+            case com.aion.assistant.media.MediaMonitor.PlaybackResult.STATE_NO_METADATA: return "媒体会话未提供详情";
+            default: return "无法读取媒体状态";
+        }
     }
 
     // ---------------- 快捷操作页（文件管理内联面板） ----------------
@@ -3153,8 +3546,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (f != null && f.toggle != null) {
             pill = buildPill(f, accent, (state, busy) -> {
                 if (busy) val.setText("处理中…");
-                else if (state == ToggleState.ON) val.setText("运行中 · 端口 8088");
-                else if (state == ToggleState.OFF) val.setText("已关闭");
+                else if (state == ToggleState.ON) val.setText("开关已打开");
+                else if (state == ToggleState.OFF) val.setText("开关已关闭");
                 else val.setText("无法读取");
             });
         }
@@ -3173,8 +3566,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         } else {
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
             hlp.setMargins(dp(20), 0, dp(20), dp(14));
-            card.addView(swHintBox("文件管理已关闭",
-                    "打开后这里会展开：访问地址、访问 PIN、共享目录、最近日志，以及网页端权限开关（浏览 / 下载 / 上传 / 删除 / 重命名）。"), hlp);
+            card.addView(swHintBox("文件管理开关已关闭",
+                    "仅在可信网络开启。请妥善保管 PIN，按需开放上传和删除权限。"), hlp);
             card.addView(swInfoRow(R.drawable.ic_files, SW_PINK, "访问地址", "同一热点 / 局域网内浏览器打开", "启动后显示"));
             card.addView(swDivider(84));
             card.addView(swInfoRow(R.drawable.ic_perms, SW_YELLOW, "访问 PIN", "每次启动生成，可随时更换", "启动后生成"));
@@ -3209,14 +3602,14 @@ public class MainActivity extends ImmersiveBaseActivity {
         final List<Feature> tasks = taskFeatures();
         LinearLayout r1 = swRow(1.05f, 18);
         final LinearLayout bentoBoot = swBentoCard(R.drawable.ic_boottask, SW_ORANGE, "开机任务",
-                "自定义开机自动执行任务", "读取中…", gxGreen(), this::openBootTask);
+                "开机自动执行命令", "读取中…", gxGreen(), this::openBootTask);
         final LinearLayout bentoShell = swBentoCard(R.drawable.ic_shell, SW_TEAL, "Shell 终端",
-                "进入系统 Shell 命令终端", "root · uid 1000", gxSub(), this::openShell);
+                "执行系统命令", "谨慎操作", gxSub(), this::openShell);
         swCell(r1, bentoBoot, 1f, 18);
         swCell(r1, bentoShell, 1f, 0);
         page.addView(r1);
 
-        page.addView(swGroupHead("常用命令", "点击直接进入终端执行"));
+        page.addView(swGroupHead("常用命令", "点按打开终端，需手动输入"));
 
         LinearLayout r2 = swRow(1.85f, 12);
         LinearLayout cmdCard = swGroupCard();
@@ -3235,12 +3628,19 @@ public class MainActivity extends ImmersiveBaseActivity {
         swCell(r2, cmdCard, 1f, 0);
         page.addView(r2);
 
-        TextView note = swText("点击任意命令将打开 Shell 终端并自动填入；开机任务在每次车机启动后由后台服务执行。",
+        TextView note = swText("请手动输入命令，确认无误后再执行。已启用的开机任务每次开机自动运行一次。",
                 14, gxTertiary(), false);
         note.setPadding(dp(6), 0, dp(6), 0);
         page.addView(note);
 
+        loadTasksPage(bentoBoot);
+        pageRefreshers[MOD_TASKS] = () -> loadTasksPage(bentoBoot);
+    }
+
+/** 任务页开机任务数量：后台读取；缓存页复用时重新发起。 */
+    private void loadTasksPage(final LinearLayout bentoBoot) {
         final Context ctx = appCtx();
+        final Object token = statsPage;
         toggleExecutor.execute(() -> {
             int enabled = -1;
             try {
@@ -3248,7 +3648,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             } catch (Throwable ignored) { }
             final int n = enabled;
             mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                if (isFinishing() || isDestroyed() || token != statsPage) return;
                 if (n >= 0) swSetRowValue(bentoBoot, "已启用 " + n + " 项");
             });
         });
@@ -3259,7 +3659,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     private void buildSettingsPage(LinearLayout page) {
         final List<Feature> apps = appFeatures();
 
-        page.addView(swGroupHead("外观", "仅保留 Gnoix 风格这一版主题"));
+        page.addView(swGroupHead("外观", "选择助手的昼夜模式"));
         LinearLayout appearance = buildAppearanceCard();
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, 0, 1.25f);
         alp.bottomMargin = dp(16);
@@ -3283,7 +3683,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout aboutCard = swGroupCard();
         aboutCard.addView(swEntryRow(R.drawable.ic_info, SW_BLUE, "Aion Assistant",
                 "车机控制中心 · 版本 v" + com.aion.assistant.BuildConfig.VERSION_NAME
-                        + " (" + com.aion.assistant.BuildConfig.VERSION_CODE + ")", "已是最新", null));
+                        + " (" + com.aion.assistant.BuildConfig.VERSION_CODE + ")", "当前版本", null));
         aboutCard.addView(swDivider(84));
         aboutCard.addView(swEntryRow(R.drawable.ic_info, SW_GRAY, "开源与致谢",
                 "开源组件 / 项目仓库 / 版本信息", null, this::showThanksDialog));
@@ -3302,7 +3702,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         card.addView(swDivider(24));
         card.addView(swInfoRow(R.drawable.ic_display, SW_GRAY, "当前外观", "由上面的昼夜模式决定", swNightText()));
         card.addView(swDivider(84));
-        card.addView(swInfoRow(R.drawable.ic_info, SW_BLUE, "主题风格", "瓷白晨雾 / 深墨曜石 · 仅此一版", "Gnoix"));
+        card.addView(swInfoRow(R.drawable.ic_info, SW_BLUE, "主题风格", "日间 / 夜间", "浅色 / 深色"));
         return card;
     }
 
@@ -3378,13 +3778,13 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         // 访问地址
         LinearLayout addrBox = swInsetBox();
-        addrBox.addView(swText("访问地址（同一热点下浏览器打开）", 14, swSub(), false));
+        addrBox.addView(swText("访问地址（明文 HTTP · 仅限手机热点或可信局域网使用）", 14, swSub(), false));
         String[] ips = FileShareServer.listCandidateIPs();
         int shown = 0;
         if (ips != null) {
             for (final String ip : ips) {
-                if (ip == null || ip.trim().isEmpty() || shown >= 2) continue;
-                final String url = "http://" + ip.trim() + ":8088";
+                if (ip == null || ip.trim().isEmpty()) continue;
+                final String url = "http://" + ip.trim() + ":" + FileShareService.PORT;
                 LinearLayout addrRow = new LinearLayout(this);
                 addrRow.setOrientation(LinearLayout.HORIZONTAL);
                 addrRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -3443,10 +3843,16 @@ public class MainActivity extends ImmersiveBaseActivity {
         final TextView tvPin = swText("------", 30, accent, true);
         tvPin.setLetterSpacing(0.12f);
         pinRow.addView(tvPin, new LinearLayout.LayoutParams(0, -2, 1f));
-        pinRow.addView(swMiniButton("更换 PIN", accent, () -> {
-            FileShareService.rotatePin();
-            Toast.makeText(MainActivity.this, "PIN 已更换", Toast.LENGTH_SHORT).show();
-        }, true));
+        final TextView rotatePinButton = swMiniButton("更换 PIN", accent, () -> {
+            boolean changed = FileShareService.rotatePin();
+            char[] pin = FileShareService.getCurrentPin();
+            tvPin.setText(pin != null ? new String(pin) : "不可用");
+            Toast.makeText(MainActivity.this, changed ? "PIN 已更换" : "服务尚未启动，无法更换 PIN",
+                    Toast.LENGTH_SHORT).show();
+        }, true);
+        rotatePinButton.setEnabled(false);
+        rotatePinButton.setAlpha(0.5f);
+        pinRow.addView(rotatePinButton);
         pinBox.addView(pinRow);
         rightCol.addView(pinBox, new LinearLayout.LayoutParams(-1, 0, 1f));
 
@@ -3484,7 +3890,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         permRow.setBaselineAligned(false);
         addFilePermCard(permRow, "浏览目录", "列出共享目录文件", FileSharePrefs.isBrowse(ctx),
                 label -> FileSharePrefs.setBrowse(ctx, label), 12);
-        addFilePermCard(permRow, "下载文件", "支持断点续传 Range", FileSharePrefs.isDownload(ctx),
+        addFilePermCard(permRow, "下载文件", "支持断点续传", FileSharePrefs.isDownload(ctx),
                 label -> FileSharePrefs.setDownload(ctx, label), 12);
         addFilePermCard(permRow, "上传文件", "写入共享目录", FileSharePrefs.isUpload(ctx),
                 label -> FileSharePrefs.setUpload(ctx, label), 12);
@@ -3497,24 +3903,37 @@ public class MainActivity extends ImmersiveBaseActivity {
         // 服务状态 / PIN 异步出来，每 1 秒刷新一次（页面销毁自动停）
         final Runnable tick = new Runnable() {
             @Override public void run() {
-                if (!box.isAttachedToWindow()) return;
+                if (!resumed || !box.isAttachedToWindow()) return;
                 String state = FileShareService.getRuntimeState();
-                String label = "RUNNING".equals(state) ? "服务状态：已监听（端口 8088）"
+                boolean desired = FileSharePrefs.isEnabled(ctx);
+                boolean listening = desired && "RUNNING".equals(state);
+                String label = !desired ? "服务状态：未启用"
+                        : listening ? "服务状态：已监听（端口 8088）"
                         : "FAILED".equals(state) ? "服务状态：启动失败，请关闭后重试"
                         : "服务状态：正在启动，尚未确认监听";
                 if (!android.text.TextUtils.equals(tvState.getText(), label)) {
                     tvState.setText(label);
-                    tvState.setTextColor("RUNNING".equals(state) ? SW_GREEN : swSub());
+                    tvState.setTextColor(listening ? SW_GREEN : swSub());
                 }
-                char[] pin = FileShareService.getCurrentPin();
-                String pinText = "RUNNING".equals(state) && pin != null ? new String(pin) : "未启动";
+                char[] pin = listening ? FileShareService.getCurrentPin() : null;
+                String pinText = pin != null ? new String(pin) : "不可用";
                 if (!android.text.TextUtils.equals(tvPin.getText(), pinText)) tvPin.setText(pinText);
+                rotatePinButton.setEnabled(pin != null);
+                rotatePinButton.setAlpha(pin != null ? 1f : 0.5f);
                 box.postDelayed(this, 1000L);
             }
         };
         box.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View v) { box.removeCallbacks(tick); box.post(tick); }
-            @Override public void onViewDetachedFromWindow(View v) { box.removeCallbacks(tick); }
+            @Override public void onViewAttachedToWindow(View v) {
+                shareBox = box;
+                shareTick = tick;
+                box.removeCallbacks(tick);
+                if (resumed) box.post(tick);
+            }
+            @Override public void onViewDetachedFromWindow(View v) {
+                box.removeCallbacks(tick);
+                if (shareBox == box) { shareBox = null; shareTick = null; }
+            }
         });
         return box;
     }
@@ -3635,7 +4054,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         right.setLayoutParams(rlp);
         top.addView(right);
 
-        TextView status = swText("当前：" + (ours ? "已接管（壁纸服务运行中）" : "已开启，等待系统 bind"),
+        TextView status = swText("当前：" + (ours ? "已生效" : "已开启，等待系统应用壁纸"),
                 16, ours ? SW_GREEN : swSub(), false);
         right.addView(status);
         TextView hint = swText("只在桌面「车模模式」显示，地图模式下会被高德覆盖。", 15, swSub(), false);
@@ -3668,9 +4087,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         btns.addView(swMiniButton("更换图片", accent, () -> pickWallpaper(true), false));
         LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(-2, -2);
         blp2.leftMargin = dp(10);
-        btns.addView(swMiniButton("恢复原厂壁纸", accent, () -> {
+        btns.addView(swMiniButton("退出接管并恢复", accent, () -> {
             boolean ok = WallpaperController.restoreOriginal(appCtx());
-            Toast.makeText(MainActivity.this, ok ? "已恢复原厂壁纸" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
+            Toast.makeText(MainActivity.this, ok ? "已关闭自动接管，已提交壁纸恢复请求" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
             rebuildKeepScroll();
         }, true), blp2);
         LinearLayout.LayoutParams blp3 = new LinearLayout.LayoutParams(-2, -2);
@@ -3818,12 +4237,15 @@ public class MainActivity extends ImmersiveBaseActivity {
                 int idx;
                 try {
                     Context ctx = appCtx();
-                    if (com.aion.assistant.display.DisplayController.isAutoRotateEnabled(ctx)) {
+                    Boolean auto = SystemTools.isAutoRotateEnabled(ctx);
+                    if (auto == null) {
+                        idx = -1;
+                    } else if (auto) {
                         idx = 0;
                     } else {
                         // user_rotation 0/1/2/3 → 选项 1..4（0° / 90° / 180° / 270°）
-                        int rot = com.aion.assistant.display.DisplayController.readUserRotation(ctx);
-                        idx = rot + 1;
+                        int rot = SystemTools.readUserRotationForDisplay(ctx);
+                        idx = rot < 0 ? -1 : rot + 1;
                     }
                 } catch (Throwable t) {
                     idx = -1;
@@ -3835,7 +4257,7 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         @Override public void select(final int index, final IndexCallback callback) {
             com.aion.assistant.display.DisplayController.ResultCallback done = success -> read((actual, ignored) ->
-                    callback.onResult(actual, success ? null : "旋转方向设置未生效（权限不足？）"));
+                    callback.onResult(actual, success ? null : DisplayController.settingsFailureMessage(appCtx(), "旋转方向设置未生效（权限不足？）")));
             Context ctx = appCtx();
             if (index == 0) {
                 // 自动：开启自动旋转
@@ -3875,7 +4297,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             int millis = com.aion.assistant.display.DisplayController.SCREEN_OFF_OPTIONS[index];
             com.aion.assistant.display.DisplayController.setScreenOffTimeout(appCtx(), millis,
                     success -> read((actual, ignored) -> callback.onResult(actual,
-                            success ? null : "熄屏时间设置未生效（权限不足？）")));
+                            success ? null : DisplayController.settingsFailureMessage(appCtx(), "熄屏时间设置未生效（权限不足？）"))));
         }
     };
     /** 遍历视图树，触发所有胶囊 / 选项按真实状态刷新（每次回到首页、切换模块时调用）。 */
@@ -3917,21 +4339,21 @@ public class MainActivity extends ImmersiveBaseActivity {
                 // 与 DisplayActivity.onGlobalImmersiveToggleClicked 相同的二次确认文案
                 immersiveBuilder()
                         .setTitle("开启全局沉浸？")
-                        .setMessage("所有 App 都将隐藏状态栏和导航栏（本助手除外，开关够得着）。\n\n"
+                        .setMessage("所有 App 都将隐藏状态栏和导航栏（本助手除外）。\n\n"
                                 + "⚠️ 风险：车机底栏（主页/空调）可能一并被隐藏，上滑未必呼得出。\n"
                                 + "回不来时：长按悬浮球选「关闭全局沉浸」，或回本页点「全部关闭并恢复」。")
                         .setNegativeButton("取消", (d, w) -> callback.onResult(readNow(), null))
                         .setPositiveButton("开启", (d, w) ->
                                 com.aion.assistant.display.DisplayController.enableGlobalImmersive(appCtx(), success -> {
                                     if (isFinishing() || isDestroyed()) return;
-                                    callback.onResult(readNow(), success ? null : "全局沉浸写入失败（权限不足？）");
+                                    callback.onResult(readNow(), success ? null : DisplayController.settingsFailureMessage(appCtx(), "全局沉浸写入失败（权限不足？）"));
                                 }))
                         .show();
                 return;
             }
             com.aion.assistant.display.DisplayController.disableGlobalImmersive(appCtx(), success -> {
                 if (isFinishing() || isDestroyed()) return;
-                callback.onResult(readNow(), success ? null : "关闭全局沉浸失败（权限不足？）");
+                callback.onResult(readNow(), success ? null : DisplayController.settingsFailureMessage(appCtx(), "关闭全局沉浸失败（权限不足？）"));
             });
         }
     };
@@ -4173,10 +4595,29 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
     }
 
+    private boolean resumed;
+    private Runnable mediaPreviewRefresh;
+    private int mediaPreviewGeneration;
+    private View shareBox;
+    private Runnable shareTick;
+
+    @Override protected void onPause() {
+        resumed = false;
+        mediaPreviewGeneration++;
+        if (shareBox != null && shareTick != null) shareBox.removeCallbacks(shareTick);
+        super.onPause();
+    }
+
     /** 每次回到首页时刷新全部胶囊开关和底部状态（沿用 refreshAdbStatus 的时机）。 */
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        if (mediaPreviewRefresh != null) mediaPreviewRefresh.run();
+        if (shareBox != null && shareTick != null) {
+            shareBox.removeCallbacks(shareTick);
+            shareBox.post(shareTick);
+        }
         if (palette == null) return;
         refreshAdbStatus();
         // 胶囊状态以真实读回为准：从子页面返回后异步刷新，不重建列表、不丢滚动位置
@@ -4189,8 +4630,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         final int enabled = AdbController.readAdbEnabled(this);
         String port = AdbController.readTcpPort(this);
         String portText = port == null || port.isEmpty() ? "未设置" : port;
-        String message = "adb_enabled = " + enabled + (enabled == 1 ? "（开启）" : "（关闭）")
-                + "\nTCP 端口 = " + portText;
+        String message = (enabled == 1 ? "ADB 已开启" : "ADB 已关闭")
+                + "\nTCP 端口：" + portText;
 
         AlertDialog adbDialog = immersiveBuilder()
                 .setTitle("ADB 开关")
@@ -4210,7 +4651,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                                 Toast.LENGTH_SHORT).show();
                     } else {
                         Toast.makeText(this,
-                                "❌ 写入未生效（当前 adb_enabled=" + now + "）",
+                                (now == 1 ? "未能关闭 ADB" : "未能开启 ADB"),
                                 Toast.LENGTH_LONG).show();
                     }
                     refreshAdbStatus();
@@ -4220,8 +4661,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         adbDialog.setOnShowListener(ignored -> adbDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             int current = AdbController.readAdbEnabled(this);
             String currentPort = AdbController.readTcpPort(this);
-            adbDialog.setMessage("adb_enabled = " + current + (current == 1 ? "（开启）" : "（关闭）")
-                    + "\nTCP 端口 = " + (currentPort == null || currentPort.isEmpty() ? "未设置" : currentPort));
+            adbDialog.setMessage((current == 1 ? "ADB 已开启" : "ADB 已关闭")
+                    + "\nTCP 端口：" + (currentPort == null || currentPort.isEmpty() ? "未设置" : currentPort));
             adbDialog.getButton(AlertDialog.BUTTON_POSITIVE).setText(current == 1 ? "关闭 ADB" : "打开 ADB");
             refreshAdbStatus();
         }));
@@ -4268,13 +4709,11 @@ public class MainActivity extends ImmersiveBaseActivity {
                 .setTitle("悬浮返回键")
                 .setMessage(message)
                 .setPositiveButton(on ? "关闭" : "开启", (dialog, which) -> {
-                    if (on) {
-                        BackKeyService.stop(this);
-                        Toast.makeText(this, "返回键已关闭", Toast.LENGTH_SHORT).show();
-                    } else {
-                        BackKeyService.start(this);
-                        Toast.makeText(this, "返回键已开启（屏幕右侧悬浮按钮）", Toast.LENGTH_SHORT).show();
-                    }
+                    backKeyToggle.set(!on, (state, error) -> {
+                        if (error != null && !isFinishing() && !isDestroyed()) {
+                            Toast.makeText(this, error, Toast.LENGTH_SHORT).show();
+                        }
+                    });
                 })
                 .setNegativeButton("取消", null)
                 .show();

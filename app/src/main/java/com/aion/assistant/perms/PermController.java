@@ -52,7 +52,7 @@ import java.util.Set;
  * UI 层的置灰只是第一道提示，这里每个写入口还会再拦一次。本模块不提供「一键全授权」。</p>
  *
  * <p><b>线程</b>：会做 binder IPC / 读包信息，{@link #loadApps}、{@link #loadAppDetail} 尤其重，
- * 调用方要放到后台线程；{@link Result} 里带着操作后读回校验的真实状态，UI 直接回写开关即可。</p>
+ * 调用方要放到后台线程；{@link Result} 里带着读回状态，未知时不可回写布尔开关。</p>
  */
 public final class PermController {
 
@@ -462,6 +462,38 @@ public final class PermController {
         }
     }
 
+    /** 仅 ON 表示显式允许；合法的默认模式不是读失败，也不证明已禁止。 */
+    public enum State {
+        ON(""), OFF(""), DEFAULT("默认"), ERRORED("报错"), FOREGROUND("仅前台"), UNKNOWN("状态未知");
+
+        public final String label;
+
+        State(String label) {
+            this.label = label;
+        }
+
+        static State runtime(int value) {
+            if (value == PackageManager.PERMISSION_GRANTED) return ON;
+            if (value == PackageManager.PERMISSION_DENIED) return OFF;
+            return UNKNOWN;
+        }
+
+        static State op(int mode) {
+            switch (mode) {
+                case AppOpsManager.MODE_ALLOWED: return ON;
+                case AppOpsManager.MODE_IGNORED: return OFF;
+                case AppOpsManager.MODE_DEFAULT: return DEFAULT;
+                case AppOpsManager.MODE_ERRORED: return ERRORED;
+                case AppOpsManager.MODE_FOREGROUND: return FOREGROUND;
+                default: return UNKNOWN;
+            }
+        }
+
+        Boolean allowed() {
+            return this == UNKNOWN ? null : Boolean.valueOf(this == ON);
+        }
+    }
+
     /** 权限详情里的一行（运行时权限 或 AppOps 开关）：不可变数据 + 当前状态快照 */
     public static final class PermItem {
         /** 运行时权限名（AppOps 项为 ""） */
@@ -476,32 +508,31 @@ public final class PermController {
         public final String explain;
         /** true = AppOps 开关；false = 运行时危险权限 */
         public final boolean appOp;
-        /** 快照：true = 已授予（checkPermission==GRANTED）/ 已允许（AppOps mode==ALLOWED） */
-        public final boolean enabled;
+        public final State state;
 
         private PermItem(String permission, String op, String title, String detail,
-                         String explain, boolean appOp, boolean enabled) {
+                         String explain, boolean appOp, State state) {
             this.permission = permission == null ? "" : permission;
             this.op = op == null ? "" : op;
             this.title = title == null ? "" : title;
             this.detail = detail == null ? "" : detail;
             this.explain = explain == null ? "" : explain;
             this.appOp = appOp;
-            this.enabled = enabled;
+            this.state = state;
         }
 
-        static PermItem runtime(String permission, String title, String explain, boolean enabled) {
-            return new PermItem(permission, null, title, permission, explain, false, enabled);
+        static PermItem runtime(String permission, String title, String explain, State state) {
+            return new PermItem(permission, null, title, permission, explain, false, state);
         }
 
-        static PermItem appOp(OpSpec spec, boolean enabled) {
-            return new PermItem(null, spec.op, spec.title, spec.detail, spec.explain, true, enabled);
+        static PermItem appOp(OpSpec spec, State state) {
+            return new PermItem(null, spec.op, spec.title, spec.detail, spec.explain, true, state);
         }
 
         @Override
         public String toString() {
             return "PermItem{" + (appOp ? "op=" + op : "perm=" + permission)
-                    + ", title=" + title + ", enabled=" + enabled + "}";
+                    + ", title=" + title + ", state=" + state + "}";
         }
     }
 
@@ -526,6 +557,8 @@ public final class PermController {
         /** AppOps 项总数 / 已允许数 */
         public final int opTotal;
         public final int opAllowed;
+        public final int runtimeUnknown;
+        public final int opUnknown;
 
         AppPerms(String packageName, String label, boolean systemApp, boolean critical,
                  List<PermItem> runtime, List<PermItem> ops) {
@@ -540,26 +573,20 @@ public final class PermController {
             this.ops = Collections.unmodifiableList(
                     ops == null ? new ArrayList<PermItem>() : ops);
 
-            int rtTotal = 0;
-            int rtOn = 0;
-            for (int i = 0; i < this.runtime.size(); i++) {
-                rtTotal++;
-                if (this.runtime.get(i).enabled) {
-                    rtOn++;
-                }
+            runtimeTotal = this.runtime.size();
+            opTotal = this.ops.size();
+            runtimeGranted = count(this.runtime, State.ON);
+            opAllowed = count(this.ops, State.ON);
+            runtimeUnknown = count(this.runtime, State.UNKNOWN);
+            opUnknown = count(this.ops, State.UNKNOWN);
+        }
+
+        private static int count(List<PermItem> items, State state) {
+            int total = 0;
+            for (PermItem item : items) {
+                if (item.state == state) total++;
             }
-            int oTotal = 0;
-            int oOn = 0;
-            for (int i = 0; i < this.ops.size(); i++) {
-                oTotal++;
-                if (this.ops.get(i).enabled) {
-                    oOn++;
-                }
-            }
-            this.runtimeTotal = rtTotal;
-            this.runtimeGranted = rtOn;
-            this.opTotal = oTotal;
-            this.opAllowed = oOn;
+            return total;
         }
 
         /** 列表 / 标题里用的名字：有中文名就拼成「Clock（时钟）」，没有就用原来的 label */
@@ -582,14 +609,20 @@ public final class PermController {
             return runtimeTotal == 0 && opTotal == 0;
         }
 
-        /** 列表项里显示的一句话摘要 */
+        public String runtimeSummary() {
+            return "危险权限 " + summary(runtimeTotal, runtimeGranted, runtimeUnknown);
+        }
+
+        public String opSummary() {
+            return "特殊权限 " + summary(opTotal, opAllowed, opUnknown);
+        }
+
+        private static String summary(int total, int allowed, int unknown) {
+            return (unknown == 0 ? "" : "未知 " + unknown + " · ") + total + " 项 · 已允许 " + allowed;
+        }
+
         public String summaryText() {
-            StringBuilder sb = new StringBuilder();
-            sb.append("危险权限 ").append(runtimeTotal).append(" 项 · 已允许 ").append(runtimeGranted);
-            if (opTotal > 0) {
-                sb.append("　｜　特殊权限 ").append(opTotal).append(" 项 · 已允许 ").append(opAllowed);
-            }
-            return sb.toString();
+            return runtimeSummary() + (opTotal > 0 ? "　｜　" + opSummary() : "");
         }
 
         @Override
@@ -603,26 +636,28 @@ public final class PermController {
     public static final class Result {
         public final boolean ok;
         public final String message;
-        /** 操作后从系统读回的**真实**状态（true = 已授予 / 已允许）；UI 用它回写开关 */
-        public final boolean enabled;
+        /** 写调用未抛错，不表示已生效；ok 还要求读回严格匹配目标。 */
+        public final boolean writeSucceeded;
+        public final State state;
 
-        private Result(boolean ok, String message, boolean enabled) {
+        private Result(boolean ok, boolean writeSucceeded, String message, State state) {
             this.ok = ok;
+            this.writeSucceeded = writeSucceeded;
             this.message = message == null ? "" : message;
-            this.enabled = enabled;
+            this.state = state;
         }
 
-        public static Result ok(String message, boolean enabled) {
-            return new Result(true, message, enabled);
+        public static Result ok(String message, State state) {
+            return new Result(true, true, message, state);
         }
 
-        public static Result fail(String message, boolean enabled) {
-            return new Result(false, message, enabled);
+        public static Result fail(String message, State state, boolean writeSucceeded) {
+            return new Result(false, writeSucceeded, message, state);
         }
 
         @Override
         public String toString() {
-            return (ok ? "成功: " : "失败: ") + message + " (enabled=" + enabled + ")";
+            return (ok ? "成功: " : "失败: ") + message + " (state=" + state + ")";
         }
     }
 
@@ -729,7 +764,7 @@ public final class PermController {
                 declared.add(perm);
                 // 1) 运行时危险权限：protectionLevel 基础级别 == PROTECTION_DANGEROUS(1)
                 if (protectionLevel(pm, perm, levelCache) == PermissionInfo.PROTECTION_DANGEROUS) {
-                    final boolean granted = isRuntimeGranted(pm, pkg, perm);
+                    final State granted = readRuntimeState(pm, pkg, perm);
                     runtime.add(PermItem.runtime(perm, permissionTitle(pm, perm),
                             permissionExplain(pm, perm), granted));
                 }
@@ -745,7 +780,7 @@ public final class PermController {
                     continue;
                 }
                 final int mode = readOpMode(app, uid, pkg, spec.op);
-                ops.add(PermItem.appOp(spec, mode == AppOpsManager.MODE_ALLOWED));
+                ops.add(PermItem.appOp(spec, State.op(mode)));
             }
         }
 
@@ -856,36 +891,29 @@ public final class PermController {
     // 读状态：运行时权限 / AppOps
     // ------------------------------------------------------------------
 
-    /** 运行时权限是否已授予（读回校验：PackageManager.checkPermission == GRANTED） */
-    public static boolean isRuntimeGranted(Context context, String packageName, String permission) {
-        return isRuntimeGranted(safeAppContext(context).getPackageManager(), packageName, permission);
+    /** 是否已授予；读取失败返回 null。 */
+    public static Boolean isRuntimeGranted(Context context, String packageName, String permission) {
+        return readRuntimeState(safeAppContext(context).getPackageManager(), packageName, permission).allowed();
     }
 
-    private static boolean isRuntimeGranted(PackageManager pm, String packageName, String permission) {
+    private static State readRuntimeState(PackageManager pm, String packageName, String permission) {
         try {
-            return pm.checkPermission(permission, packageName) == PackageManager.PERMISSION_GRANTED;
+            return State.runtime(pm.checkPermission(permission, packageName));
         } catch (Throwable t) {
             Log.w(TAG, "checkPermission 失败: " + packageName + " / " + permission, t);
-            return false;
+            return State.UNKNOWN;
         }
     }
 
-    /** 某应用的某个 AppOps 开关是否「已允许」（mode == MODE_ALLOWED） */
-    public static boolean isOpAllowed(Context context, String packageName, String op) {
-        final Context app = safeAppContext(context);
-        try {
-            final int uid = app.getPackageManager().getApplicationInfo(packageName, 0).uid;
-            return readOpMode(app, uid, packageName, op) == AppOpsManager.MODE_ALLOWED;
-        } catch (Throwable t) {
-            Log.w(TAG, "isOpAllowed 失败: " + packageName + " / " + op, t);
-            return false;
-        }
+    /** 是否显式允许；读取失败返回 null。 */
+    public static Boolean isOpAllowed(Context context, String packageName, String op) {
+        return State.op(getOpMode(context, packageName, op)).allowed();
     }
 
     /**
      * 读某个应用某条 AppOps 的当前模式。
      *
-     * @return AppOpsManager.MODE_* 之一；读失败返回 MODE_DEFAULT(3)（视为「未显式设置」→ 开关显示关）
+     * @return AppOpsManager.MODE_* 之一；读失败返回 -1（未知）
      */
     public static int getOpMode(Context context, String packageName, String op) {
         final Context app = safeAppContext(context);
@@ -894,7 +922,7 @@ public final class PermController {
             return readOpMode(app, uid, packageName, op);
         } catch (Throwable t) {
             Log.w(TAG, "getOpMode 失败: " + packageName + " / " + op, t);
-            return AppOpsManager.MODE_DEFAULT;
+            return -1;
         }
     }
 
@@ -903,7 +931,7 @@ public final class PermController {
      * 但 SDK 到 Q 才公开 → 走反射；任何模式都原样返回 0/1/2/3，不像 checkOp 会在 MODE_ERRORED 时抛异常），
      * 反射失败再退回公开的 {@link AppOpsManager#checkOpNoThrow(String, int, String)}。
      *
-     * @return AppOpsManager.MODE_* 之一；读失败返回 MODE_DEFAULT(3)
+     * @return AppOpsManager.MODE_* 之一；读失败返回 -1（未知）
      */
     /** unsafeCheckOpNoThrow 的方法句柄：只查一次（API 28+ 才有），查不到返回 null，不再重复抛异常 */
     private static volatile boolean sUnsafeOpChecked = false;
@@ -957,7 +985,7 @@ public final class PermController {
         try {
             return aom.checkOpNoThrow(op, uid, packageName);
         } catch (Throwable t) {
-            // 权限不足 / 厂商 ROM 改了实现：读不到就当「未设置」，不要崩
+            // 权限不足 / 厂商 ROM 改了实现：读不到不等于「未设置」，不要崩
             Log.w(TAG, "读 AppOps 失败: " + op + " / " + packageName, t);
             return -1; // UNKNOWN, cannot prove a permission was disabled
         }
@@ -985,7 +1013,7 @@ public final class PermController {
         if (AppManager.isCriticalSystemPackage(packageName)
                 || com.aion.assistant.core.SafetyPolicy.blocksDestructiveOperation(app, packageName)) {
             Log.w(TAG, "拒绝修改关键系统应用权限: " + packageName);
-            return Result.fail(BLOCKED_MESSAGE, isRuntimeGranted(app, packageName, permission));
+            return Result.fail(BLOCKED_MESSAGE, readRuntimeState(app.getPackageManager(), packageName, permission), false);
         }
         final PackageManager pm = app.getPackageManager();
         final String title = permissionTitle(pm, permission);
@@ -1007,17 +1035,18 @@ public final class PermController {
         }
 
         // 读回校验：不管 API 有没有抛异常，都问系统现在的真实状态
-        final boolean after;
+        final State after;
         try {
-            after = pm.checkPermission(permission, packageName) == PackageManager.PERMISSION_GRANTED;
+            after = State.runtime(pm.checkPermission(permission, packageName));
         } catch (Throwable t) {
-            return Result.fail("权限状态读取失败，未确认修改结果：" + describe(t), false);
+            return Result.fail((err == null ? "" : "写入失败：" + err + "；")
+                    + "权限状态读取失败，未确认修改结果：" + describe(t), State.UNKNOWN, err == null);
         }
-        if (err == null && after == grant) {
+        if (err == null && after == (grant ? State.ON : State.OFF)) {
             return Result.ok((grant ? "已允许：" : "已禁止：") + title + "（" + packageName + "）", after);
         }
-        final String reason = err != null ? err : "读回校验未生效";
-        return Result.fail((grant ? "没能允许：" : "没能禁止：") + title + "（" + reason + "）", after);
+        final String reason = err != null ? err : (after == State.UNKNOWN ? "状态未知" : "读回校验未生效");
+        return Result.fail((grant ? "没能允许：" : "没能禁止：") + title + "（" + reason + "）", after, err == null);
     }
 
     // ------------------------------------------------------------------
@@ -1039,21 +1068,21 @@ public final class PermController {
         if (AppManager.isCriticalSystemPackage(packageName)
                 || com.aion.assistant.core.SafetyPolicy.blocksDestructiveOperation(app, packageName)) {
             Log.w(TAG, "拒绝修改关键系统应用 AppOps: " + packageName);
-            return Result.fail(BLOCKED_MESSAGE, false);
+            return Result.fail(BLOCKED_MESSAGE, State.UNKNOWN, false);
         }
         final String name = title == null || title.isEmpty() ? op : title;
         int uid;
         try {
             uid = app.getPackageManager().getApplicationInfo(packageName, 0).uid;
         } catch (Throwable t) {
-            return Result.fail("取不到应用 uid：" + describe(t), false);
+            return Result.fail("取不到应用 uid：" + describe(t), State.UNKNOWN, false);
         }
 
         String err = null;
         try {
             AppOpsManager aom = (AppOpsManager) app.getSystemService(Context.APP_OPS_SERVICE);
             if (aom == null) {
-                return Result.fail("系统没有 AppOpsManager，无法修改：" + name, false);
+                return Result.fail("系统没有 AppOpsManager，无法修改：" + name, State.UNKNOWN, false);
             }
             // AppOpsManager.setMode(String,int,String,int) 在 SDK stub 里是 @hide → 反射调用
             Method setMode = AppOpsManager.class.getMethod("setMode",
@@ -1070,12 +1099,12 @@ public final class PermController {
 
         // 读回校验
         final int mode = readOpMode(app, uid, packageName, op);
-        final boolean now = mode == AppOpsManager.MODE_ALLOWED;
+        final State now = State.op(mode);
         if (err == null && mode == (allow ? AppOpsManager.MODE_ALLOWED : AppOpsManager.MODE_IGNORED)) {
             return Result.ok((allow ? "已允许：" : "已禁止：") + name + "（" + packageName + "）", now);
         }
         final String reason = err != null ? err : ("读回 mode=" + modeText(mode));
-        return Result.fail((allow ? "没能允许：" : "没能禁止：") + name + "（" + reason + "）", now);
+        return Result.fail((allow ? "没能允许：" : "没能禁止：") + name + "（" + reason + "）", now, err == null);
     }
 
     /**
@@ -1085,7 +1114,7 @@ public final class PermController {
      */
     public static Result setEnabled(Context context, String packageName, PermItem item, boolean enable) {
         if (item == null) {
-            return Result.fail("权限项为空", false);
+            return Result.fail("权限项为空", State.UNKNOWN, false);
         }
         if (item.appOp) {
             return setOpMode(context, packageName, item.op, item.title, enable);
@@ -1134,6 +1163,8 @@ public final class PermController {
                 return "报错";
             case AppOpsManager.MODE_DEFAULT:
                 return "默认";
+            case AppOpsManager.MODE_FOREGROUND:
+                return "仅前台";
             default:
                 return "未知(" + mode + ")";
         }

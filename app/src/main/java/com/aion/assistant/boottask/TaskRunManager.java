@@ -44,20 +44,36 @@ public final class TaskRunManager {
         }
     }
     private SharedPreferences storage;
+    private String bootIdentity = "";
     private void restore(Context app) {
         try {
+            String currentBoot = BootTaskReceiver.readBootIdentity(app);
+            if (currentBoot == null) currentBoot = "";
             SharedPreferences p=app.getSharedPreferences("aion_owned_runs_v1", Context.MODE_PRIVATE);
             synchronized (this) {
                 storage=p;
+                bootIdentity=currentBoot;
                 for (String kind: KINDS) {
                     String state=p.getString(kind+".state", "");
                     if (state.isEmpty()) continue;
                     String id=p.getString(kind+".id", "");
                     String output=p.getString(kind+".output", "");
+                    String savedBoot=p.getString(kind+".boot", "");
+                    boolean newBoot=BootTaskReceiver.isConfirmedNewBoot(savedBoot, currentBoot);
                     if (inFlight(state)) {
-                        state="UNKNOWN";
-                        output=tail(output+"\n[进程重建：上次在途作业结果/残留 UNKNOWN，不自动重跑；须先人工核实]\n");
-                        quarantined=true;
+                        if (newBoot) {
+                            state="CANCELLED";
+                            output=tail(output+"\n[车机已重启：上次在途作业因断电中断，不自动重跑；新开机周期已自动恢复可用]\n");
+                            save(new Snapshot(id,kind,state,output,false));
+                        } else {
+                            state="UNKNOWN";
+                            output=tail(output+"\n[进程重建：上次在途作业结果/残留 UNKNOWN，不自动重跑；须先人工核实]\n");
+                            quarantined=true;
+                            save(new Snapshot(id,kind,state,output,false));
+                        }
+                    } else if ("UNKNOWN".equals(state) && newBoot) {
+                        state="CANCELLED";
+                        output=tail(output+"\n[车机已重启：跨开机周期自动解除旧锁定，未自动重跑]\n");
                         save(new Snapshot(id,kind,state,output,false));
                     }
                     if ("UNKNOWN".equals(state)) quarantined=true;
@@ -79,6 +95,43 @@ public final class TaskRunManager {
     public synchronized boolean isQuarantined() { return quarantined; }
     public synchronized Snapshot snapshot(String kind) { return latest.get(kind); }
     public synchronized String activeKind() { return owner == null ? "" : owner.kind; }
+
+    /** Novice-friendly manual recovery when no active owner or uncleaned shell process group remains. */
+    public synchronized boolean resetQuarantine() {
+        if (!ready || owner != null || BootTaskExecutor.isShellQuarantined() || storage == null) return false;
+        for (String kind : KINDS) {
+            Snapshot item = latest.get(kind);
+            if (item != null && "UNKNOWN".equals(item.state)) {
+                Snapshot cleared = new Snapshot(item.runId, kind, "CANCELLED",
+                        tail(item.output + "\n[用户已手动解除异常锁定，未自动重跑旧作业]\n"), false);
+                if (!save(cleared)) return false;
+                latest.put(kind, cleared);
+            }
+        }
+        quarantined = false;
+        return true;
+    }
+
+    /** Read-only summary: deliberately excludes command text and captured output. */
+    public synchronized String diagnosticSummary() {
+        String gate = !ready ? "正在读取记录" : quarantined ? "已隔离，禁止提交新作业"
+                : owner != null ? "作业占用中" : "空闲";
+        StringBuilder text = new StringBuilder("作业状态：").append(gate);
+        if (latest.isEmpty()) return text.append("\n暂无可用作业记录").toString();
+        text.append("\n各类最近记录（未记录时间）");
+        for (String kind : KINDS) {
+            Snapshot item = latest.get(kind);
+            if (item == null) continue;
+            // Restored IDs and states are strings from storage. Do not echo arbitrary content.
+            String id = item.runId != null && item.runId.matches(
+                    "[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}") ? item.runId : "不可用";
+            String state = item.state;
+            if (!inFlight(state) && !"FINISHED".equals(state) && !"CANCELLED".equals(state)
+                    && !"FAILED".equals(state)) state = "UNKNOWN";
+            text.append("\n").append(kind).append(" · ").append(state).append(" · ID=").append(id);
+        }
+        return text.toString();
+    }
 
     /** Never queues another job behind an active batch. Rejection means no Work was run. */
     public synchronized boolean submit(String kind, Work work, Runnable finished) {
@@ -142,11 +195,17 @@ public final class TaskRunManager {
         }
     }
     private boolean save(Snapshot value) {
-        return storage.edit().putString(value.kind+".id",value.runId)
-                .putString(value.kind+".state",value.state).putString(value.kind+".output",tail(value.output)).commit();
+        SharedPreferences.Editor ed = storage.edit()
+                .putString(value.kind+".id",value.runId)
+                .putString(value.kind+".state",value.state)
+                .putString(value.kind+".output",tail(value.output));
+        if (bootIdentity != null && !bootIdentity.isEmpty()) {
+            ed.putString(value.kind+".boot", bootIdentity);
+        }
+        return ed.commit();
     }
     private static String tail(String text) {
         if (text==null) return "";
-        return text.length()>65536 ? text.substring(text.length()-65536) : text;
+        return text.substring(BootTaskExecutor.logTailStart(text, 65536));
     }
 }

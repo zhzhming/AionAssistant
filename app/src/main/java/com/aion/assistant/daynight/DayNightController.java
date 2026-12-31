@@ -55,6 +55,9 @@ public final class DayNightController {
     /** 开机重试发广播的延时：0 / 3 / 8 / 15 / 30 / 60 / 120 秒（等高德进程起来，晚启动也覆盖） */
     private static final long[] BOOT_RETRY_DELAYS_MS =
             {0L, 3000L, 8000L, 15000L, 30000L, 60000L, 120000L};
+    private static final Object BOOT_RETRY_LOCK = new Object();
+    private static boolean bootRetriesScheduled;
+
     /** 高德协议固定 KEY_TYPE 值 */
     private static final int KEY_TYPE = 10048;
     /** 高德协议昼夜模式 extra 名 */
@@ -169,7 +172,13 @@ public final class DayNightController {
         if (context == null) {
             return false;
         }
-        return getPrefs(context).getBoolean(PREF_AUTO_FOLLOW, true);
+        try {
+            return getPrefs(context).getBoolean(PREF_AUTO_FOLLOW, true);
+        } catch (RuntimeException e) {
+            // 存储暂不可读时沿用功能默认开启，避免前台服务误停。
+            Log.w(TAG, "isAutoFollowEnabled failed, fallback to default true: " + e);
+            return true;
+        }
     }
 
     /**
@@ -181,6 +190,10 @@ public final class DayNightController {
         }
         getPrefs(context).edit().putBoolean(PREF_AUTO_FOLLOW, enabled).apply();
         Log.i(TAG, "setAutoFollowEnabled: " + enabled);
+        if (!enabled) {
+            try { context.stopService(new Intent(context, LampObserverService.class)); }
+            catch (RuntimeException failure) { Log.w(TAG, "stop day/night service rejected: " + failure); }
+        }
     }
 
     private static SharedPreferences getPrefs(Context context) {
@@ -421,7 +434,7 @@ public final class DayNightController {
                             return true;
                         }
                     }
-                    return false;
+                    // 部分车机 ROM 上 getRunningAppProcesses() 仅返回自身进程，继续走 /proc 兜底
                 }
             }
         } catch (Throwable t) {
@@ -495,7 +508,7 @@ public final class DayNightController {
     /**
      * 开机后重试补发昼夜广播：0 / 3 / 8 / 15 / 30 / 60 / 120 秒各发一次，等高德导航进程起来。
      * 每次都重新读车机当前昼夜状态（applyBySystem），不破坏现有 ui_night_mode / 车灯逻辑。
-     * 由 BootReceiver / LampBootReceiver 在开机时调用即可（本次不改这些模块）。
+     * 进程内幂等：双接收器、重复广播或并发调用只排一组。
      */
     public static void scheduleBootRetries(Context context) {
         if (context == null || !isAutoFollowEnabled(context)) {
@@ -503,18 +516,32 @@ public final class DayNightController {
         }
         final Context app = context.getApplicationContext() == null
                 ? context : context.getApplicationContext();
-        final Handler handler = new Handler(Looper.getMainLooper());
-        for (final long delay : BOOT_RETRY_DELAYS_MS) {
-            handler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        if (isAutoFollowEnabled(app)) applyBySystem(app);
-                    } catch (Throwable t) {
-                        Log.w(TAG, "boot retry failed: " + t);
-                    }
+        synchronized (BOOT_RETRY_LOCK) {
+            if (bootRetriesScheduled) {
+                Log.i(TAG, "scheduleBootRetries: already scheduled");
+                return;
+            }
+            final Handler handler = new Handler(Looper.getMainLooper());
+            final boolean[] accepted = {false}; // Accessed only under BOOT_RETRY_LOCK.
+            final Runnable retry = () -> {
+                synchronized (BOOT_RETRY_LOCK) {
+                    if (!accepted[0]) return;
                 }
-            }, delay);
+                try {
+                    if (isAutoFollowEnabled(app)) applyBySystem(app);
+                } catch (Throwable t) {
+                    Log.w(TAG, "boot retry failed: " + t);
+                }
+            };
+            for (final long delay : BOOT_RETRY_DELAYS_MS) {
+                if (!handler.postDelayed(retry, delay)) {
+                    handler.removeCallbacks(retry);
+                    Log.w(TAG, "scheduleBootRetries: handler rejected retry");
+                    return;
+                }
+            }
+            accepted[0] = true;
+            bootRetriesScheduled = true;
         }
         Log.i(TAG, "scheduleBootRetries: scheduled " + BOOT_RETRY_DELAYS_MS.length + " retries");
     }

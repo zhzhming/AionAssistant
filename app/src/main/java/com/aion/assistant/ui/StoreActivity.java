@@ -269,18 +269,27 @@ public class StoreActivity extends ImmersiveBaseActivity {
         mAdapter.notifyDataSetChanged();
         updateCountText();
 
+        boolean reserved = !mLoading && mAllApps.isEmpty();
+        if (mEtSearch != null) {
+            mEtSearch.setVisibility(reserved ? View.GONE : View.VISIBLE);
+        }
+
         // 空列表提示：加载中由 tv_loading 负责，加载完且没结果才显示 tv_empty
         if (!mLoading && mShownApps.isEmpty()) {
-            mTvEmpty.setText(mKeyword.isEmpty() ? "商店内容暂未开放" : "没有找到匹配「" + mKeyword + "」的应用");
+            mTvEmpty.setText(mAllApps.isEmpty()
+                    ? "本地商店 · 1.0 预留模块（暂未接入在线软件源）\n\n本版本仅保留独立安装框架与安全校验能力（HTTPS + SHA-256），不包含任何第三方商店源。"
+                    : "没有找到匹配「" + mKeyword + "」的应用");
             mTvEmpty.setVisibility(View.VISIBLE);
         } else {
             mTvEmpty.setVisibility(View.GONE);
         }
     }
 
-    /** 刷新右上角数量胶囊：不搜索时「共 N 款」，搜索时「匹配 N 款 · 共 M 款」。 */
+    /** 刷新右上角数量胶囊：空清单时显示「1.0 预留」，否则显示款数。 */
     private void updateCountText() {
-        if (mKeyword.isEmpty()) {
+        if (!mLoading && mAllApps.isEmpty()) {
+            mTvCount.setText("1.0 预留");
+        } else if (mKeyword.isEmpty()) {
             mTvCount.setText("共 " + mShownApps.size() + " 款");
         } else {
             mTvCount.setText("匹配 " + mShownApps.size() + " 款 · 共 " + mAllApps.size() + " 款");

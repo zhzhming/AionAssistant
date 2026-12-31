@@ -89,6 +89,7 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
     private boolean scanning = false;
     /** 当前详情页对应的应用；null = 不在详情页 */
     private PermController.AppPerms current;
+    private long detailRevision;
 
     /** 程序化 setChecked 时屏蔽监听（SwitchCompat.setChecked 会触发 OnCheckedChangeListener） */
     private boolean suppressSwitchCallback = false;
@@ -250,6 +251,7 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
      * 先用列表里的快照立刻渲染（秒开），再后台读一遍实时状态覆盖。
      */
     private void openDetail(final PermController.AppPerms app) {
+        final long revision = ++detailRevision;
         current = app;
         showingDetail = true;
 
@@ -277,11 +279,11 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
-                if (!showingDetail || current == null || !pkg.equals(current.packageName)) {
+                if (!showingDetail || revision != detailRevision || current == null || !pkg.equals(current.packageName)) {
                     return;   // 已经切走 / 退出详情了
                 }
                 if (fresh == null) {
-                    toast("应用已不存在：" + pkg, true);
+                    toast("应用权限状态未知，无法读取详情：" + pkg, true);
                     showListView();
                     return;
                 }
@@ -300,8 +302,8 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
     /** 详情页顶部那句白话说明：这个 App 是干嘛的 + 开关怎么用 + 每行写了什么 */
     private void setDetailIntro(PermController.AppPerms app) {
         tvDetailIntro.setText("「" + app.getDisplayName() + "」是" + app.explain + "。"
-                + "下面就是它的权限清单：开关打开 = 允许它用，关闭 = 禁止它用，点一下马上生效，不用重启。"
-                + "每项下面都写了「这是干嘛的、禁了会怎样」。");
+                + "开关表示显式允许；其余模式以行内标注为准。状态未知时请重新进入详情。"
+                + "请先查看各项权限的用途和影响。");
     }
 
     /** 应用信息卡右侧的 系统 / 用户 / 关键 标记 */
@@ -324,9 +326,9 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         currentRows.clear();
 
         // ---- 分组 1：运行时危险权限 ----
-        addSectionHeader("① 危险权限（相机、麦克风、定位这类，打开=允许，关闭=禁止）");
+        addSectionHeader("① 危险权限");
         if (app.runtime.isEmpty()) {
-            addHintRow("这个 App 没有申请危险权限（相机、麦克风、定位这类）。");
+            addHintRow("未申请危险权限。");
         } else {
             for (int i = 0; i < app.runtime.size(); i++) {
                 addPermRow(app.runtime.get(i), app);
@@ -334,9 +336,9 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         }
 
         // ---- 分组 2：AppOps 特殊权限 ----
-        addSectionHeader("② 特殊权限（悬浮窗 / 修改系统设置 / 安装未知来源，打开=允许，关闭=禁止）");
+        addSectionHeader("② 特殊权限");
         if (app.ops.isEmpty()) {
-            addHintRow("这个 App 没有申请特殊权限（悬浮窗、修改系统设置、安装未知来源）。");
+            addHintRow("未申请特殊权限。");
         } else {
             for (int i = 0; i < app.ops.size(); i++) {
                 addPermRow(app.ops.get(i), app);
@@ -344,8 +346,8 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         }
 
         if (app.critical) {
-            addHintRow("🔒 关键系统应用，开关已锁定：它管着桌面 / 系统设置 / 电话这类核心功能，"
-                    + "权限被乱改可能让车机出错甚至打不开，所以这里一律不让改。");
+            addHintRow("🔒 关键应用权限已锁定，"
+                    + "修改可能导致车机异常或无法启动。");
         }
 
         // 空态提示
@@ -384,11 +386,11 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
 
         final TextView explain = row.findViewById(R.id.tv_perm_explain);
 
-        name.setText(item.title);
+        final PermRow permRow = new PermRow(item, name, sw);
         detail.setText(item.detail);
         // 白话解释：这项权限能干嘛 + 禁止后会怎样（看不懂权限名也能看这句）
         explain.setText(item.explain);
-        setSwitchQuietly(sw, item.enabled);
+        bindState(permRow, item.state);
 
         if (app.critical) {
             // 关键系统应用：开关置灰锁定，点整行只弹提示，绝不执行操作
@@ -403,11 +405,11 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
                 if (suppressSwitchCallback) {
                     return;
                 }
-                onSwitchChanged(item, isChecked, sw, app);
+                onSwitchChanged(permRow, isChecked, app);
             });
         }
 
-        currentRows.add(new PermRow(item, sw));
+        currentRows.add(permRow);
         llPermList.addView(row);
         addDivider();
     }
@@ -435,12 +437,24 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
         }
     }
 
-    /** 按每一行开关的实际位置重算「已授予 / 已允许」统计 */
+    private void bindState(PermRow row, PermController.State state) {
+        row.state = state;
+        row.name.setText((state.label.isEmpty() ? "" : "【" + state.label + "】") + row.item.title);
+        if (state == PermController.State.UNKNOWN) {
+            row.sw.setVisibility(View.GONE);
+            return;
+        }
+        setSwitchQuietly(row.sw, state == PermController.State.ON);
+        row.sw.setVisibility(View.VISIBLE);
+    }
+
+    /** 只统计读回值，不使用开关的临时位置。 */
     private void refreshStats() {
-        int rtTotal = 0, rtOn = 0, opTotal = 0, opOn = 0;
+        int rtTotal = 0, rtOn = 0, opTotal = 0, opOn = 0, unknown = 0;
         for (int i = 0; i < currentRows.size(); i++) {
             PermRow row = currentRows.get(i);
-            boolean on = row.sw.isChecked();
+            boolean on = row.state == PermController.State.ON;
+            if (row.state == PermController.State.UNKNOWN) unknown++;
             if (row.item.appOp) {
                 opTotal++;
                 if (on) {
@@ -454,9 +468,10 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
             }
         }
         // 统计用白话：已允许几项 / 共几项（危险权限、特殊权限各多少）
-        tvDetailStats.setText("已允许 " + (rtOn + opOn) + " / " + (rtTotal + opTotal) + " 项"
+        String prefix = unknown == 0 ? "" : "未知 " + unknown + " · ";
+        tvDetailStats.setText(prefix + "已允许 " + (rtOn + opOn) + " / " + (rtTotal + opTotal) + " 项"
                 + "（危险权限 " + rtOn + "/" + rtTotal + "，特殊权限 " + opOn + "/" + opTotal + "）");
-        tvCount.setText("已允许 " + (rtOn + opOn) + " / " + (rtTotal + opTotal));
+        tvCount.setText(prefix + "已允许 " + (rtOn + opOn) + " / " + (rtTotal + opTotal));
     }
 
     // ------------------------------------------------------------------
@@ -468,11 +483,13 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
      *
      * @param want 用户希望的新状态（true = 开 / 授予 / 允许）
      */
-    private void onSwitchChanged(final PermController.PermItem item, final boolean want,
-                                 final SwitchCompat sw, final PermController.AppPerms app) {
+    private void onSwitchChanged(final PermRow row, final boolean want, final PermController.AppPerms app) {
+        // 确认框打开期间也不能让先前的后台刷新替换回填目标。
+        detailRevision++;
+        final PermController.PermItem item = row.item;
         if (want) {
             // 授予 / 允许：直接执行（没有破坏性）
-            applyChange(item, true, sw, app);
+            applyChange(row, true, app);
             return;
         }
         // 撤销 / 禁止：二次确认，取消则把开关弹回「开」
@@ -480,40 +497,31 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
                 .setTitle("要禁止「" + item.title + "」吗？")
                 .setMessage(app.label + "（" + app.packageName + "）\n\n"
                         + item.explain + "\n\n点「确定」立即禁止；之后随时可以再打开。")
-                .setPositiveButton("确定", (dialog, which) -> applyChange(item, false, sw, app))
-                .setNegativeButton("取消", (dialog, which) -> setSwitchQuietly(sw, true))
-                .setOnCancelListener(dialog -> setSwitchQuietly(sw, true))
+                .setPositiveButton("确定", (dialog, which) -> applyChange(row, false, app))
+                .setNegativeButton("取消", (dialog, which) -> bindState(row, row.state))
+                .setOnCancelListener(dialog -> bindState(row, row.state))
                 .show();
     }
 
     /** 在后台线程执行写操作，回主线程按读回的真实状态回写开关 + Toast 结果 */
-    private void applyChange(final PermController.PermItem item, final boolean enable,
-                             final SwitchCompat sw, final PermController.AppPerms app) {
+    private void applyChange(final PermRow row, final boolean enable, final PermController.AppPerms app) {
+        final long request = ++row.request;
         final String pkg = app.packageName;
         final Context appCtx = getApplicationContext();
         new Thread(() -> {
-            final PermController.Result result;
+            PermController.Result outcome;
             try {
-                result = PermController.setEnabled(appCtx, pkg, item, enable);
+                outcome = PermController.setEnabled(appCtx, pkg, row.item, enable);
             } catch (Throwable t) {
                 // 兜底：任何没预料到的异常都变成一次失败提示，不让 App 崩
-                final boolean now = !enable;
-                uiHandler.post(() -> {
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-                    setSwitchQuietly(sw, now);
-                    refreshStats();
-                    toast("操作异常：" + t, true);
-                });
-                return;
+                outcome = PermController.Result.fail("操作异常：" + t, PermController.State.UNKNOWN, false);
             }
+            final PermController.Result result = outcome;
             uiHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) {
+                if (isFinishing() || isDestroyed() || !currentRows.contains(row) || request != row.request) {
                     return;
                 }
-                // 关键：按系统读回的真实状态回写（失败时开关自动回到真实位置）
-                setSwitchQuietly(sw, result.enabled);
+                bindState(row, result.state);
                 refreshStats();
                 toast(result.message, !result.ok);
             });
@@ -539,8 +547,12 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
     private static final class PermRow {
         final PermController.PermItem item;
         final SwitchCompat sw;
+        final TextView name;
+        PermController.State state;
+        long request;
 
-        PermRow(PermController.PermItem item, SwitchCompat sw) {
+        PermRow(PermController.PermItem item, TextView name, SwitchCompat sw) {
+            this.name = name;
             this.item = item;
             this.sw = sw;
         }
@@ -612,10 +624,10 @@ public class PermissionsActivity extends ImmersiveBaseActivity {
             holder.pkg.setEllipsize(TextUtils.TruncateAt.END);   // item_app.xml 原来是 middle，会把中间的说明切掉
             holder.pkg.setText(app.getDisplayName() + " · " + app.explain + " · " + app.packageName);
             // 权限数量 / 已授予数
-            holder.version.setText("危险权限 " + app.runtimeTotal + " 项 · 已允许 " + app.runtimeGranted);
+            holder.version.setText(app.runtimeSummary());
             // 特殊权限（AppOps）数量 / 已允许数
             if (app.opTotal > 0) {
-                holder.size.setText("特殊权限 " + app.opTotal + " 项 · 已允许 " + app.opAllowed);
+                holder.size.setText(app.opSummary());
             } else {
                 holder.size.setText("");
             }

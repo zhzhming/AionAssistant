@@ -33,7 +33,7 @@
             android:paddingTop="10dp"
             android:paddingEnd="18dp"
             android:paddingBottom="10dp"
-            android:text="‹ 返回"
+            android:text="@string/common_back_arrow"
             android:textColor="@color/ios_blue"
             android:textSize="18sp" />
 
@@ -47,7 +47,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="应用管理"
+                android:text="@string/apps_title"
                 android:textColor="@color/ios_text"
                 android:textSize="34sp"
                 android:textStyle="bold" />
@@ -56,7 +56,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="已安装应用 · 强制停止 / 清除数据 / 停用 / 卸载"
+                android:text="@string/apps_subtitle"
                 android:textColor="@color/ios_subtext"
                 android:textSize="17sp" />
         </LinearLayout>
@@ -70,7 +70,7 @@
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
             android:paddingBottom="8dp"
-            android:text="扫描中…"
+            android:text="@string/common_scanning"
             android:textColor="@color/ios_subtext"
             android:textSize="15sp" />
     </LinearLayout>
@@ -100,7 +100,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="正在扫描已安装应用…"
+            android:text="@string/common_scanning_apps"
             android:textColor="@color/ios_subtext"
             android:textSize="17sp" />
     </FrameLayout>
