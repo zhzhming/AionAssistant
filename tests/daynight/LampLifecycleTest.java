@@ -35,7 +35,7 @@ public final class LampLifecycleTest {
 
     private static void destroy(LampObserverService s) {
         s.onDestroy();
-        assert s.receivers.isEmpty() && s.resolver.observer == null;
+        assert s.receivers.isEmpty() && s.resolver.observer == null && s.foreground == 0;
         assert Handler.queue.isEmpty() : Handler.delays;
     }
 
@@ -131,6 +131,7 @@ public final class LampLifecycleTest {
                 break;
             case "disabled":
                 DayNightController.setAutoFollowEnabled(s, false);
+                assert s.stopRequests == 1;
                 fire(15000);
                 assert s.stops == 1 && Handler.queue.isEmpty();
                 screen.onReceive(s, new Intent(Intent.ACTION_SCREEN_ON));

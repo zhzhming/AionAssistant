@@ -1,13 +1,13 @@
 # AionAssistant 发布流程
 
 > 适用范围：车机（Android 8.1 / API 27）上的 AionAssistant system app。
-> 本流程自 v0.5.17（versionCode 67）起固化。打包脚本：`scripts/build_release.py`。
+> 当前流程以同一签名包验收、分发为准。打包脚本：`scripts/build_release.py`。
 
 ## 1. 构建环境
 
 | 项目 | 值 |
 | --- | --- |
-| VPS 工作区（权威树） | `/root/aion_morning_20261223`，分支 `fix/audit-20261223-morning` |
+| VPS 工作区（权威树） | 以项目 `CURRENT` 指向的既有开发线和完整提交为准 |
 | JDK | `JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64` |
 | Android SDK | `ANDROID_HOME=/opt/android-sdk`，build-tools `30.0.3`（`zipalign`、`apksigner`、`aapt`） |
 | Gradle | 项目自带 wrapper（`gradle-7.6.4`），AGP `7.4.2`；始终用 `./gradlew --no-daemon` |
@@ -17,14 +17,13 @@
 | 构建命令 | `./gradlew :app:assembleRelease :app:lintRelease` |
 | 耗时参考 | 构建约 3–5 分钟，回归约 1–3 分钟（ARM VPS） |
 
-权威树中 `app/build.gradle` 的版本号是"上一个已打包的版本"，不是即将打包的版本。打包脚本用 `--bump-version` 在构建副本里递增，不回写权威树。
+拟发布候选在开发提交的 `app/build.gradle` 中固定最终版本；从干净提交的 `git archive` 输入打包（`--source`），不用 `--bump-version`。仅非发布演练可用旧的副本内递增选项。
 
 ## 2. 版本号规则
 
 - `versionCode`：整数，每次打包 **加 1**。车机用 `adb install -r` 覆盖升级时，要求新包的 `versionCode` **大于等于** 已安装版本，否则安装失败（`INSTALL_FAILED_VERSION_DOWNGRADE`）。
 - `versionName`：`主.次.修订` 三段，每次打包 **末段加 1**（`0.5.17` → `0.5.18`）。
 - 两者由脚本同步递增；不要手工只改其中一个。
-- 已用版本：v0.5.15 = 66（已验收基线，`ba013d1`），v0.5.17 = 67（2026-12-24 装车包，含未验收整改代码）。**下一个包应为 68 / 0.5.18**。
 - 装车包必须先同步到 GitHub 开发分支并记录提交号，再打包；提交号写进发布记录。
 
 ## 3. 签名方式
@@ -36,8 +35,8 @@
 - 签名步骤（脚本自动执行）：
   1. `zipalign -f -p 4 <unsigned> <aligned>`
   2. `apksigner sign --key platform.pk8 --cert platform.x509.pem --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false --out <signed> <aligned>`
-  3. `apksigner verify --verbose --print-certs <signed>`，要求输出 `Verified using v2 scheme (APK Signature Scheme v2): true`，并记录 `Signer #1 certificate SHA-256 digest` 到 `candidate.json`。
-  4. `aapt dump badging <signed>` 读出包名、versionCode、versionName，必须与预期一致，否则中止。
+  3. 用 API 27 验签，要求仅一位预期 platform 证书签名者、v2 验签通过且无 v1。
+  4. 读 APK 本身的包名、共享 UID、versionCode、versionName；任一与预期不符则中止。候选记录同时保存证书和 APK SHA-256。
 - 只用 v2 签名（车机 8.1 支持 v2；v1 会引入 JAR 清单，v3/v4 无需）。证书 SHA256 是公开信息，可写入文档和报告。
 - 换签名证书等于换身份：车机上必须先卸载旧包才能装新签名的包，而卸载会丢失应用数据。除非明确决定迁移，否则不要更换签名材料。
 
@@ -48,7 +47,6 @@
 | 文件 | 说明 |
 | --- | --- |
 | `AionAssistant.apk` | 已签名正式包（zipalign + testkey v2） |
-| `AionAssistant.apk.idsig` | apksigner 产生的 v4 签名旁路文件，可忽略 |
 | `AionAssistant.verify.txt` | `apksigner verify --print-certs` 的完整输出 |
 | `candidate.json` | 本包的元数据，见第 5 节 |
 | `lint.xml` | `app/build/reports/lint-results-release.xml` 的副本 |
@@ -92,22 +90,15 @@
 5. **确认构建工具可用**：`JAVA_HOME`、`ANDROID_HOME`、build-tools `30.0.3` 下的 `zipalign`、`apksigner`、`aapt`。
 6. **确认构建目录不存在**：`ls /root/aion_build_<versionName>` 应报"No such file"。
 7. **确认回归脚本是最新**：`scripts/run_regressions.py` 与要入库的版本一致。
-8. **先 dry-run**：`python3 scripts/build_release.py --bump-version`，核对打印出的版本号、构建目录、排除项无误，再加 `--execute`。
+8. **先 dry-run**：在提交的源码副本运行 `python3 scripts/build_release.py --source .`，核对打印出的版本号、构建目录、排除项无误，再加 `--execute`。
 9. **确认不装车**：打包和装车是两步。打包完成后先审阅 `candidate.json`、`lint.xml`、`regressions.log`，再单独决定是否装车。
 
 ## 7. 打包步骤
 
 ```bash
-cd /root/aion_morning_20261223
-
-# 1. dry-run：只打印计划，不构建
-python3 scripts/build_release.py --bump-version
-
-# 2. 真构建（正式包）
-python3 scripts/build_release.py --execute --bump-version
-
-# 2'. 需要模拟器试装时，同时生成测试包（去 sharedUserId，改包名）
-python3 scripts/build_release.py --execute --bump-version --ui-test-apk
+# 在干净提交的导出副本中运行。联网环境可去掉 --offline。
+python3 scripts/build_release.py --source .
+python3 scripts/build_release.py --source . --offline --execute
 
 # 3. 审阅产物
 cat /root/aion_build_<versionName>/candidate.json
@@ -117,6 +108,10 @@ tail -n 30 /root/aion_build_<versionName>/regressions.log
 脚本任一步失败（Gradle、lint、回归、签名、verify、badging）都会中止并打印日志末尾；已生成的半成品留在构建目录供排查，不自动清理。
 
 `--ui-test-apk` 生成的测试包只用于 VPS 上的 redroid81 模拟器试装，**不能装车**：它没有 system 身份，包名也不同。模拟器上已有的测试包不要卸载，用 `adb install -r` 覆盖即可。
+
+发布时不要重签或重建 APK。最新版仍需经过现有软件、驻车和审计门禁；只有车主另行授权后，才在同一完整提交创建版本标签，将这次验收的 APK 重命名为 `AionAssistant-v<versionName>.apk` 并上传到既有标签的 Release 草稿。发布工作流必须手动按该标签运行，传完整批准提交与已验 APK SHA-256；CI 先做无密钥回归，发布步骤校验草稿唯一 APK、包内身份、标签和摘要，公开同一资产后重新下载比对。不要在审核窗口修改标签或草稿附件；同名的其他包不能替代此制品。
+
+失败恢复不能依赖卸载或普通低版本覆盖。优先退出接管、回原车桌面；同签高版本修复覆盖需另行打包并演练。原静态壁纸及未备份的偏好不保证恢复。
 
 ## 8. 装车步骤
 

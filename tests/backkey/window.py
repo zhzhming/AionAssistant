@@ -37,7 +37,7 @@ body='''public class WindowCheck {
   void removeView(View v){count--;}
  }
  WindowManager windowManager=new WindowManager();WindowManager.LayoutParams layoutParams;
- View floatingView;boolean destroyed,viewAdded,stopped;Object touchListener;String TAG="";
+ View floatingView;boolean destroyed,viewAdded,stopped;Object touchListener;static String TAG="";
  int EDGE_MARGIN_DP=8,NO_POSITION=-1;
  int currentBallSizePx(){return 96;}int currentBallSizeDp(){return 96;}int dp(int n){return n;}
  Point screenSize(){return new Point();}int defaultY(int y,int s){return 610;}
@@ -68,7 +68,7 @@ body='''public class WindowCheck {
   assert retry.windowManager.count==1 && !retry.stopped && !displayFailed() && updates[0]==2;
   startIfEnabled(retry);assert !displayFailed() && updates[0]==2 && attachedWindows==1;
   retry.removeFloatingButton();retry.removeFloatingButton();
-  assert retry.windowManager.count==0 && attachedWindows==0;
+  assert retry.windowManager.count==0 && !isWindowAttached() && updates[0]==3;
   observeDisplay(listener,false);
   WindowCheck late=new WindowCheck();late.accepted=2;late.onStartCommand(null,0,1);
   late.prepared=true;late.windowManager.reject=true;late.showWhenReady();
@@ -87,7 +87,7 @@ body='''public class WindowCheck {
   assert hidden.windowManager.count==1 && !displayFailed() && hidden.settings==0;
   hidden.removeFloatingButton();BackKeyPrefs.hidden=true;
   BackKeyPrefs.enabled=false;assert hidden.onStartCommand(null,0,1)==START_NOT_STICKY;
-  assert hidden.stopped && BackKeyPrefs.hidden && updates[0]==2;
+  assert hidden.stopped && BackKeyPrefs.hidden && updates[0]==3;
   System.out.println("PASS window rejection, retry, stale stop, ordering, denial, hidden, off, detach");
  }
 }'''

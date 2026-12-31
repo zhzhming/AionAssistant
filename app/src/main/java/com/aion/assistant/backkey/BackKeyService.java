@@ -133,6 +133,7 @@ public class BackKeyService extends Service {
     private static final java.util.Set<Runnable> DISPLAY_LISTENERS = new java.util.HashSet<>();
 
     public static boolean displayFailed() { return displayFailed; }
+    public static boolean isWindowAttached() { return attachedWindows > 0; }
 
     public static void observeDisplay(Runnable listener, boolean register) {
         if (register) DISPLAY_LISTENERS.add(listener);
@@ -142,7 +143,14 @@ public class BackKeyService extends Service {
     private static void reportDisplayFailure(boolean failed) {
         if (displayFailed == failed) return;
         displayFailed = failed;
-        for (Runnable listener : new java.util.ArrayList<>(DISPLAY_LISTENERS)) listener.run();
+        notifyDisplay();
+    }
+
+    private static void notifyDisplay() {
+        for (Runnable listener : new java.util.ArrayList<>(DISPLAY_LISTENERS)) {
+            try { listener.run(); }
+            catch (RuntimeException failure) { Log.w(TAG, "display observer failed: " + failure); }
+        }
     }
 
     /** 触发点击判定的系统滑动阈值（px） */
@@ -549,7 +557,8 @@ public class BackKeyService extends Service {
         }
         viewAdded = true;
         attachedWindows++;
-        reportDisplayFailure(false);
+        if (displayFailed) reportDisplayFailure(false);
+        else if (attachedWindows == 1) notifyDisplay();
         startPulse();
         Log.i(TAG, "floating button added: x=" + lp.x + " y=" + lp.y + " size=" + size);
     }
@@ -567,8 +576,10 @@ public class BackKeyService extends Service {
         }
         floatingView = null;
         layoutParams = null;
-        if (viewAdded) attachedWindows--;
-        viewAdded = false;
+        if (viewAdded) {
+            viewAdded = false;
+            if (--attachedWindows == 0) notifyDisplay();
+        }
     }
 
     /** 悬浮球：实心蓝渐变 + 白描边 + 投影环 + 自绘矢量图标（随点击行为变返回/主页/关闭） */

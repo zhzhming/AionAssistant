@@ -137,17 +137,11 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
                     return;
                 }
                 if (checked) {
-                    // 按需求：开启前提示可见范围
-                    new android.app.AlertDialog.Builder(WallpaperActivity.this)
-                            .setTitle("启用车机壁纸")
-                            .setMessage("仅在桌面『车模模式』下可见；地图模式会被地图盖住。")
-                            .setPositiveButton("继续", (d, w) -> doEnable())
-                            .setNegativeButton("取消", (d, w) -> {
-                                updatingUi = true;
-                                swEnabled.setChecked(false);
-                                updatingUi = false;
-                            })
-                            .show();
+                    // 保持开关为已读回状态；取消、返回或点外部均不写入偏好。
+                    updatingUi = true;
+                    swEnabled.setChecked(WallpaperPrefs.isEnabled(WallpaperActivity.this));
+                    updatingUi = false;
+                    confirmTakeover(WallpaperActivity.this, WallpaperActivity.this::doEnable);
                 } else {
                     doDisable();
                 }
@@ -204,10 +198,21 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
         WallpaperPrefs.setCrop(this, draftFx, draftFy, draftZoom);
     }
 
+    static void confirmTakeover(android.app.Activity owner, Runnable onConfirm) {
+        new android.app.AlertDialog.Builder(owner)
+                .setTitle("启用车机壁纸")
+                .setMessage("仅在桌面「车模模式」显示。关闭接管后会尝试恢复先前的动态壁纸；"
+                        + "若原来是静态壁纸，只能恢复系统默认，不能找回原图。不想替换当前壁纸，请取消。")
+                .setPositiveButton("启用", (dialog, which) -> onConfirm.run())
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void doEnable() {
         WallpaperPrefs.setEnabled(this, true);
         boolean ok = WallpaperController.attachSelf(this);
-        toast(ok ? "已启用壁纸（桌面车模模式可见）" : "系统不允许更换壁纸");
+        if (!ok) WallpaperPrefs.setEnabled(this, false);
+        toast(ok ? "已提交车机壁纸接管请求" : "接管失败，自动接管仍关闭");
         refreshAll();
     }
 

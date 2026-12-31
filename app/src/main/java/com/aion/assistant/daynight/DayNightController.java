@@ -190,6 +190,10 @@ public final class DayNightController {
         }
         getPrefs(context).edit().putBoolean(PREF_AUTO_FOLLOW, enabled).apply();
         Log.i(TAG, "setAutoFollowEnabled: " + enabled);
+        if (!enabled) {
+            try { context.stopService(new Intent(context, LampObserverService.class)); }
+            catch (RuntimeException failure) { Log.w(TAG, "stop day/night service rejected: " + failure); }
+        }
     }
 
     private static SharedPreferences getPrefs(Context context) {

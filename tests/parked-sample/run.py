@@ -130,6 +130,27 @@ def iter_get(values):
     return lambda *args: next(items)
 
 
+class ResourceTest(unittest.TestCase):
+    def test_pid_and_cpu_window(self):
+        stat='17 (com.aion.assistant) S ' + '0 '*10 + '80 20 ' + '0 '*6 + '42'
+        commands={('pidof',s.PKG):'17',('cat','/proc/17/cmdline'):s.PKG+'\0',
+                  ('cat','/proc/17/stat'):stat,
+                  ('dumpsys','meminfo','17'):'** MEMINFO in pid 17 [com.aion.assistant] **\n TOTAL 1024 7 8'}
+        point=s.resource_point(lambda *args: commands.get(args)); self.assertEqual(point['pss_kib'],1024); self.assertEqual(point['cpu_ticks'],100)
+        with patch.object(s,'resource_point',side_effect=[point,dict(point,sampled_ns=point['sampled_ns']+2_000_000_000,cpu_ticks=110)]),patch.object(s.time,'sleep'):
+            output=s.resources(None,2,2,lambda: None)
+        self.assertEqual(output['samples'][1]['cpu_pct_one_core'],5)
+        commands[('cat','/proc/17/cmdline')]='some.other.package'
+        self.assertIsNone(s.resource_point(lambda *args: commands.get(args)))
+
+    def test_pid_reuse_and_missing_data_are_partial(self):
+        a=dict(pid=17,start_ticks=42,cpu_ticks=1,pss_kib=200,sampled_ns=1)
+        b=dict(a,start_ticks=43,cpu_ticks=2,pss_kib=None,sampled_ns=2)
+        with patch.object(s,'resource_point',side_effect=[a,b]),patch.object(s.time,'sleep'):
+            result=s.resources(None,2,2,lambda: None)
+        self.assertEqual(result['status'],'partial')
+        self.assertIsNone(result['samples'][1]['cpu_pct_one_core'])
+
 if __name__ == '__main__':
     with patch.object(s.subprocess, 'run', side_effect=AssertionError('child process forbidden')):
         unittest.main(verbosity=2)

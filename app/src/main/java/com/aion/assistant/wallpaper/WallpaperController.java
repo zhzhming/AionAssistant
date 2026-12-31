@@ -18,14 +18,17 @@ import java.lang.reflect.Method;
  *   <li>{@code WallpaperManager.class.getDeclaredMethod("setWallpaperComponent", ComponentName.class)}
  *       反射调用；platform 签名 system app 自动持有 SET_WALLPAPER_COMPONENT，无需在 manifest 声明。</li>
  *   <li>切换前先读 {@code getWallpaperInfo().getComponent().flattenToString()} 备份原组件；
- *       还原时按「备份 → 车模兜底组件 → clear()」三级回退。</li>
- *   <li>如果当前已经是我们组件，attach 时改用 {@link AionWallpaperServiceAlt} 子类，
+ *       确认无动态组件时记录静态基线；还原时回到系统默认壁纸，不复用旧动态备份。</li>
+ *   <li>如果当前已经是我们组件，attach 时在主组件和 {@link AionWallpaperServiceAlt} 之间交替，
  *       强制系统重新 bind（onSurfaceCreated → 重绘）。</li>
  * </ol>
  */
 public final class WallpaperController {
 
     private static final String TAG = "AionWallpaper";
+
+    // 不是可展开的 ComponentName；与旧版无记录的空串区分。
+    static final String STATIC_ORIGINAL = "@static";
 
     /** setWallpaperComponent 反射方法缓存（volatile 保证跨线程可见）。 */
     private static volatile Method sSetWallpaperComponent;
@@ -46,49 +49,29 @@ public final class WallpaperController {
     /** 当前系统壁纸组件；不是动态壁纸 / 读不到时返回 null。 */
     public static ComponentName currentComponent(Context context) {
         try {
-            android.app.WallpaperManager wm = android.app.WallpaperManager.getInstance(context);
-            android.app.WallpaperInfo info = wm.getWallpaperInfo();
-            if (info == null) {
-                return null;
-            }
-            return info.getComponent();
+            return readCurrentComponent(context);
         } catch (Throwable t) {
             Log.w(TAG, "currentComponent failed: " + t);
             return null;
         }
     }
 
+    // 调用失败向接管入口传播，不能当作静态壁纸覆盖恢复记录。
+    private static ComponentName readCurrentComponent(Context context) {
+        android.app.WallpaperInfo info = android.app.WallpaperManager.getInstance(context)
+                .getWallpaperInfo();
+        return info == null ? null : info.getComponent();
+    }
+
     /** 当前壁纸是否已经是我们的组件（主 / Alt 都算）。 */
     public static boolean isOurWallpaper(Context context) {
         ComponentName current = currentComponent(context);
-        if (current == null) {
-            return false;
-        }
-        String cls = current.getClassName();
-        return AionWallpaperService.class.getName().equals(cls)
-                || AionWallpaperServiceAlt.class.getName().equals(cls);
+        return ourComponent(context).equals(current) || ourAltComponent(context).equals(current);
     }
 
     /**
-     * 记住当前原壁纸组件到 prefs。
-     * 只在「当前不是我们组件」时调用，避免把我们的组件误当原组件备份。
-     *
-     * @return 备份下来的 flatten 字符串；读不到返回空串
-     */
-    public static String rememberOriginal(Context context) {
-        ComponentName current = currentComponent(context);
-        if (current == null || isOurWallpaper(context)) {
-            return "";
-        }
-        String flattened = current.flattenToString();
-        WallpaperPrefs.setOriginalComponent(context, flattened);
-        Log.i(TAG, "rememberOriginal: " + flattened);
-        return flattened;
-    }
-
-    /**
-     * 开启 / 刷新壁纸：先备份原组件（若还没备份），再反射 setWallpaperComponent。
-     * 若当前已经是我们组件，改用 Alt 子类强制系统重新 bind → onSurfaceCreated 重绘。
+     * 开启 / 强制重绑：只读取一次当前组件；接管外部壁纸时更新本轮恢复记录。
+     * 若已接管，则在主 / Alt 之间交替，避免向系统重复请求当前组件。
      *
      * @return true = 反射调用成功（系统是否最终 bind 成功由 logcat 确认）
      */
@@ -98,14 +81,44 @@ public final class WallpaperController {
             Log.w(TAG, "attachSelf: disabled, skip");
             return false;
         }
-        if (!isOurWallpaper(app)) {
-            rememberOriginal(app);
+        ComponentName current;
+        try {
+            current = readCurrentComponent(app);
+        } catch (Throwable t) {
+            Log.w(TAG, "attachSelf: cannot read current wallpaper, skip", t);
+            return false;
         }
-        ComponentName target = isOurWallpaper(app) ? ourAltComponent(app) : ourComponent(app);
+        return attachFrom(app, current, false);
+    }
+
+    private static boolean attachFrom(Context app, ComponentName current, boolean rebindOnly) {
+        ComponentName main = ourComponent(app);
+        ComponentName alt = ourAltComponent(app);
+        boolean onMain = main.equals(current);
+        if (!onMain && !alt.equals(current)) {
+            if (rebindOnly) return false;
+            String original = current == null ? STATIC_ORIGINAL : current.flattenToString();
+            WallpaperPrefs.setOriginalComponent(app, original);
+            Log.i(TAG, "rememberOriginal: " + original);
+        }
+        ComponentName target = onMain ? alt : main;
         WallpaperPrefs.bumpEngineRefreshToken(app);
         boolean ok = setComponent(app, target);
         Log.i(TAG, "attachSelf -> " + target.flattenToString() + " result=" + ok);
         return ok;
+    }
+
+    /** 开机恢复不触发主/备强制切换，两次自动恢复不能重复接管已绑定壁纸。 */
+    static void restoreTakeoverIfNeeded(Context app) {
+        if (!WallpaperPrefs.isEnabled(app)) return;
+        try {
+            ComponentName current = readCurrentComponent(app);
+            if (current != null && !ourComponent(app).equals(current) && !ourAltComponent(app).equals(current)) {
+                attachFrom(app, current, false);
+            }
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "automatic takeover skipped", failure);
+        }
     }
 
     /**
@@ -147,7 +160,8 @@ public final class WallpaperController {
     }
 
     /**
-     * 还原原壁纸：备份组件 → 车模兜底组件 → clear() 三级回退。
+     * 还原原壁纸：已知静态基线走 clear() 恢复系统默认（不保存静态图片）；
+     * 动态或旧版无记录仍走备份组件 → 车模兜底组件 → clear()。
      *
      * @return true = 恢复请求已提交，不保证最终显示
      */
@@ -156,6 +170,9 @@ public final class WallpaperController {
         // 手动恢复即退出自动接管。失败也保留关闭意图，避免页面重建时再次绑定。
         WallpaperPrefs.setEnabled(app, false);
         String stored = WallpaperPrefs.getOriginalComponent(app);
+        if (STATIC_ORIGINAL.equals(stored)) {
+            return restoreDefault(app);
+        }
         ComponentName original = null;
         if (stored != null && stored.length() > 0) {
             original = ComponentName.unflattenFromString(stored);
@@ -171,6 +188,10 @@ public final class WallpaperController {
             Log.i(TAG, "restoreOriginal -> fallback: " + fallback.flattenToString() + " result=" + result);
             if (result != null) return result;
         }
+        return restoreDefault(app);
+    }
+
+    private static boolean restoreDefault(Context app) {
         try {
             android.app.WallpaperManager.getInstance(app).clear();
             Log.i(TAG, "restoreOriginal -> clear()");
@@ -183,8 +204,9 @@ public final class WallpaperController {
 
     /** 主 / Alt 之间切换时，把系统 binder 唤醒一次（给 Receiver 用）。 */
     public static void rebindIfNeeded(Context context) {
-        if (isOurWallpaper(context)) {
-            attachSelf(context);
+        Context app = context.getApplicationContext();
+        if (WallpaperPrefs.isEnabled(app)) {
+            attachFrom(app, currentComponent(app), true);
         }
     }
 

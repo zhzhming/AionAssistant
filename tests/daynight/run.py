@@ -16,6 +16,11 @@ SOURCES = [APP / 'core/BootReceiver.java', APP / 'daynight/LampBootReceiver.java
 
 STUBS = {
     'android.util.Log': '''
+        public static String lastWarning;
+        public static int w(String tag, String msg, Throwable error) {
+            lastWarning = tag + ":" + msg;
+            return 0;
+        }
         public static int i(String tag, String msg) { return 0; }
         public static int w(String tag, String msg) { return 0; }
         public static int d(String tag, String msg) { return 0; }
@@ -24,6 +29,7 @@ STUBS = {
         public void onReceive(Context c, Intent i) {}
     ''',
     'android.content.Intent': '''
+        public Intent(Context c, Class<?> cls) { this(cls.getName()); }
         public static final String ACTION_BOOT_COMPLETED="BOOT_COMPLETED",
             ACTION_LOCKED_BOOT_COMPLETED="LOCKED_BOOT_COMPLETED", ACTION_USER_UNLOCKED="USER_UNLOCKED",
             ACTION_USER_PRESENT="USER_PRESENT", ACTION_TIME_CHANGED="TIME_SET",
@@ -41,6 +47,7 @@ STUBS = {
         public Intent addFlags(int v) { flags |= v; return this; }
     ''',
     'android.content.Context': '''
+        public int stopRequests; public boolean stopService(Intent intent) {stopRequests++;return true;}
         public static final int MODE_PRIVATE=0;
         public static final String ACTIVITY_SERVICE="activity";
         public final SharedPreferences prefs = new SharedPreferences();
@@ -137,7 +144,7 @@ def run(stubs, sources, main, cases):
 
 if __name__ == '__main__':
     run(STUBS, SOURCES.copy(), 'BootRetryTest',
-        ('core', 'actions', 'duplicate', 'wake-recovery', 'concurrent', 'disabled', 'start-failure', 'reject'))
+        ('core', 'core-disabled', 'core-start-failure', 'actions', 'duplicate', 'wake-recovery', 'concurrent', 'disabled', 'start-failure', 'reject'))
     run(framework(STUBS), [APP / 'daynight/LampObserverService.java', APP / 'daynight/DayNightController.java',
                            HERE / 'LampLifecycleTest.java'], 'LampLifecycleTest',
         ('late', 'send', 'power', 'prefs', 'wake', 'restart', 'disabled'))

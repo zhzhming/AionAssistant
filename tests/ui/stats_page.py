@@ -9,11 +9,12 @@ assert field in s
 build = s.split('private void buildSections() {')[1].split('        LinearLayout container')[0]
 destroy = s.split('protected void onDestroy() {')[1].split('super.onDestroy();')[0]
 assert 'statsPage' not in s.split('protected void onPause()')[1].split('protected void onResume()')[0]
-stats = overview[overview.index('        final Context ctx'):overview.index('        return card;', overview.index('        final Context ctx'))]
+loader = overview[overview.index('    private void loadStatsCard'):]
+stats = loader[loader.index('        final Context ctx'):loader.rindex('    }\n')]
 for pkg in ['com.aion.assistant.taskmgr.', 'android.app.', 'android.os.']:
     stats = stats.replace(pkg, '')
 j = java[:java.index(' public static void main')]
-j = j.replace(' Object statsPage=new Object();', field).replace(' Queue toggleExecutor=new Queue(), mainHandler=new Queue();',executor)
+j = j.replace(' Object statsPage=new Object();', field + " Runnable mediaPreviewRefresh; int mediaPreviewGeneration;").replace(' Queue toggleExecutor=new Queue(), mainHandler=new Queue();',executor)
 j = j.replace('void post(Runnable r){r.run();}', 'void post(Runnable r){pending.add(r);}')
 j = j.replace('scans++;', 'scans++; if(blockScan) gate();')
 j = j.replace('static class ActivityManager {','''static class ActivityManager {
@@ -31,6 +32,7 @@ j = 'import java.util.concurrent.*;\n' + j + '''
  }
  void rebuild(){''' + build + '''}
  void destroy(){''' + destroy + '''}
+ void clearPageCache(){}
  static Queue mainHandler=new Queue();
  static ConcurrentLinkedQueue<Runnable> pending=new ConcurrentLinkedQueue<>();
  static CountDownLatch entered, release;

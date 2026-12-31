@@ -3,6 +3,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Handler;
 import android.provider.Settings;
+import android.util.Log;
 import com.aion.assistant.backkey.BackKeyService;
 import com.aion.assistant.core.AdbController;
 import com.aion.assistant.core.BootReceiver;
@@ -53,10 +54,29 @@ public class BootRetryTest {
         switch (args[0]) {
             case "core":
                 new BootReceiver().onReceive(app, new Intent(Intent.ACTION_USER_UNLOCKED));
+                assert LampObserverService.starts == 1;
+                DayNightController.setAutoFollowEnabled(app, true);
                 new BootReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
                 assert AdbController.reads == 4 && BackKeyService.starts == 2;
-                assert Handler.queue.isEmpty() : Handler.delays;
+                assert LampObserverService.starts == 2;
+                assert Handler.queue.isEmpty() && app.sent.isEmpty();
+                break;
+            case "core-disabled":
+                DayNightController.setAutoFollowEnabled(app, false);
+                new BootReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+                new BootReceiver().onReceive(app, new Intent(Intent.ACTION_USER_UNLOCKED));
                 assert LampObserverService.starts == 0;
+                assert AdbController.reads == 4 && BackKeyService.starts == 2;
+                assert Handler.queue.isEmpty() && app.sent.isEmpty();
+                break;
+            case "core-start-failure":
+                LampObserverService.fail = true;
+                new BootReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+                assert LampObserverService.starts == 1;
+                assert AdbController.reads == 2 && BackKeyService.starts == 1;
+                assert ("AionBoot:day/night startup rejected: action=" + Intent.ACTION_BOOT_COMPLETED)
+                        .equals(Log.lastWarning) : Log.lastWarning;
+                assert Handler.queue.isEmpty() && app.sent.isEmpty();
                 break;
             case "actions":
                 new LampBootReceiver().onReceive(app, null);

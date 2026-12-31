@@ -210,7 +210,7 @@ public class LampObserverService extends Service {
      * 只在变化时发会漏掉「高德晚启动、服务被休眠杀掉后唤醒」等错过广播的场景，故加周期重申。
      */
     private void checkNow(boolean force) {
-        if (destroyed) {
+        if (destroyed || stopped) {
             return;
         }
         handler.removeCallbacks(pollRunnable);
@@ -267,9 +267,9 @@ public class LampObserverService extends Service {
 
     /** 根据屏幕状态选择兜底轮询间隔：亮屏 15s，灭屏 30s */
     private long nextPollInterval() {
-        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         boolean interactive;
         try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             interactive = pm == null || pm.isInteractive();
         } catch (RuntimeException e) {
             Log.w(TAG, "read interactive state failed: " + e);
@@ -408,6 +408,7 @@ public class LampObserverService extends Service {
         unregisterLampObserver();
         unregisterScreenReceiver();
         unregisterPackageReceiver();
+        stopForeground(true);
         super.onDestroy();
     }
 

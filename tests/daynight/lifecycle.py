@@ -6,7 +6,6 @@ def framework(common):
     del stubs['com.aion.assistant.daynight.LampObserverService']
     stubs['android.os.Handler'] += 'public boolean post(Runnable task) { return postDelayed(task, 0); }'
     stubs['android.content.Intent'] += '''
-        public Intent(Context c, Class<?> cls) { this(cls.getName()); }
         public static final String ACTION_SCREEN_ON="ON", ACTION_SCREEN_OFF="OFF",
             ACTION_PACKAGE_ADDED="ADD", ACTION_PACKAGE_REMOVED="REMOVE", ACTION_PACKAGE_REPLACED="REPLACE";
         public android.net.Uri data;
@@ -100,6 +99,7 @@ def framework(common):
             public void onDestroy() {}
             public void stopSelf() {stops++;}
             public void startForeground(int id, Notification n) {foreground++;}
+            public void stopForeground(boolean remove) {assert remove;foreground--;}
             public int onStartCommand(android.content.Intent i, int flags, int id) {return 0;}
             public void onConfigurationChanged(android.content.res.Configuration c) {}
             public android.os.IBinder onBind(android.content.Intent i) {return null;}

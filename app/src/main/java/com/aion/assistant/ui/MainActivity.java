@@ -185,7 +185,8 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         // 昼夜自动跟随：后台隐藏服务，无 UI 入口；App 启动时自动拉起（默认开启）
         if (DayNightController.isAutoFollowEnabled(this)) {
-            LampObserverService.start(this);
+            try { LampObserverService.start(this); }
+            catch (RuntimeException failure) { android.util.Log.w("AionAssistant", "day/night startup rejected", failure); }
         }
 
         // 悬浮返回键：按上次开关状态恢复（默认关闭，首次需在「返回键」里手动开）
@@ -331,7 +332,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             } else {
                 BackKeyService.stop(getApplicationContext());
             }
-            return "返回键已关闭";
+            return "已请求关闭返回键";
         }
     };
 
@@ -344,8 +345,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         @Override protected String setSync(boolean on) {
             if (on) {
                 com.aion.assistant.wallpaper.WallpaperPrefs.setEnabled(getApplicationContext(), true);
-                boolean ok = com.aion.assistant.wallpaper.WallpaperController.attachSelf(getApplicationContext());
-                return ok ? "已启用壁纸（桌面车模模式可见）" : "系统不允许更换壁纸";
+                boolean ok = WallpaperController.attachSelf(getApplicationContext());
+                if (!ok) WallpaperPrefs.setEnabled(getApplicationContext(), false);
+                return ok ? "已提交车机壁纸接管请求" : "接管失败，自动接管仍关闭";
             }
             boolean ok = com.aion.assistant.wallpaper.WallpaperController.restoreOriginal(getApplicationContext());
             return ok ? "已关闭自动接管，已提交壁纸恢复请求" : "还原失败，请检查系统壁纸设置";
@@ -610,13 +612,17 @@ public class MainActivity extends ImmersiveBaseActivity {
 
     @Override protected void onDestroy() {
         statsPage = null;
+        clearPageCache();
         super.onDestroy();
     }
 
     /** 单一主题（Gnoix 风格）：只构建左导航 + 右侧分组卡片页面。 */
     private void buildSections() {
         statsPage = new Object();
+        mediaPreviewRefresh = null;
+        mediaPreviewGeneration++;
         LinearLayout container = findViewById(R.id.ll_sections);
+        clearPageCache();
         if (navItems == null) {
             buildSwiftUI(container);
         } else if (selectedNav != sidebarFilter) {
@@ -626,6 +632,46 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
         if (container.getChildCount() > 1) container.removeViewAt(1);
         buildPage(container);
+    }
+
+    // 侧栏切页缓存：同一 Activity 内保留已构建的模块页，切回时直接复用，只刷新胶囊与动态卡片。
+    // 开关切换、昼夜/壁纸等布局变化仍走 buildSections() 整页重建并丢弃缓存。
+    private final View[] pageCache = new View[SW_MODULE_NAMES.length];
+    private final Runnable[] pageRefreshers = new Runnable[SW_MODULE_NAMES.length];
+    private final android.widget.ScrollView[] pageScrolls = new android.widget.ScrollView[SW_MODULE_NAMES.length];
+    private final TextView[] pageAdbTexts = new TextView[SW_MODULE_NAMES.length];
+    private final View[] pageAdbDots = new View[SW_MODULE_NAMES.length];
+
+    private void clearPageCache() {
+        java.util.Arrays.fill(pageCache, null);
+        java.util.Arrays.fill(pageRefreshers, null);
+        java.util.Arrays.fill(pageScrolls, null);
+        java.util.Arrays.fill(pageAdbTexts, null);
+        java.util.Arrays.fill(pageAdbDots, null);
+    }
+
+    /** 侧栏切页：优先复用已构建页面，避免每次点击整页重建（statsPage 令牌语义与整页重建一致）。 */
+    private void switchModule(int idx) {
+        if (idx < 0 || idx >= SW_MODULE_NAMES.length) return;
+        final boolean same = idx == sidebarFilter;
+        sidebarFilter = idx;
+        statsPage = new Object();
+        mediaPreviewRefresh = null;
+        mediaPreviewGeneration++;
+        LinearLayout container = findViewById(R.id.ll_sections);
+        if (navItems == null) {
+            buildSections();
+            refreshAdbStatus();
+            return;
+        }
+        if (!same) {
+            replaceNavItem(selectedNav);
+            replaceNavItem(sidebarFilter);
+            selectedNav = sidebarFilter;
+        }
+        if (container.getChildCount() > 1) container.removeViewAt(1);
+        buildPage(container);
+        refreshAdbStatus();
     }
 
 
@@ -1352,7 +1398,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         }
         item.setContentDescription(SW_MODULE_NAMES[i] + (selected ? "，当前页面" : ""));
         addRipple(item);
-        item.setOnClickListener(v -> { sidebarFilter = idx; buildSections(); refreshAdbStatus(); });
+        item.setOnClickListener(v -> switchModule(idx));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(70));
         lp.bottomMargin = dp(6);
         item.setLayoutParams(lp);
@@ -1360,6 +1406,20 @@ public class MainActivity extends ImmersiveBaseActivity {
     }
 
     private void buildPage(LinearLayout container) {
+        final int module = sidebarFilter;
+        final View cached = pageCache[module];
+        if (cached != null) {
+            // 复用已构建页面：不重建视图树，只恢复引用并按当前状态刷新胶囊/动态卡片。
+            container.addView(cached, new LinearLayout.LayoutParams(0, -1, 1f));
+            tvHeaderStatus = pageAdbTexts[module];
+            adbPillDot = pageAdbDots[module];
+            rowsScrollView = pageScrolls[module];
+            mediaPreviewRefresh = module == MOD_MEDIA ? pageRefreshers[module] : null;
+            final Runnable refresher = pageRefreshers[module];
+            if (refresher != null && (module != MOD_MEDIA || resumed)) refresher.run();
+            if (resumed) refreshAllPills(cached);
+            return;
+        }
         LinearLayout main = new LinearLayout(this);
         main.setOrientation(LinearLayout.VERTICAL);
         container.addView(main, new LinearLayout.LayoutParams(0, -1, 1f));
@@ -1395,7 +1455,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         main.addView(pageScroll, slp);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        pageScroll.addView(page, new ScrollView.LayoutParams(-1, -1));
+        pageScroll.addView(page, new ScrollView.LayoutParams(-1, -2));
         rowsScrollView = pageScroll;
 
         switch (sidebarFilter) {
@@ -1407,6 +1467,11 @@ public class MainActivity extends ImmersiveBaseActivity {
             case 6: buildSettingsPage(page); break;
             default: buildOverviewPage(page); break;
         }
+        if (module == MOD_MEDIA) pageRefreshers[MOD_MEDIA] = mediaPreviewRefresh;
+        pageCache[module] = main;
+        pageScrolls[module] = pageScroll;
+        pageAdbTexts[module] = tvHeaderStatus;
+        pageAdbDots[module] = adbPillDot;
         // 首次在 onResume 统一回读，避免冷启动同时发起两轮请求。
         if (resumed) refreshAllPills(page);
     }
@@ -1586,11 +1651,20 @@ public class MainActivity extends ImmersiveBaseActivity {
         guardRetryInput(sw, sw);
         sw.setOnChange(checked -> {
             if (busy[0] || current[0] == ToggleState.UNKNOWN || isFinishing() || isDestroyed()) return;
-            reader.generation++; // 过期的自动读取不能覆盖写后读回
-            busy[0] = true;
-            refresh[0].run();
-            applyAndToggle(f, current[0] == ToggleState.ON ? ToggleState.OFF : ToggleState.ON,
-                    busy, current, refresh[0], null);
+            final ToggleState target = current[0] == ToggleState.ON ? ToggleState.OFF : ToggleState.ON;
+            Runnable apply = () -> {
+                if (busy[0] || isFinishing() || isDestroyed() || !sw.isAttachedToWindow()) return;
+                reader.generation++; // 过期的自动读取不能覆盖写后读回
+                busy[0] = true;
+                refresh[0].run();
+                applyAndToggle(f, target, busy, current, refresh[0], null);
+            };
+            if (f.toggle == wallpaperToggle && target == ToggleState.ON) {
+                refresh[0].run(); // 取消前后始终显示读回的状态
+                WallpaperActivity.confirmTakeover(this, apply);
+            } else {
+                apply.run();
+            }
         });
 
         refresh[0].run();
@@ -2118,7 +2192,8 @@ public class MainActivity extends ImmersiveBaseActivity {
                 retryLabel[0] = state == ToggleState.ON && (hidden[0] || BackKeyService.displayFailed());
                 value.setText(busy ? "处理中…" : state == ToggleState.ON ?
                         (hidden[0] ? "已隐藏 · 点此恢复" :
-                                BackKeyService.displayFailed() ? "显示失败 · 点此重试" : "已开启") :
+                                BackKeyService.displayFailed() ? "显示失败 · 点此重试" :
+                                        BackKeyService.isWindowAttached() ? "显示中" : "已开启 · 尚未确认显示") :
                         state == ToggleState.OFF ? "已关闭" : "无法读取");
         }, pending);
         LinearLayout row = swGroupRowBase(R.drawable.ic_back, SW_ORANGE, title,
@@ -2321,11 +2396,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         card.addView(backKeyRow(sys));
         card.addView(swDivider(84));
         card.addView(swEntryRow(R.drawable.ic_perms, SW_INDIGO, "权限与自启",
-                "管理应用权限与开机自启动", "前往设置", () -> {
-                    sidebarFilter = MOD_SETTINGS;
-                    buildSections();
-                    refreshAdbStatus();
-                }));
+                "管理应用权限与开机自启动", "前往设置", () -> switchModule(MOD_SETTINGS)));
         swFillRows(card);
         return card;
     }
@@ -2396,6 +2467,9 @@ public class MainActivity extends ImmersiveBaseActivity {
                 v.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 v.setPadding(0, dp(4), 0, 0);
                 cell.addView(v);
+                final int idx = r * 3 + c;
+                if (idx == 4) v.setTag((Runnable) () -> v.setText(swMemoryText()));
+                else if (idx == 5) v.setTag((Runnable) () -> v.setText(swNightText()));
                 row.addView(cell, new LinearLayout.LayoutParams(0, -1, 1f));
                 if (c < 2) row.addView(swVLine());
             }
@@ -2445,6 +2519,13 @@ public class MainActivity extends ImmersiveBaseActivity {
             card.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
             if (r == 0) card.addView(swHLine());
         }
+        loadStatsCard(cells);
+        pageRefreshers[MOD_OVERVIEW] = () -> loadStatsCard(cells);
+        return card;
+    }
+
+    /** 指标卡后台读取（按 statsPage 令牌丢弃过期结果）；缓存页复用时重新发起。 */
+    private void loadStatsCard(final SwStatCell[] cells) {
         final Context ctx = appCtx();
         final Object pageToken = statsPage;
         toggleExecutor.execute(() -> {
@@ -2509,7 +2590,6 @@ public class MainActivity extends ImmersiveBaseActivity {
                         units[i] == null ? "" : units[i], fracs[i]);
             });
         });
-        return card;
     }
 
     private static class SwStatCell {
@@ -2648,6 +2728,17 @@ public class MainActivity extends ImmersiveBaseActivity {
         return swGroupRowBase(iconRes, color, title, desc, val, null, null);
     }
 
+    /** 实时信息行：缓存页恢复显示时由 refreshAllPills 重新读取值。 */
+    private LinearLayout swInfoRowLive(int iconRes, int color, String title, String desc,
+            final java.util.function.Supplier<String> value) {
+        final TextView val = swText(value.get(), 17, gxSub(), false);
+        val.setSingleLine(true);
+        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout row = swGroupRowBase(iconRes, color, title, desc, val, null, null);
+        row.setTag((Runnable) () -> val.setText(value.get()));
+        return row;
+    }
+
     /** 分段选项行（上下结构）：图标 + 标题/说明，下方胶囊分段（GnoixCompactPillToggle）。 */
     private LinearLayout swStackSegRow(final Feature f, int iconRes, int color, String title, String desc) {
         LinearLayout block = new LinearLayout(this);
@@ -2740,16 +2831,16 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         swAddBlock(right, swGroupHead("当前状态", "实时读取"), 0, 0);
         LinearLayout statusCard = swGroupCard();
-        statusCard.addView(swInfoRow(R.drawable.ic_moon, SW_PURPLE, "昼夜模式", "车机当前模式",
-                swNightText()));
+        statusCard.addView(swInfoRowLive(R.drawable.ic_moon, SW_PURPLE, "昼夜模式", "车机当前模式",
+                this::swNightText));
         statusCard.addView(swDivider(84));
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        statusCard.addView(swInfoRow(R.drawable.ic_display, SW_BLUE, "屏幕", "当前显示分辨率",
-                swScreenText() + " · " + dm.densityDpi + " dpi"));
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        statusCard.addView(swInfoRowLive(R.drawable.ic_display, SW_BLUE, "屏幕", "当前显示分辨率",
+                () -> swScreenText() + " · " + dm.densityDpi + " dpi"));
         statusCard.addView(swDivider(84));
-        statusCard.addView(swInfoRow(R.drawable.ic_taskmgr, SW_GREEN, "可用内存", "系统内存占用", swMemoryText()));
+        statusCard.addView(swInfoRowLive(R.drawable.ic_taskmgr, SW_GREEN, "可用内存", "系统内存占用", this::swMemoryText));
         statusCard.addView(swDivider(84));
-        statusCard.addView(swInfoRow(R.drawable.ic_clock, SW_ORANGE, "运行时长", "本次开机以来", swUptimeText()));
+        statusCard.addView(swInfoRowLive(R.drawable.ic_clock, SW_ORANGE, "运行时长", "本次开机以来", this::swUptimeText));
         swFillRows(statusCard);
         swAddBlock(right, statusCard, 1f, 0);
     }
@@ -3101,55 +3192,8 @@ public class MainActivity extends ImmersiveBaseActivity {
         swCell(r2, manageCard, 1f, 0);
         page.addView(r2);
 
-        final Context ctx = appCtx();
-        final Object pageToken = statsPage;
-        toggleExecutor.execute(() -> {
-            if (pageToken == null || pageToken != statsPage) return;
-            int installed = -1, local = -1;
-            List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running = null;
-            try {
-                installed = ctx.getPackageManager().getInstalledApplications(0).size();
-            } catch (Throwable ignored) { }
-            try {
-                List<com.aion.assistant.store.AppInfo> localApps =
-                        com.aion.assistant.store.StoreRepository.getInstance(ctx).loadApps(ctx);
-                if (localApps != null) local = localApps.size();
-            } catch (Throwable ignored) { }
-            try {
-                running = com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
-            } catch (Throwable ignored) { }
-            // 目录与任务源可能把读取错误折叠为空列表，只报告本次读到的条目。
-            final String installedText = installed < 0 ? "读取失败" : "已安装 " + installed + " 个";
-            final String storeText = local < 0 ? "读取失败" : (local == 0 ? "暂无条目" : "目录 " + local + " 项");
-            final String taskText = running == null ? "读取失败" : (running.isEmpty() ? "暂无条目" : "列出 " + running.size() + " 个应用");
-            final List<Object[]> recent = swAppPreview(ctx, running);
-            if (pageToken != statsPage) return;
-            mainHandler.post(() -> {
-                if (pageToken != statsPage || isFinishing() || isDestroyed()) return;
-                swSetRowValue(m1, installedText);
-                swSetRowValue(m2, storeText);
-                swSetRowValue(m3, taskText);
-                swSetRowValue(rowApp, installedText);
-                swSetRowValue(rowStore, storeText);
-                swSetRowValue(rowTask, taskText);
-                recentCard.removeAllViews();
-                if (recent.isEmpty()) {
-                    recentCard.addView(swGroupRowBase(R.drawable.ic_apps, SW_GRAY, "暂无可展示的应用",
-                            "可从下方进入应用管理", null, null, null),
-                            new LinearLayout.LayoutParams(-1, -1));
-                } else {
-                    for (int i = 0; i < recent.size(); i++) {
-                        Object[] item = recent.get(i);
-                        String chip = String.valueOf(item[3]);
-                        int tagColor = "任务列表".equals(chip) ? SW_BLUE : SW_GRAY;
-                        LinearLayout row = swAppRow((android.graphics.drawable.Drawable) item[0],
-                                String.valueOf(item[1]), String.valueOf(item[2]), chip, tagColor);
-                        recentCard.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
-                        if (i < recent.size() - 1) recentCard.addView(swDivider(102));
-                    }
-                }
-            });
-        });
+        loadAppsPage(m1, m2, m3, rowApp, rowStore, rowTask, recentCard);
+        pageRefreshers[MOD_APPS] = () -> loadAppsPage(m1, m2, m3, rowApp, rowStore, rowTask, recentCard);
     }
 
     /** 应用速览：优先任务列表，不足 4 个用桌面应用补齐。返回 [icon, label, pkg, chip] */
@@ -3222,6 +3266,61 @@ public class MainActivity extends ImmersiveBaseActivity {
         return out;
     }
 
+/** 应用页数据（已安装/商店/任务列表/最近应用）：后台读取，按 statsPage 令牌丢弃过期结果；缓存页复用时重新发起。 */
+    private void loadAppsPage(final LinearLayout m1, final LinearLayout m2, final LinearLayout m3,
+            final LinearLayout rowApp, final LinearLayout rowStore, final LinearLayout rowTask,
+            final LinearLayout recentCard) {
+        final Context ctx = appCtx();
+        final Object pageToken = statsPage;
+        toggleExecutor.execute(() -> {
+            if (pageToken == null || pageToken != statsPage) return;
+            int installed = -1, local = -1;
+            List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running = null;
+            try {
+                installed = ctx.getPackageManager().getInstalledApplications(0).size();
+            } catch (Throwable ignored) { }
+            try {
+                List<com.aion.assistant.store.AppInfo> localApps =
+                        com.aion.assistant.store.StoreRepository.getInstance(ctx).loadApps(ctx);
+                if (localApps != null) local = localApps.size();
+            } catch (Throwable ignored) { }
+            try {
+                running = com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
+            } catch (Throwable ignored) { }
+            // 目录与任务源可能把读取错误折叠为空列表，只报告本次读到的条目。
+            final String installedText = installed < 0 ? "读取失败" : "已安装 " + installed + " 个";
+            final String storeText = local < 0 ? "读取失败" : (local == 0 ? "暂无条目" : "目录 " + local + " 项");
+            final String taskText = running == null ? "读取失败" : (running.isEmpty() ? "暂无条目" : "列出 " + running.size() + " 个应用");
+            final List<Object[]> recent = swAppPreview(ctx, running);
+            if (pageToken != statsPage) return;
+            mainHandler.post(() -> {
+                if (pageToken != statsPage || isFinishing() || isDestroyed()) return;
+                swSetRowValue(m1, installedText);
+                swSetRowValue(m2, storeText);
+                swSetRowValue(m3, taskText);
+                swSetRowValue(rowApp, installedText);
+                swSetRowValue(rowStore, storeText);
+                swSetRowValue(rowTask, taskText);
+                recentCard.removeAllViews();
+                if (recent.isEmpty()) {
+                    recentCard.addView(swGroupRowBase(R.drawable.ic_apps, SW_GRAY, "暂无可展示的应用",
+                            "可从下方进入应用管理", null, null, null),
+                            new LinearLayout.LayoutParams(-1, -1));
+                } else {
+                    for (int i = 0; i < recent.size(); i++) {
+                        Object[] item = recent.get(i);
+                        String chip = String.valueOf(item[3]);
+                        int tagColor = "任务列表".equals(chip) ? SW_BLUE : SW_GRAY;
+                        LinearLayout row = swAppRow((android.graphics.drawable.Drawable) item[0],
+                                String.valueOf(item[1]), String.valueOf(item[2]), chip, tagColor);
+                        recentCard.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
+                        if (i < recent.size() - 1) recentCard.addView(swDivider(102));
+                    }
+                }
+            });
+        });
+    }
+
     // ---------------- 媒体与壁纸页 ----------------
 
     private void buildMediaPage(LinearLayout page) {
@@ -3284,8 +3383,8 @@ public class MainActivity extends ImmersiveBaseActivity {
             card.addView(swGroupRowBase(R.drawable.ic_tools, SW_ORANGE, "焦点与缩放裁剪",
                     "拖动滑条调整焦点与缩放，松手生效", null, null, null));
             card.addView(swDivider(84));
-            card.addView(swGroupRowBase(R.drawable.ic_power, SW_GRAY, "恢复原厂壁纸",
-                    "随时恢复系统原厂壁纸", null, null, () -> {
+            card.addView(swGroupRowBase(R.drawable.ic_power, SW_GRAY, "尝试恢复壁纸",
+                    "动态壁纸尝试恢复；原静态壁纸回到系统默认", null, null, () -> {
                         boolean ok = WallpaperController.restoreOriginal(appCtx());
                         Toast.makeText(MainActivity.this, ok ? "已关闭自动接管，已提交壁纸恢复请求" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
                         rebuildKeepScroll();
@@ -3340,34 +3439,57 @@ public class MainActivity extends ImmersiveBaseActivity {
         card.addView(openWrap, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         final Context ctx = appCtx();
-        toggleExecutor.execute(() -> {
-            String title = null, who = null;
-            boolean playing = false;
+        mediaPreviewRefresh = () -> {
+            final int request = ++mediaPreviewGeneration;
             try {
-                com.aion.assistant.media.MediaInfo info = com.aion.assistant.media.MediaMonitor.getNowPlaying(ctx);
-                if (info != null && !info.isEmpty()) {
-                    title = info.getTitle();
-                    who = info.getArtist();
-                    playing = info.isPlaying();
-                }
-            } catch (Throwable ignored) { }
-            final String t = title, a = who;
-            final boolean p = playing;
-            mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                song.setText(t == null || t.trim().isEmpty() ? "暂无播放" : t);
-                String sub2 = a == null ? "" : a;
-                artist.setText(sub2.isEmpty() ? (t == null ? "未在播放媒体" : "正在播放") : sub2);
-                float f2 = p ? 0.99f : 0.01f;
-                LinearLayout.LayoutParams flp = (LinearLayout.LayoutParams) fill.getLayoutParams();
-                flp.weight = f2;
-                fill.setLayoutParams(flp);
-                LinearLayout.LayoutParams rlp = (LinearLayout.LayoutParams) rest.getLayoutParams();
-                rlp.weight = 1f - f2;
-                rest.setLayoutParams(rlp);
-            });
-        });
+                android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute(() -> {
+                    String title = null, who = null;
+                    boolean playing = false;
+                    int state = com.aion.assistant.media.MediaMonitor.PlaybackResult.STATE_UNAVAILABLE;
+                    try {
+                        com.aion.assistant.media.MediaMonitor.PlaybackResult result =
+                                com.aion.assistant.media.MediaMonitor.readNowPlaying(ctx);
+                        state = result.getState();
+                        com.aion.assistant.media.MediaInfo info = result.getInfo();
+                        if (info != null && !info.isEmpty()) {
+                            title = info.getTitle();
+                            who = info.getArtist();
+                            playing = info.isPlaying();
+                        }
+                    } catch (Throwable ignored) { }
+                    final String t = title, a = who;
+                    final boolean p = playing;
+                    final int readState = state;
+                    mainHandler.post(() -> {
+                        if (request != mediaPreviewGeneration || !resumed || !card.isAttachedToWindow()
+                                    || isFinishing() || isDestroyed()) return;
+                        song.setText(t == null || t.trim().isEmpty() ? "—" : t);
+                        String sub2 = a == null ? "" : a;
+                        artist.setText(sub2.isEmpty() ? mediaOverviewStatus(readState, p) : sub2);
+                        float f2 = p ? 0.99f : 0.01f;
+                        LinearLayout.LayoutParams flp = (LinearLayout.LayoutParams) fill.getLayoutParams();
+                        flp.weight = f2;
+                        fill.setLayoutParams(flp);
+                        LinearLayout.LayoutParams rlp = (LinearLayout.LayoutParams) rest.getLayoutParams();
+                        rlp.weight = 1f - f2;
+                        rest.setLayoutParams(rlp);
+                    });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                artist.setText("无法读取媒体状态");
+            }
+        };
+        if (resumed) mediaPreviewRefresh.run();
         return card;
+    }
+
+    private static String mediaOverviewStatus(int state, boolean playing) {
+        switch (state) {
+            case com.aion.assistant.media.MediaMonitor.PlaybackResult.STATE_OK: return playing ? "正在播放" : "未在播放";
+            case com.aion.assistant.media.MediaMonitor.PlaybackResult.STATE_NO_SESSION: return "无媒体会话";
+            case com.aion.assistant.media.MediaMonitor.PlaybackResult.STATE_NO_METADATA: return "媒体会话未提供详情";
+            default: return "无法读取媒体状态";
+        }
     }
 
     // ---------------- 快捷操作页（文件管理内联面板） ----------------
@@ -3472,7 +3594,14 @@ public class MainActivity extends ImmersiveBaseActivity {
         note.setPadding(dp(6), 0, dp(6), 0);
         page.addView(note);
 
+        loadTasksPage(bentoBoot);
+        pageRefreshers[MOD_TASKS] = () -> loadTasksPage(bentoBoot);
+    }
+
+/** 任务页开机任务数量：后台读取；缓存页复用时重新发起。 */
+    private void loadTasksPage(final LinearLayout bentoBoot) {
         final Context ctx = appCtx();
+        final Object token = statsPage;
         toggleExecutor.execute(() -> {
             int enabled = -1;
             try {
@@ -3480,7 +3609,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             } catch (Throwable ignored) { }
             final int n = enabled;
             mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                if (isFinishing() || isDestroyed() || token != statsPage) return;
                 if (n >= 0) swSetRowValue(bentoBoot, "已启用 " + n + " 项");
             });
         });
@@ -3919,7 +4048,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         btns.addView(swMiniButton("更换图片", accent, () -> pickWallpaper(true), false));
         LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(-2, -2);
         blp2.leftMargin = dp(10);
-        btns.addView(swMiniButton("恢复原厂壁纸", accent, () -> {
+        btns.addView(swMiniButton("退出接管并恢复", accent, () -> {
             boolean ok = WallpaperController.restoreOriginal(appCtx());
             Toast.makeText(MainActivity.this, ok ? "已关闭自动接管，已提交壁纸恢复请求" : "恢复失败，请检查系统壁纸设置", Toast.LENGTH_SHORT).show();
             rebuildKeepScroll();
@@ -4425,11 +4554,14 @@ public class MainActivity extends ImmersiveBaseActivity {
     }
 
     private boolean resumed;
+    private Runnable mediaPreviewRefresh;
+    private int mediaPreviewGeneration;
     private View shareBox;
     private Runnable shareTick;
 
     @Override protected void onPause() {
         resumed = false;
+        mediaPreviewGeneration++;
         if (shareBox != null && shareTick != null) shareBox.removeCallbacks(shareTick);
         super.onPause();
     }
@@ -4439,6 +4571,7 @@ public class MainActivity extends ImmersiveBaseActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (mediaPreviewRefresh != null) mediaPreviewRefresh.run();
         if (shareBox != null && shareTick != null) {
             shareBox.removeCallbacks(shareTick);
             shareBox.post(shareTick);

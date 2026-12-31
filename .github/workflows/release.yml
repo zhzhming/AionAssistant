@@ -1,15 +1,27 @@
-name: Build & Release
+name: Publish an approved APK
 
 on:
-  push:
-    tags:
-      - 'v*'
-    branches:
-      - 'feature/**'
   workflow_dispatch:
+    inputs:
+      approved_commit:
+        description: 'Full commit ID approved for this existing v* tag'
+        required: true
+        type: string
+      source_manifest_sha256:
+        description: 'Independently approved manifest_sha256 for the draft source-manifest.json'
+        required: true
+        type: string
+      apk_sha256:
+        description: 'SHA-256 of the exact APK tested and uploaded to the draft'
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: aion-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify:
@@ -18,70 +30,81 @@ jobs:
       contents: read
       actions: write
 
-  build:
+  publish:
     needs: verify
     runs-on: ubuntu-latest
-
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    env:
+      APPROVED_COMMIT: ${{ inputs.approved_commit }}
+      SOURCE_MANIFEST_SHA256: ${{ inputs.source_manifest_sha256 }}
+      APK_SHA256: ${{ inputs.apk_sha256 }}
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ github.ref_name }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - name: Require the approved existing tag and exact commit
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$APPROVED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$APK_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$SOURCE_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$(git rev-parse HEAD)" = "$APPROVED_COMMIT"
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v3
         with:
-          packages: ''   # 跳过默认安装已废弃的 tools 包
-
-      - name: Install Android platform & build-tools
+          packages: ''
+      - run: sdkmanager 'build-tools;30.0.3'
+      - name: Lock draft release and asset IDs, then download
+        shell: bash
         run: |
-          sdkmanager "platforms;android-31" "build-tools;30.0.3" > /dev/null
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls "$ANDROID_HOME/build-tools/"
+          set -euo pipefail
+          python3 scripts/release_asset_gate.py prepare \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --approved-commit "$APPROVED_COMMIT" \
+            --apk-sha256 "$APK_SHA256" \
+            --source-manifest-sha256 "$SOURCE_MANIFEST_SHA256" \
+            --state "$RUNNER_TEMP/aion-release-state.json" \
+            --dir "$RUNNER_TEMP/aion-approved"
 
-      - name: Build release APK (unsigned)
+      - name: Verify approved manifest and APK
+        shell: bash
         run: |
-          chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease
+          set -euo pipefail
+          python3 scripts/build_release.py --source . \
+            --verify-apk "$RUNNER_TEMP/aion-approved/AionAssistant-${RELEASE_TAG}.apk" \
+            --source-manifest "$RUNNER_TEMP/aion-approved/source-manifest.json" \
+            --source-manifest-sha256 "$SOURCE_MANIFEST_SHA256" \
+            --sha256 "$APK_SHA256" --approved-commit "$APPROVED_COMMIT" --tag "$RELEASE_TAG"
 
-      - name: Sign APK with platform key
-        env:
-          PLATFORM_PK8_B64: ${{ secrets.PLATFORM_PK8_B64 }}
-          PLATFORM_CERT_B64: ${{ secrets.PLATFORM_CERT_B64 }}
+      - name: Recheck the same draft and bytes after verification
+        shell: bash
         run: |
-          set -e
-          if [ -z "$PLATFORM_PK8_B64" ] || [ -z "$PLATFORM_CERT_B64" ]; then
-            echo "::error::Signing material is required for release artifacts"
-            exit 1
-          fi
-          echo "$PLATFORM_PK8_B64" | base64 -d > /tmp/platform.pk8
-          echo "$PLATFORM_CERT_B64" | base64 -d > /tmp/platform.x509.pem
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          NAME="AionAssistant-${GITHUB_REF_NAME//\//-}.apk"
-          "$BT/apksigner" sign \
-            --key /tmp/platform.pk8 \
-            --cert /tmp/platform.x509.pem \
-            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled false \
-            --out "$NAME" \
-            app/build/outputs/apk/release/app-release-unsigned.apk
-          "$BT/apksigner" verify --verbose --print-certs "$NAME"
-          rm -f /tmp/platform.pk8 /tmp/platform.x509.pem
-          ls -la "$NAME"
-          sha256sum "$NAME"
+          set -euo pipefail
+          python3 scripts/release_asset_gate.py recheck \
+            --state "$RUNNER_TEMP/aion-release-state.json" \
+            --dir "$RUNNER_TEMP/aion-recheck"
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk
-          path: AionAssistant-*.apk
+      - name: Publish the locked draft ID after final recheck
+        id: publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release_asset_gate.py publish \
+            --state "$RUNNER_TEMP/aion-release-state.json" \
+            --dir "$RUNNER_TEMP/aion-publish-check"
 
-      - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: AionAssistant-*.apk
-          generate_release_notes: true
+      - name: Read back both published assets and tag commit
+        if: ${{ always() && steps.publish.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release_asset_gate.py readback \
+            --state "$RUNNER_TEMP/aion-release-state.json" \
+            --dir "$RUNNER_TEMP/aion-readback"

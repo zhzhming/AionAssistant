@@ -12,6 +12,8 @@ MAIN = PKG + '/' + PKG + '.ui.MainActivity'
 LAMP = '.daynight.LampObserverService'
 MARK = '---PROFILEDATA---'
 LIMIT = 2**63 - 1
+# Linux arm/arm64 userspace ABI USER_HZ (not kernel CONFIG_HZ).
+CPU_TICKS_PER_SECOND = 100
 
 
 def read(serial, port, *args):
@@ -52,6 +54,59 @@ def snapshot(get, phase):
     mode = get('settings', 'get', 'secure', 'ui_night_mode')
     return dict(phase=phase, process=state, lamp_service=lamp,
                 ui_night_mode=int(mode) if mode in ('0', '1', '2') else None)
+
+
+def resource_point(get):
+    raw = get('pidof', PKG)
+    if not re.fullmatch(r'[1-9][0-9]*', raw or ''):
+        return None
+    cmdline = get('cat', f'/proc/{raw}/cmdline')
+    if cmdline is None or cmdline.rstrip('\0') != PKG:
+        return None
+    stat = get('cat', f'/proc/{raw}/stat') or ''
+    prefix, sep, tail = stat.rpartition(') ')
+    fields = tail.split()
+    if not sep or not prefix.startswith(raw + ' (') or len(fields) < 20 or not fields[19].isdigit():
+        return None
+    # /proc/PID/stat aggregates threads. PID/schedstat measures only the leader.
+    cpu = sum(map(int, fields[11:13])) if all(x.isdigit() for x in fields[11:13]) else None
+    now = time.monotonic_ns()
+    memory = get('dumpsys', 'meminfo', raw) or ''
+    header = re.findall(r'MEMINFO in pid (\d+) \[([^\]]+)\]', memory)
+    totals = re.findall(r'(?m)^\s*TOTAL PSS:\s+(\d+)(?:\s|$)', memory)
+    if not totals:
+        totals = re.findall(r'(?m)^\s*TOTAL\s+(\d+)(?:\s|$)', memory)
+    pss = int(totals[0]) if header == [(raw, PKG)] and len(totals) == 1 else None
+    verified = (get('cat', f'/proc/{raw}/stat') or '').rpartition(') ')[2].split()
+    if len(verified) < 20 or verified[19] != fields[19] or get('pidof', PKG) != raw:
+        return None
+    return dict(pid=int(raw), start_ticks=int(fields[19]), cpu_ticks=cpu, pss_kib=pss, sampled_ns=now)
+
+
+def resources(get, count, seconds, validate):
+    points = []
+    for index in range(count):
+        if index:
+            time.sleep(seconds)
+            validate()
+        points.append(resource_point(get))
+    first = next((p for p in points if p), None)
+    for previous, current in zip([None] + points, points):
+        if current is None:
+            continue
+        current['cpu_pct_one_core'] = None
+        current['since_first_ms'] = (current['sampled_ns'] - first['sampled_ns']) // 1_000_000
+        if (previous and (current['pid'], current['start_ticks']) == (previous['pid'], previous['start_ticks'])
+                and previous['cpu_ticks'] is not None and current['cpu_ticks'] is not None
+                and current['cpu_ticks'] >= previous['cpu_ticks']):
+            elapsed = current['sampled_ns'] - previous['sampled_ns']
+            if elapsed > 0:
+                current['cpu_pct_one_core'] = round(100 * 1_000_000_000 * (current['cpu_ticks'] - previous['cpu_ticks'])
+                                                     / (elapsed * CPU_TICKS_PER_SECOND), 3)
+    complete = all(p and p['pss_kib'] is not None for p in points) and all(
+        p and p['cpu_pct_one_core'] is not None for p in points[1:])
+    return dict(status='ok' if complete else 'partial', phase='resources', requested=count,
+                samples=points, wait_s=seconds, cpu_ticks_per_second=CPU_TICKS_PER_SECOND)
 
 
 def stats_since(section):
@@ -168,9 +223,14 @@ def main(argv=None):
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--parked-confirmed', action='store_true')
     group.add_argument('--emulator', action='store_true')
-    parser.add_argument('phase', choices=['frames', 'day-before', 'day-after', 'wake-before', 'wake-after'])
+    parser.add_argument('phase', choices=['frames', 'day-before', 'day-after', 'wake-before', 'wake-after', 'resources'])
     parser.add_argument('--seconds', type=int, choices=range(1, 11), default=1)
+    parser.add_argument('--samples', type=int, choices=range(2, 13), default=3)
+    parser.add_argument('--interval', type=int, choices=range(1, 601), default=5, help='resources: seconds between each independent snapshot')
+    parser.add_argument('--wake-observed-ms', type=int, help='human-observed wake-to-usable duration, wake-after only')
     args = parser.parse_args(argv)
+    if args.wake_observed_ms is not None and (args.phase != 'wake-after' or args.wake_observed_ms < 0):
+        parser.error('wake observation requires wake-after and nonnegative duration')
     if not 1 <= args.port <= 65535 or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9._:-]{0,126}', args.serial):
         parser.error('invalid serial or port')
 
@@ -187,9 +247,14 @@ def main(argv=None):
             verify(get, args.emulator)
             result = delta(first, get(*command))
             result.update(wait_s=args.seconds, phase='frames')
+        elif args.phase == 'resources':
+            result = resources(get, args.samples, args.interval, lambda: verify(get, args.emulator))
         else:
             result = snapshot(get, args.phase)
             result['status'] = 'partial' if any(x in (None, 'unknown') for x in result.values()) else 'ok'
+            if args.phase == 'wake-after':
+                result['wake_to_usable_ms'] = args.wake_observed_ms
+                result['wake_to_usable_source'] = 'operator' if args.wake_observed_ms is not None else 'unmeasured'
     except ValueError as err:
         result = dict(status=str(err))
     print(json.dumps(dict(result, target='emulator' if args.emulator else 'parked')))

@@ -69,6 +69,11 @@ public class MainActivity {
  static class Toast {static int count,LENGTH_SHORT; static Toast makeText(Object a,String b,int c){return new Toast();}void show(){count++;}}
  boolean finishing,dead; boolean isFinishing(){return finishing;} boolean isDestroyed(){return dead;}
  int dp(int x){return x;} void addRipple(View v){}
+ Feature wallpaperToggle=new Feature();
+ static class WallpaperActivity {
+   static Runnable confirm;
+   static void confirmTakeover(MainActivity a,Runnable r){assert confirm==null;confirm=r;}
+ }
  int writes; ToggleState target;
  void applyAndToggle(Feature f,ToggleState t,boolean[] busy,ToggleState[] current,Runnable refresh,Runnable after){
     writes++;target=t;current[0]=t;busy[0]=false;refresh.run();
@@ -81,7 +86,7 @@ public class MainActivity {
     static boolean isEnabled(Object c){return true;} static boolean isBallHidden(Object c){return hidden;}
  }
  static class BackKeyService {
-    static int starts; static boolean displayFailed(){return !BackKeyPrefs.hidden;}
+    static int starts; static boolean isWindowAttached(){return false;} static boolean displayFailed(){return !BackKeyPrefs.hidden;}
     static boolean start(Context c){starts++;return true;}
  }
  static class TextView {void setText(String s){}}
@@ -151,7 +156,19 @@ public class MainActivity {
     assert writes==0&&f.reads.size()==1;
     pill.load.run();f.reply(1,ToggleState.UNKNOWN);f.reads.clear();
  }
+ void confirmWallpaper(){
+    SwSwitch pill=(SwSwitch)buildPill(wallpaperToggle,0,null,new boolean[]{false});
+    pill.load.run();wallpaperToggle.reply(0,ToggleState.OFF);
+    pill.performClick();assert writes==0 && !pill.checked && WallpaperActivity.confirm!=null;
+    WallpaperActivity.confirm=null; // cancel: no controller callback
+    pill.performClick();Runnable go=WallpaperActivity.confirm;WallpaperActivity.confirm=null;go.run();
+    assert writes==1 && target==ToggleState.ON && pill.checked;
+    pill.performClick();assert writes==2 && target==ToggleState.OFF && WallpaperActivity.confirm==null;
+    pill.performClick();go=WallpaperActivity.confirm;WallpaperActivity.confirm=null;
+    pill.attached=false;go.run();assert writes==2;
+ }
  public static void main(String[] args){
+    new MainActivity().confirmWallpaper();
     MainActivity c=new MainActivity();c.chord(c.sw,c.sw);c.chord(c.card,c.sw);
     for(boolean card:new boolean[]{true,false}){
         for(int mode:new int[]{0,1,23,66,62,160})for(ToggleState st:new ToggleState[]{ToggleState.ON,ToggleState.OFF})

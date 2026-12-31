@@ -123,7 +123,7 @@ apksigner sign \
 
 详见 [docs/BUILD.md](docs/BUILD.md)。
 
-**CI 自动构建**：本项目配置了 GitHub Actions（`.github/workflows/release.yml`）。打 `v*` tag 会自动编译、用 platform key 签名、创建 Release 并上传 APK；手动 Run workflow 则构建并上传 artifact。签名密钥以 base64 存于仓库 Secrets（`PLATFORM_PK8_B64` / `PLATFORM_CERT_B64`）。
+**CI 与发布**：`verify.yml` 验证源码、回归和 Lint，不签名。`release.yml` 不会因推标签而运行；仅在授权后手动核对既有标签、批准提交及草稿中已验收的唯一签名 APK，再公开同一文件并回读摘要。详见[发布流程](docs/RELEASE_PROCESS.md)。
 
 > ⚠️ 需要与你车机 ROM 匹配的 platform key（车机为 `test-keys` 且信任该证书），否则 `sharedUserId=android.uid.system` 会安装失败（`INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`）。密钥绝不入库。
 

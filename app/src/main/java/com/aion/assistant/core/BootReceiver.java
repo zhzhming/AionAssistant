@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
+import com.aion.assistant.daynight.DayNightController;
+import com.aion.assistant.daynight.LampObserverService;
 
 
 /**
@@ -29,5 +31,15 @@ public class BootReceiver extends BroadcastReceiver {
 
         com.aion.assistant.backkey.BackKeyService.startIfEnabled(context);
 
+        // 当车机只投递主接收器时，仍按原偏好启动昼夜观察。已有服务负责合并检查。
+        if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_USER_UNLOCKED.equals(action)) {
+            try {
+                if (DayNightController.isAutoFollowEnabled(context)) {
+                    LampObserverService.start(context);
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "day/night startup rejected: action=" + action, e);
+            }
+        }
     }
 }

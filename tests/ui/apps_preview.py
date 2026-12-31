@@ -7,6 +7,9 @@ root = Path(__file__).resolve().parents[2]
 s = (root/'app/src/main/java/com/aion/assistant/ui/MainActivity.java').read_text()
 page = s[s.index('    private void buildAppsPage'):s.index('    // ---------------- 媒体与壁纸页')]
 worker = page[page.index('        final Context ctx'):]
+preview = page[page.index('    /** 应用速览：'):page.index('    private void loadAppsPage')]
+assert worker.count('\n    }\n') == 1
+worker = worker + preview
 overview = s[s.index('    private View buildStatsCard'):s.index('    private static class SwStatCell')]
 block = overview[overview.index('            try {\n                int count'):overview.index('            try {\n                long upMs')]
 for pkg in ['com.aion.assistant.store.', 'com.aion.assistant.taskmgr.', 'android.content.pm.',
