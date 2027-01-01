@@ -22,6 +22,7 @@ import com.aion.assistant.wallpaper.WallpaperPrefs;
 import com.aion.assistant.wallpaper.LatestImageLoader;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;

@@ -35,7 +35,7 @@ final class WallpaperUploadDialog {
         builder.setTitle("手机传图，更换壁纸");
 
         final StringBuilder addr = new StringBuilder();
-        final List<String> ips = FileShareServer.listCandidateIPs();
+        final List<String> ips = java.util.Arrays.asList(FileShareServer.listCandidateIPs());
         if (ips != null) {
             for (final String ip : ips) {
                 if (ip != null && !ip.trim().isEmpty()) {
@@ -97,7 +97,8 @@ final class WallpaperUploadDialog {
             @Override public void run() {
                 final String state = FileShareService.getRuntimeState();
                 if ("RUNNING".equals(state)) {
-                    final String pin = FileShareService.getCurrentPin();
+                    final char[] pinChars = FileShareService.getCurrentPin();
+                    final String pin = pinChars == null ? "" : new String(pinChars);
                     pinView.setText("弹窗登录密码（6 位 PIN）："
                             + (pin == null || pin.isEmpty() ? "正在启动，请稍候…" : pin));
                 } else if ("FAILED".equals(state)) {
