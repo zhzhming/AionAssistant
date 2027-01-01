@@ -53,24 +53,27 @@ public class DrlActivity extends ImmersiveBaseActivity {
     private final Handler pollHandler = new Handler(Looper.getMainLooper());
     private final Runnable pollTask = new Runnable() {
         @Override public void run() {
-            if (destroyed || !connected || busy || DrlController.isBusy()) return;
+            if (destroyed) return;
+            pollHandler.postDelayed(this, 2500L);
+            if (!connected || busy || DrlController.isBusy()) return;
             DrlController.readDrlState(new DrlController.Callback() {
                 @Override public void onResult(boolean ok, int state, String message) {
                     if (destroyed) return;
                     if (!ok) {
-                        connected = false;
-                        renderConnState(message);
-                        renderButtons();
+                        if (!DrlController.isConnected()) {
+                            connected = false;
+                            renderConnState(message);
+                            renderButtons();
+                        }
                         return;
                     }
                     connected = true;
                     if (state != DrlController.STATE_UNKNOWN && state != currentState) {
                         currentState = state;
-                        renderDrlState(state, message);
+                        renderDrlState(state, null);
                     }
                 }
             });
-            pollHandler.postDelayed(this, 2500L);
         }
     };
 

@@ -114,8 +114,8 @@ final class WallpaperUploadDialog {
                 handler.removeCallbacks(tick);
             }
         });
-        dialog.show();
         if (host != null) host.showDialogImmersive(dialog);
+        else dialog.show();
         tick.run();
     }
 }

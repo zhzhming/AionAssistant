@@ -876,8 +876,8 @@ public final class FileShareServer {
             // 根目录时不显示上级链接。
         }
         if (canUpload) {
-            sb.append("<div class=\"up\"><b>上传图片 / 视频到车机</b>");
-            sb.append("<form id=\"up\"><input type=\"file\" id=\"f\" multiple accept=\"image/*,video/*\">");
+            sb.append("<div class=\"up\"><b>上传文件 / 图片 / 视频到车机</b>");
+            sb.append("<form id=\"up\"><input type=\"file\" id=\"f\" multiple>");
             sb.append("<button class=\"upbtn\" type=\"submit\" id=\"upBtn\">上传</button></form>");
             sb.append("<span id=\"upMsg\"></span></div>");
         }

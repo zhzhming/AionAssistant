@@ -4106,7 +4106,9 @@ public class MainActivity extends ImmersiveBaseActivity {
         btns.setOrientation(LinearLayout.HORIZONTAL);
         btns.setPadding(0, dp(14), 0, 0);
         btns.addView(swMiniButton("更换图片", accent, () -> pickWallpaper(true), false));
-        btns.addView(swMiniButton("手机传图", accent, () -> WallpaperUploadDialog.show(MainActivity.this, () -> pickWallpaper(true)), false));
+        LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(-2, -2);
+        blp1.leftMargin = dp(10);
+        btns.addView(swMiniButton("手机传图", accent, () -> WallpaperUploadDialog.show(MainActivity.this, () -> pickWallpaper(true)), false), blp1);
         LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(-2, -2);
         blp2.leftMargin = dp(10);
         btns.addView(swMiniButton("退出接管并恢复", accent, () -> {
@@ -4622,34 +4624,27 @@ public class MainActivity extends ImmersiveBaseActivity {
     private int mediaPreviewGeneration;
     private View shareBox;
     private Runnable shareTick;
-    /** 日行灯 3 秒轻量轮询：仅页面可见且服务未忙时读真实状态，不触发额外 bind。 */
-    private final java.util.List<View> drlPollViews = new java.util.ArrayList<>();
+    /** 日行灯 3 秒轻量轮询：仅当前挂载的概览页轮询，避免重建后的旧 View 泄漏。 */
+    private View drlPollView;
     private final Runnable drlPollTick = new Runnable() {
         @Override public void run() {
-            if (resumed && com.aion.assistant.drl.DrlController.isConnected()
+            View v = drlPollView;
+            if (!resumed || v == null || !v.isAttachedToWindow()) return;
+            if (com.aion.assistant.drl.DrlController.isConnected()
                     && !com.aion.assistant.drl.DrlController.isBusy()) {
-                for (View v : drlPollViews) {
-                    if (resumed && v.isAttachedToWindow()) {
-                        Object tag = v.getTag();
-                        if (tag instanceof Runnable) ((Runnable) tag).run();
-                    }
-                }
+                Object tag = v.getTag();
+                if (tag instanceof Runnable) ((Runnable) tag).run();
             }
-            for (View v : drlPollViews) {
-                if (v.isAttachedToWindow()) {
-                    v.removeCallbacks(drlPollTick);
-                    v.postDelayed(drlPollTick, 3000L);
-                    break;
-                }
-            }
+            v.removeCallbacks(drlPollTick);
+            v.postDelayed(drlPollTick, 3000L);
         }
     };
 
     private void registerDrlPoll(View v) {
         if (v == null) return;
-        drlPollViews.add(v);
         v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View view) {
+                drlPollView = view;
                 if (resumed) {
                     view.removeCallbacks(drlPollTick);
                     view.postDelayed(drlPollTick, 3000L);
@@ -4657,6 +4652,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             }
             @Override public void onViewDetachedFromWindow(View view) {
                 view.removeCallbacks(drlPollTick);
+                if (drlPollView == view) drlPollView = null;
             }
         });
     }
@@ -4665,7 +4661,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         resumed = false;
         mediaPreviewGeneration++;
         if (shareBox != null && shareTick != null) shareBox.removeCallbacks(shareTick);
-        for (View v : drlPollViews) v.removeCallbacks(drlPollTick);
+        if (drlPollView != null) drlPollView.removeCallbacks(drlPollTick);
         super.onPause();
     }
 
@@ -4679,12 +4675,9 @@ public class MainActivity extends ImmersiveBaseActivity {
             shareBox.removeCallbacks(shareTick);
             shareBox.post(shareTick);
         }
-        for (View v : drlPollViews) {
-            if (v.isAttachedToWindow()) {
-                v.removeCallbacks(drlPollTick);
-                v.postDelayed(drlPollTick, 3000L);
-                break;
-            }
+        if (drlPollView != null && drlPollView.isAttachedToWindow()) {
+            drlPollView.removeCallbacks(drlPollTick);
+            drlPollView.postDelayed(drlPollTick, 3000L);
         }
         if (palette == null) return;
         refreshAdbStatus();
