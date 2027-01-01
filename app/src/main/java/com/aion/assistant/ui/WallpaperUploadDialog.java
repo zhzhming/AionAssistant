@@ -29,9 +29,9 @@ final class WallpaperUploadDialog {
 
         final ImmersiveBaseActivity host = ctx instanceof ImmersiveBaseActivity
                 ? (ImmersiveBaseActivity) ctx : null;
-        final android.app.AlertDialog.Builder builder = host != null
+        final androidx.appcompat.app.AlertDialog.Builder builder = host != null
                 ? host.appCompatImmersiveBuilder()
-                : new android.app.AlertDialog.Builder(ctx);
+                : new androidx.appcompat.app.AlertDialog.Builder(ctx);
         builder.setTitle("手机传图，更换壁纸");
 
         final StringBuilder addr = new StringBuilder();

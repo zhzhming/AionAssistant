@@ -1,5 +1,6 @@
 package com.aion.assistant.ui;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
