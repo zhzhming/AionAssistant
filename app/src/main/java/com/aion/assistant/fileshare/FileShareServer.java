@@ -843,7 +843,18 @@ public final class FileShareServer {
 
         StringBuilder sb = new StringBuilder(4096);
         sb.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\">");
-        sb.append("<title>Aion Files</title></head><body>");
+        sb.append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
+        sb.append("<title>Aion Files</title>");
+        sb.append("<style>");
+        sb.append("body{font-family:system-ui,-apple-system,sans-serif;margin:14px;background:#f6f7f9;color:#1d2430;font-size:16px;line-height:1.5}");
+        sb.append("h1{font-size:22px;margin:0 0 8px}p{margin:6px 0}a{color:#1769d6}");
+        sb.append("ul{list-style:none;padding:0;margin:10px 0}li{background:#fff;border:1px solid #e3e7ee;border-radius:10px;padding:10px 12px;margin:8px 0;word-break:break-all}");
+        sb.append("small{display:block;color:#6b7280;font-size:12px;margin-top:2px}");
+        sb.append("button,.upbtn{display:inline-block;min-height:44px;padding:8px 16px;margin:4px 4px 0 0;border:0;border-radius:8px;background:#1769d6;color:#fff;font-size:16px;font-weight:600;cursor:pointer}");
+        sb.append(".up{background:#fff;border:1px solid #e3e7ee;border-radius:12px;padding:12px;margin:12px 0}");
+        sb.append(".up input[type=file]{display:block;width:100%;margin:8px 0 12px;font-size:16px}");
+        sb.append("#upMsg{display:block;margin-top:8px;color:#1769d6;font-size:14px}");
+        sb.append("</style></head><body>");
         sb.append("<h1>Aion Files</h1>");
         // M3：路径与文件名全部 HTML 转义（& < > " '）。
         sb.append("<p>目录: ").append(html(raw == null ? "" : raw)).append("</p>");
@@ -863,6 +874,12 @@ public final class FileShareServer {
             }
         } catch (IOException e) {
             // 根目录时不显示上级链接。
+        }
+        if (canUpload) {
+            sb.append("<div class=\"up\"><b>上传图片 / 视频到车机</b>");
+            sb.append("<form id=\"up\"><input type=\"file\" id=\"f\" multiple accept=\"image/*,video/*\">");
+            sb.append("<button class=\"upbtn\" type=\"submit\" id=\"upBtn\">上传</button></form>");
+            sb.append("<span id=\"upMsg\"></span></div>");
         }
         sb.append("<ul>");
         SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
@@ -891,17 +908,25 @@ public final class FileShareServer {
             sb.append("</li>");
         }
         sb.append("</ul>");
-        if (canUpload) {
-            sb.append("<form id=\"up\"><input type=\"file\" id=\"f\"><button type=\"submit\">上传</button></form>");
-        }
         // M3：用 fetch 携带自定义 X-Aion-CSRF 头；token 固定 "1"，真正校验依靠 Origin/Referer + 头。
         sb.append("<script>");
         sb.append("var TOKEN='1';");
         sb.append("function aionHeaders(){return {'X-Aion-CSRF':TOKEN,'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8'};}");
-        sb.append("function aionDel(p){if(!confirm('删除?'))return;fetch('/delete?path='+encodeURIComponent(p),{method:'POST',headers:aionHeaders()}).then(function(){location.reload();});}");
-        sb.append("function aionRen(p){var n=prompt('新名称');if(!n)return;var b='from='+encodeURIComponent(p)+'&to='+encodeURIComponent(n);fetch('/rename',{method:'POST',headers:aionHeaders(),body:b}).then(function(){location.reload();});}");
+        sb.append("function aionDel(p){if(!confirm('删除?'))return;fetch('/delete?path='+encodeURIComponent(p),{method:'POST',credentials:'same-origin',headers:aionHeaders()}).then(function(){location.reload();});}");
+        sb.append("function aionRen(p){var n=prompt('新名称');if(!n)return;var b='from='+encodeURIComponent(p)+'&to='+encodeURIComponent(n);fetch('/rename',{method:'POST',credentials:'same-origin',headers:aionHeaders(),body:b}).then(function(){location.reload();});}");
         if (canUpload) {
-            sb.append("document.getElementById('up').onsubmit=function(e){e.preventDefault();var f=document.getElementById('f').files[0];if(!f)return;var fd=new FormData();fd.append('file',f);fetch('/upload',{method:'POST',headers:{'X-Aion-CSRF':TOKEN},body:fd}).then(function(){location.reload();});};");
+            sb.append("var upFiles=[];");
+            sb.append("function aionUploadNext(){");
+            sb.append("if(!upFiles.length){document.getElementById('upMsg').textContent='上传成功！';setTimeout(function(){location.reload();},500);return;}");
+            sb.append("var f=upFiles.shift();var msg=document.getElementById('upMsg');msg.textContent='正在上传…（'+f.name+'）';");
+            sb.append("var fd=new FormData();fd.append('file',f);");
+            sb.append("fetch('/upload',{method:'POST',credentials:'same-origin',headers:{'X-Aion-CSRF':TOKEN},body:fd}).then(function(r){");
+            sb.append("if(r.status===200){aionUploadNext();return;}");
+            sb.append("if(r.status===409){msg.textContent='车机已有同名文件，请先重命名或删除旧文件';}");
+            sb.append("else{r.text().then(function(t){msg.textContent=t||('上传失败：'+r.status);});}");
+            sb.append("document.getElementById('upBtn').disabled=false;document.getElementById('f').disabled=false;}).catch(function(e){");
+            sb.append("msg.textContent='上传失败：'+e;document.getElementById('upBtn').disabled=false;document.getElementById('f').disabled=false;});}");
+            sb.append("document.getElementById('up').onsubmit=function(e){e.preventDefault();var list=document.getElementById('f').files;if(!list.length)return;upFiles=Array.prototype.slice.call(list);document.getElementById('upBtn').disabled=true;document.getElementById('f').disabled=true;aionUploadNext();};");
         }
         sb.append("</script></body></html>");
         Map<String, String> h = new LinkedHashMap<String, String>();

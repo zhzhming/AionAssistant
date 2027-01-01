@@ -169,7 +169,16 @@ public class FileShareService extends Service {
     public void onCreate() {
         super.onCreate();
         Log.i(TAG, "onCreate");
+        final FileShareServer supersededServer;
         synchronized (serverLifecycleLock) {
+            FileShareService prev = currentInstance;
+            if (prev != null && prev != this && prev.server != null) {
+                supersededServer = prev.server;
+                prev.server = null;
+                prev.pinSnapshot = null;
+            } else {
+                supersededServer = null;
+            }
             destroyed = false;
             currentInstance = this;
             pinSnapshot = new String(newPin());
@@ -181,6 +190,10 @@ public class FileShareService extends Service {
             // 必须尽早调用，避免 Android 8+ 判定为 ANR / 后台服务违规（5 秒规则）
             startForeground(NOTIFICATION_ID, buildNotification());
         } catch (RuntimeException denied) {
+            if (supersededServer != null) {
+                try { supersededServer.stop(); }
+                catch (Throwable failure) { Log.w(TAG, "superseded server.stop failed", failure); }
+            }
             publishStartFailure("前台服务启动失败", denied);
             return;
         }
@@ -193,16 +206,20 @@ public class FileShareService extends Service {
         }
 
         // 主线程不阻塞：HTTP 服务绑定端口放到专用后台线程
-        startWorker();
+        startWorker(supersededServer);
     }
 
     // Only workers take this lock; a rapid re-enable must not bind twice.
     private final Object bindLock = new Object();
     private void startWorker() {
+        startWorker(null);
+    }
+
+    private void startWorker(final FileShareServer supersededServer) {
         serverThread = new Thread(new Runnable() {
             @Override
             public void run() {
-                synchronized (bindLock) { startServerOnBackgroundThread(); }
+                synchronized (bindLock) { startServerOnBackgroundThread(supersededServer); }
             }
         }, "fileshare-server");
         serverThread.setDaemon(true);
@@ -224,7 +241,7 @@ public class FileShareService extends Service {
                     && "STARTING".equals(runtimeState) && FileSharePrefs.isEnabled(this)) {
                 pinSnapshot = new String(newPin());
                 if (server != null) runtimeState = "RUNNING";
-                else startWorker();
+                else startWorker(null);
             }
         }
         // 被系统杀死后自动重建；重建时仍要过上面的开关检查
@@ -232,7 +249,11 @@ public class FileShareService extends Service {
     }
 
     /** 后台线程里实例化并启动 HTTP 服务，不能在主线程做 socket 绑定 */
-    private void startServerOnBackgroundThread() {
+    private void startServerOnBackgroundThread(final FileShareServer supersededServer) {
+        if (supersededServer != null) {
+            try { supersededServer.stop(); }
+            catch (Throwable failure) { Log.w(TAG, "superseded server.stop failed", failure); }
+        }
         FileShareServer candidate = null;
         boolean published = false;
         try {

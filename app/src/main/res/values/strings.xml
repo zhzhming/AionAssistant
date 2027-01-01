@@ -82,10 +82,10 @@
     <string name="file_manager_enable">启用本地 HTTP 服务</string>
     <string name="file_manager_idle">当前：未启动</string>
     <string name="file_manager_immediate">运行中切换即时生效</string>
-    <string name="file_manager_instructions">手机连同一网络后，用浏览器打开以下地址并输入 PIN；点击或长按可复制。</string>
+    <string name="file_manager_instructions">手机连同一网络后，用浏览器打开以下地址；弹窗账号填 aion，密码填下方 6 位 PIN（点击地址可复制）。</string>
     <string name="file_manager_log">访问日志</string>
     <string name="file_manager_permissions">访问权限</string>
-    <string name="file_manager_pin">访问 PIN</string>
+    <string name="file_manager_pin">网页登录：账号 aion · 密码（6 位 PIN）</string>
     <string name="file_manager_regenerate">更换 PIN</string>
     <string name="file_manager_rename">重命名文件</string>
     <string name="file_manager_root">共享根目录</string>

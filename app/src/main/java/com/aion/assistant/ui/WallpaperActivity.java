@@ -23,6 +23,9 @@ import com.aion.assistant.wallpaper.LatestImageLoader;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -340,18 +343,38 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
      * 递归 /sdcard/Wallpapers、/sdcard/Pictures 与 /sdcard/Download。
      */
     static List<File> listLocalWallpapers() {
+        return listLocalWallpapers(null);
+    }
+
+    /** 包含文件共享根目录，按最后修改时间倒序，新上传的壁纸排在最前面。 */
+    static List<File> listLocalWallpapers(Context ctx) {
         List<File> result = new ArrayList<>();
-        String[] roots = {
-                new File(Environment.getExternalStorageDirectory(), "Wallpapers").getAbsolutePath(),
-                new File(Environment.getExternalStorageDirectory(), "Pictures").getAbsolutePath(),
-                new File(Environment.getExternalStorageDirectory(), "Download").getAbsolutePath()
-        };
+        List<String> roots = new ArrayList<>();
+        roots.add(new File(Environment.getExternalStorageDirectory(), "Wallpapers").getAbsolutePath());
+        roots.add(new File(Environment.getExternalStorageDirectory(), "Pictures").getAbsolutePath());
+        roots.add(new File(Environment.getExternalStorageDirectory(), "Download").getAbsolutePath());
+        if (ctx != null) {
+            try {
+                String shared = com.aion.assistant.fileshare.FileSharePrefs.getRootPath(ctx);
+                if (shared != null && !shared.trim().isEmpty()) roots.add(shared.trim());
+            } catch (Throwable ignored) { }
+        }
         List<String> exts = Arrays.asList(".jpg", ".jpeg", ".png", ".bmp", ".webp", ".mp4");
         for (String root : roots) {
             collect(new File(root), exts, result, 0);
         }
-        Collections.sort(result, (a, b) -> a.getAbsolutePath().compareTo(b.getAbsolutePath()));
-        return result;
+        Map<String, File> unique = new LinkedHashMap<>();
+        for (File file : result) {
+            String key;
+            try { key = file.getCanonicalPath(); } catch (IOException e) { key = file.getAbsolutePath(); }
+            if (!unique.containsKey(key)) unique.put(key, file);
+        }
+        List<File> ordered = new ArrayList<>(unique.values());
+        Collections.sort(ordered, (a, b) -> {
+            int cmp = Long.compare(b.lastModified(), a.lastModified());
+            return cmp != 0 ? cmp : a.getAbsolutePath().compareTo(b.getAbsolutePath());
+        });
+        return ordered;
     }
 
     private static void collect(File dir, List<String> exts, List<File> out, int depth) {

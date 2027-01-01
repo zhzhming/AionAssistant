@@ -2200,7 +2200,10 @@ public class MainActivity extends ImmersiveBaseActivity {
             pill = buildPill(f, color, (state, busy) -> val.setText(valueText.text(state, busy)));
         }
         LinearLayout row = swGroupRowBase(iconRes, color, title, desc, val, pill, null);
-        if (pill != null) bindWholeCardToggle(row, pill, title);
+        if (pill != null) {
+            if ("日行灯".equals(title)) registerDrlPoll(pill);
+            bindWholeCardToggle(row, pill, title);
+        }
         return row;
     }
 
@@ -2709,6 +2712,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                 swApplyStatus(title, status, card, color, state);
             });
             card.setTag(refresh);
+            if ("日行灯".equals(title)) registerDrlPoll(card);
             refresh.run();
         }
         if (f != null && f.action != null) {
@@ -3601,7 +3605,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         LinearLayout r2 = swRow(0.95f, 0);
         LinearLayout helpCard = swGroupCard();
         helpCard.addView(swGroupRowBase(R.drawable.ic_files, SW_PINK, "同一热点 / 局域网访问",
-                "用浏览器打开访问地址（默认端口 8088）", null, null, null));
+                "浏览器打开地址后，弹窗账号填 aion、密码填 6 位 PIN", null, null, null));
         helpCard.addView(swDivider(84));
         helpCard.addView(swGroupRowBase(R.drawable.ic_perms, SW_YELLOW, "PIN 保护",
                 "每次启动可查看或更换访问 PIN", null, null, null));
@@ -3850,7 +3854,7 @@ public class MainActivity extends ImmersiveBaseActivity {
 
         // 访问 PIN
         LinearLayout pinBox = swInsetBox();
-        pinBox.addView(swText("访问 PIN", 14, swSub(), false));
+        pinBox.addView(swText("网页登录：账号 aion · 密码（6 位 PIN）", 14, swSub(), false));
         LinearLayout pinRow = new LinearLayout(this);
         pinRow.setOrientation(LinearLayout.HORIZONTAL);
         pinRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -4102,6 +4106,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         btns.setOrientation(LinearLayout.HORIZONTAL);
         btns.setPadding(0, dp(14), 0, 0);
         btns.addView(swMiniButton("更换图片", accent, () -> pickWallpaper(true), false));
+        btns.addView(swMiniButton("手机传图", accent, () -> WallpaperUploadDialog.show(MainActivity.this, () -> pickWallpaper(true)), false));
         LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(-2, -2);
         blp2.leftMargin = dp(10);
         btns.addView(swMiniButton("退出接管并恢复", accent, () -> {
@@ -4617,11 +4622,50 @@ public class MainActivity extends ImmersiveBaseActivity {
     private int mediaPreviewGeneration;
     private View shareBox;
     private Runnable shareTick;
+    /** 日行灯 3 秒轻量轮询：仅页面可见且服务未忙时读真实状态，不触发额外 bind。 */
+    private final java.util.List<View> drlPollViews = new java.util.ArrayList<>();
+    private final Runnable drlPollTick = new Runnable() {
+        @Override public void run() {
+            if (resumed && com.aion.assistant.drl.DrlController.isConnected()
+                    && !com.aion.assistant.drl.DrlController.isBusy()) {
+                for (View v : drlPollViews) {
+                    if (resumed && v.isAttachedToWindow()) {
+                        Object tag = v.getTag();
+                        if (tag instanceof Runnable) ((Runnable) tag).run();
+                    }
+                }
+            }
+            for (View v : drlPollViews) {
+                if (v.isAttachedToWindow()) {
+                    v.removeCallbacks(drlPollTick);
+                    v.postDelayed(drlPollTick, 3000L);
+                    break;
+                }
+            }
+        }
+    };
+
+    private void registerDrlPoll(View v) {
+        if (v == null) return;
+        drlPollViews.add(v);
+        v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) {
+                if (resumed) {
+                    view.removeCallbacks(drlPollTick);
+                    view.postDelayed(drlPollTick, 3000L);
+                }
+            }
+            @Override public void onViewDetachedFromWindow(View view) {
+                view.removeCallbacks(drlPollTick);
+            }
+        });
+    }
 
     @Override protected void onPause() {
         resumed = false;
         mediaPreviewGeneration++;
         if (shareBox != null && shareTick != null) shareBox.removeCallbacks(shareTick);
+        for (View v : drlPollViews) v.removeCallbacks(drlPollTick);
         super.onPause();
     }
 
@@ -4634,6 +4678,13 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (shareBox != null && shareTick != null) {
             shareBox.removeCallbacks(shareTick);
             shareBox.post(shareTick);
+        }
+        for (View v : drlPollViews) {
+            if (v.isAttachedToWindow()) {
+                v.removeCallbacks(drlPollTick);
+                v.postDelayed(drlPollTick, 3000L);
+                break;
+            }
         }
         if (palette == null) return;
         refreshAdbStatus();

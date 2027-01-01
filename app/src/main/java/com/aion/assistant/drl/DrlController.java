@@ -159,6 +159,8 @@ public final class DrlController {
     private static volatile long requestGeneration;
     private static final long RPC_TIMEOUT_MS = 4000L;
 
+    public static boolean isBusy() { return rpcBusy.get(); }
+
     /** A timed-out Binder cannot be interrupted: release UI/callback but retain one busy slot. */
     private static final class Request implements Callback {
         private Callback target;
@@ -482,15 +484,22 @@ public final class DrlController {
                     return;
                 }
 
-                // ---- ② 等一下，让车机把状态位写回去 ----
-                try {
-                    Thread.sleep(WRITE_SETTLE_MS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
+                // ---- ② 分步等一下，一旦车机把状态位写回去立即读回校验 ----
+                final int expected = on ? STATE_ON : STATE_OFF;
+                int actual = STATE_UNKNOWN;
+                for (long delay : new long[] { 200L, 300L, 400L, 500L }) {
+                    try {
+                        Thread.sleep(delay);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                    actual = readStateInternal(b);
+                    if (actual == expected) break;
                 }
 
-                // ---- ③ transact(3) 读回校验 ----
-                final int actual = readStateInternal(b);
+                // ---- ③ transact(3) 读回校验（如分步轮询未取到，再做一次最终确认） ----
+                if (actual != expected) actual = readStateInternal(b);
                 final String message;
                 if (actual == STATE_UNKNOWN) {
                     // 写指令发出去了，但状态读不回来：如实说，别假装成功

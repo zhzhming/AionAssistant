@@ -54,6 +54,13 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
         mRuns=TaskRunManager.get(this);
         if (savedInstanceState!=null) mShownCleanup=savedInstanceState.getString("shown_cleanup", "");
         if (mShownCleanup.isEmpty()) mShownCleanup = sLastShownCleanup;
+        if (mShownCleanup.isEmpty()) {
+            String persisted = getSharedPreferences("aion_taskmgr_ui_v1", MODE_PRIVATE).getString("shown_cleanup", "");
+            if (persisted != null && !persisted.isEmpty()) {
+                mShownCleanup = persisted;
+                sLastShownCleanup = persisted;
+            }
+        }
 
         findViewById(R.id.tv_back).setOnClickListener(v -> finish());
         findViewById(R.id.btn_clean).setOnClickListener(v -> onCleanClicked());
@@ -85,6 +92,7 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
         if (job!=null && !job.active && !job.runId.equals(mShownCleanup)) {
             mShownCleanup=job.runId;
             sLastShownCleanup=job.runId;
+            getSharedPreferences("aion_taskmgr_ui_v1", MODE_PRIVATE).edit().putString("shown_cleanup", job.runId).apply();
             String title = "FINISHED".equals(job.state) ? "清理完成"
                     : "CANCELLED".equals(job.state) ? "清理已取消"
                     : "清理状态异常";

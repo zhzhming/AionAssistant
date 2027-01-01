@@ -1,6 +1,8 @@
 package com.aion.assistant.ui;
 
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -47,6 +49,30 @@ public class DrlActivity extends ImmersiveBaseActivity {
     private int currentState = DrlController.STATE_UNKNOWN;
     /** 「未连接」的 Toast 每个页面只提示一次（每次 onResume 都弹会很吵） */
     private boolean bindFailureToastShown = false;
+    /** 页面可见时每 2.5 s 静默轮询一次车机真实状态，无需手动点刷新。 */
+    private final Handler pollHandler = new Handler(Looper.getMainLooper());
+    private final Runnable pollTask = new Runnable() {
+        @Override public void run() {
+            if (destroyed || !connected || busy || DrlController.isBusy()) return;
+            DrlController.readDrlState(new DrlController.Callback() {
+                @Override public void onResult(boolean ok, int state, String message) {
+                    if (destroyed) return;
+                    if (!ok) {
+                        connected = false;
+                        renderConnState(message);
+                        renderButtons();
+                        return;
+                    }
+                    connected = true;
+                    if (state != DrlController.STATE_UNKNOWN && state != currentState) {
+                        currentState = state;
+                        renderDrlState(state, message);
+                    }
+                }
+            });
+            pollHandler.postDelayed(this, 2500L);
+        }
+    };
 
     /** 绑定结果回调（DrlController 保证在主线程回调） */
     private final DrlController.Callback bindCallback = new DrlController.Callback() {
@@ -101,11 +127,20 @@ public class DrlActivity extends ImmersiveBaseActivity {
             renderButtons();
             DrlController.bind(this, bindCallback);
         }
+        pollHandler.removeCallbacks(pollTask);
+        pollHandler.postDelayed(pollTask, 2500L);
+    }
+
+    @Override
+    protected void onPause() {
+        pollHandler.removeCallbacks(pollTask);
+        super.onPause();
     }
 
     @Override
     protected void onDestroy() {
         destroyed = true;
+        pollHandler.removeCallbacks(pollTask);
         // 解绑车机服务 + 关掉后台线程（页面没了就别占着连接）
         DrlController.unbind();
         super.onDestroy();
@@ -180,6 +215,10 @@ public class DrlActivity extends ImmersiveBaseActivity {
                 if (matched) {
                     toast(message);
                 } else {
+                    if (state != DrlController.STATE_UNKNOWN) {
+                        currentState = state;
+                        renderDrlState(state, message);
+                    }
                     toastLong(message);
                 }
             }

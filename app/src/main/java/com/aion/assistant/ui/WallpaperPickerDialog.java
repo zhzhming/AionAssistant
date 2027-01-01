@@ -44,7 +44,7 @@ final class WallpaperPickerDialog {
             }
         }
 
-        List<File> local = WallpaperActivity.listLocalWallpapers();
+        List<File> local = WallpaperActivity.listLocalWallpapers(context);
         for (File f : local) {
             paths.add(f.getAbsolutePath());
             labels.add(f.getName() + "   ·   " + f.getParent());
@@ -66,10 +66,13 @@ final class WallpaperPickerDialog {
                 }
             }
         };
+        DialogInterface.OnClickListener upload = (d, which) ->
+                WallpaperUploadDialog.show(context, () -> show(context, day, listener));
         if (context instanceof ImmersiveBaseActivity) {
             ((ImmersiveBaseActivity) context).appCompatImmersiveBuilder()
                     .setTitle(title)
                     .setAdapter(adapter, pick)
+                    .setNeutralButton("手机传图", upload)
                     .setNegativeButton("取消", null)
                     .show();
             return;
@@ -77,6 +80,7 @@ final class WallpaperPickerDialog {
         new AlertDialog.Builder(context)
                 .setTitle(title)
                 .setAdapter(adapter, pick)
+                .setNeutralButton("手机传图", upload)
                 .setNegativeButton("取消", null)
                 .show();
     }

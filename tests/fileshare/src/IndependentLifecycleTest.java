@@ -59,6 +59,18 @@ public class IndependentLifecycleTest {
   check(as.stopCalls.get()==1 && !as.running,"A destroys only own published server"); identity(b,bs,bp);
   b.onDestroy(); check(bs.stopCalls.get()==1,"B own server closed by B destroy");
  }
+ static void supersededLiveNoDestroy() throws Exception {
+  FileShareService a=running(); FileShareServer as=(FileShareServer)field(a,"server");
+  Plan p=new Plan(Outcome.SUCCESS,true);
+  FileShareService b=create(p); entered(p);
+  check(as.stopCalls.get()==1 && !as.running,"superseded live server stopped before B binds 8088");
+  check(as.pinProvider.getPinSnapshot()==null,"superseded live server PIN cleared");
+  check(field(a,"server")==null,"superseded live instance server detached");
+  p.release.countDown(); join(b);
+  FileShareServer bs=(FileShareServer)field(b,"server"); char[] bp=FileShareService.getCurrentPin();
+  identity(b,bs,bp);
+  b.onDestroy(); state("STOPPED");
+ }
  static void currentFailure(Outcome o,boolean stopThrows) throws Exception {
   Plan p=new Plan(o,true); p.stopThrows=stopThrows; FileShareService a=create(p); entered(p); p.release.countDown(); join(a);
   state("FAILED"); check(a.stopSelfCalls.get()==1,"current failure invokes stopSelf exactly once");
@@ -183,6 +195,7 @@ public class IndependentLifecycleTest {
    case "superseded-io": supersededNoDestroy(Outcome.IO); break;
    case "superseded-runtime": supersededNoDestroy(Outcome.RUNTIME); break;
    case "superseded-success": supersededNoDestroy(Outcome.SUCCESS); break;
+   case "superseded-live-no-destroy": supersededLiveNoDestroy(); break;
    case "both-running": alreadyRunningOldDestroy(); break;
    case "current-io": currentFailure(Outcome.IO,false); break;
    case "current-runtime": currentFailure(Outcome.RUNTIME,false); break;
