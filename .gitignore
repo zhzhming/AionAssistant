@@ -21,3 +21,4 @@ tests/c8/classes/
 tests/c8/generated/
 tests/c8/source_hashes.json
 
+scripts/__pycache__/
