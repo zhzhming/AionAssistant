@@ -35,9 +35,9 @@ final class WallpaperUploadDialog {
         builder.setTitle("手机传图，更换壁纸");
 
         final StringBuilder addr = new StringBuilder();
-        List<String> ips = FileShareServer.listCandidateIPs();
+        final List<String> ips = FileShareServer.listCandidateIPs();
         if (ips != null) {
-            for (String ip : ips) {
+            for (final String ip : ips) {
                 if (ip != null && !ip.trim().isEmpty()) {
                     if (addr.length() > 0) addr.append('\n');
                     addr.append("http://").append(ip.trim()).append(":8088");
@@ -47,28 +47,32 @@ final class WallpaperUploadDialog {
         final String addresses = addr.length() > 0
                 ? addr.toString() : "未检测到可用 IP，请先让手机与车机连接同一热点 / Wi-Fi";
 
-        final StringBuilder body = new StringBuilder();
-        body.append("访问地址：\n").append(addresses)
-                .append("\n\n弹窗登录账号：aion")
-                .append("\n弹窗登录密码（6 位 PIN）：");
-        final android.widget.TextView pinView = new android.widget.TextView(ctx);
-        pinView.setTextSize(16f);
-        pinView.setTextColor(0xFF222222);
-        pinView.setTextIsSelectable(true);
         final android.widget.LinearLayout box = new android.widget.LinearLayout(ctx);
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
-        int pad = (int) (16 * ctx.getResources().getDisplayMetrics().density);
+        final int pad = (int) (16 * ctx.getResources().getDisplayMetrics().density);
         box.setPadding(pad, pad / 2, pad, pad / 2);
+
+        final android.widget.TextView addrView = new android.widget.TextView(ctx);
+        addrView.setTextSize(15f);
+        addrView.setTextIsSelectable(true);
+        addrView.setText("访问地址（点击可复制）：\n" + addresses);
+
+        final android.widget.TextView accountView = new android.widget.TextView(ctx);
+        accountView.setTextSize(15f);
+        accountView.setText("弹窗登录账号：aion（固定）");
+
+        final android.widget.TextView pinView = new android.widget.TextView(ctx);
+        pinView.setTextSize(15f);
+        pinView.setTextIsSelectable(true);
+
         final android.widget.TextView guide = new android.widget.TextView(ctx);
         guide.setTextSize(14f);
         guide.setText("1. 手机与车机连同一热点\n"
                 + "2. 手机浏览器打开上方地址，账号填 aion、密码填 6 位 PIN\n"
                 + "3. 选图片 / MP4 点上传，传完点下方「传完了，去选壁纸」");
-        final android.widget.TextView addrView = new android.widget.TextView(ctx);
-        addrView.setTextSize(14f);
-        addrView.setText("访问地址：\n" + addresses);
-        addrView.setTextIsSelectable(true);
+
         box.addView(addrView);
+        box.addView(accountView);
         box.addView(pinView);
         box.addView(guide);
         builder.setView(box);
@@ -91,19 +95,16 @@ final class WallpaperUploadDialog {
         final Handler handler = new Handler(Looper.getMainLooper());
         final Runnable tick = new Runnable() {
             @Override public void run() {
-                final StringBuilder text = new StringBuilder(body);
                 final String state = FileShareService.getRuntimeState();
                 if ("RUNNING".equals(state)) {
-                    String pin = FileShareService.getCurrentPin();
-                    text.append(pin == null || pin.isEmpty() ? "正在启动，请稍候…" : pin);
-                } else if ("STARTING".equals(state)) {
-                    text.append("正在启动，请稍候…");
+                    final String pin = FileShareService.getCurrentPin();
+                    pinView.setText("弹窗登录密码（6 位 PIN）："
+                            + (pin == null || pin.isEmpty() ? "正在启动，请稍候…" : pin));
                 } else if ("FAILED".equals(state)) {
-                    text.append("启动失败，请重试");
+                    pinView.setText("弹窗登录密码（6 位 PIN）：启动失败，请重试");
                 } else {
-                    text.append("正在启动，请稍候…");
+                    pinView.setText("弹窗登录密码（6 位 PIN）：正在启动，请稍候…");
                 }
-                guide.setText(text.toString());
                 handler.postDelayed(this, 1000L);
             }
         };
