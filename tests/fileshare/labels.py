@@ -32,7 +32,7 @@ public class LabelTest extends Context {
  ToggleState state=a.readSync()?ToggleState.ON:ToggleState.OFF;
  String r=FileShareService.getRuntimeState(),o=a.overview(state),q=a.quick(state,false),d=a.detail();
  System.out.println(api+" "+state+" "+r+" / "+msg+" / "+o+" / "+q+" / "+d);
- if(!r.equals(reject?"FAILED":"STARTING")||!d.contains(reject?"启动失败":"尚未确认监听")||!o.equals("开关已打开")||!q.equals(o)||!msg.startsWith("已请求启动"))throw new AssertionError();
+ if(!r.equals(reject?"FAILED":"STARTING")||!d.contains(reject?"启动失败":"尚未确认监听")||!o.equals(reject?"启动失败":"开关已打开")||!q.equals(o)||!msg.startsWith("已请求启动"))throw new AssertionError();
  }}}}
 '''
 with TemporaryDirectory() as t:

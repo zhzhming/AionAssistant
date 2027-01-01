@@ -185,6 +185,42 @@ public final class FileShareServer {
         };
     }
 
+    /** 端口刚被上一条生命周期释放、内核尚未回收时允许的有界重试次数。 */
+    private static final int BIND_RETRY_MAX = 8;
+    /** 绑定失败后的重试间隔。 */
+    private static final long BIND_RETRY_DELAY_MS = 350L;
+
+    /**
+     * 新建并绑定 ServerSocket：捕获 {@link java.net.BindException} 最多重试 BIND_RETRY_MAX 次，
+     * 每次间隔 BIND_RETRY_DELAY_MS（上一实例刚关闭时内核可能仍占用端口）。
+     * 线程被中断则恢复中断标记并立即抛出；超上限原样抛出。
+     */
+    private static ServerSocket bindServerSocket(int port) throws IOException {
+        for (int attempt = 0; ; attempt++) {
+            ServerSocket ss = null;
+            try {
+                ss = new ServerSocket();
+                ss.setReuseAddress(true);
+                ss.bind(new InetSocketAddress(port));
+                return ss;
+            } catch (java.net.BindException be) {
+                closeQuietly(ss);
+                if (attempt >= BIND_RETRY_MAX || Thread.currentThread().isInterrupted()) {
+                    throw be;
+                }
+                try {
+                    Thread.sleep(BIND_RETRY_DELAY_MS);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw be;
+                }
+            } catch (IOException ioe) {
+                closeQuietly(ss);
+                throw ioe;
+            }
+        }
+    }
+
     /** 绑定到指定端口；失败抛 IOException，由调用方处理，不自动跳端口。 */
     public void start(int port) throws IOException {
         if (port < 1 || port > 65535) {
@@ -200,9 +236,7 @@ public final class FileShareServer {
             }
             ServerSocket ss = null;
             try {
-                ss = new ServerSocket();
-                ss.setReuseAddress(true);
-                ss.bind(new InetSocketAddress(port));
+                ss = bindServerSocket(port);
                 this.serverSocket = ss;
                 generation++;
                 deadlines = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {

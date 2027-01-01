@@ -194,6 +194,20 @@ public final class TaskManager {
         return packageName;
     }
 
+    /**
+     * 按需解析应用名：label 已解析过（非空且不等于包名）就直接用，否则查 PackageManager。
+     * 供 withDetails=false 的轻量列表在真正展示时取标签（最多几条预览，避免冷读几十个 APK）。
+     */
+    public static String resolveLabel(Context context, RunningApp app) {
+        if (app == null) {
+            return "";
+        }
+        if (app.label != null && !app.label.isEmpty() && !app.label.equals(app.packageName)) {
+            return app.label;
+        }
+        return labelOf(context == null ? null : context.getPackageManager(), app.packageName);
+    }
+
     // ------------------------------------------------------------------
     // 列进程
     // ------------------------------------------------------------------
@@ -203,6 +217,17 @@ public final class TaskManager {
      * getRunningTasks(30) 补前台任务，按 importance 过滤掉缓存 / 已消失进程。
      */
     public static List<RunningApp> listRunningApps(Context context) {
+        return listRunningApps(context, true);
+    }
+
+    /**
+     * 列出正在运行的 App 进程。
+     *
+     * @param withDetails true：逐个 PID 读 PSS 内存并解析应用名（应用管理详情页用，较慢）；
+     *                    false：不调 getProcessMemoryInfo（memoryKb=0）、不解析应用名
+     *                    （label 暂填包名，需要时用 {@link #resolveLabel} 按需解析）。
+     */
+    public static List<RunningApp> listRunningApps(Context context, boolean withDetails) {
         List<RunningApp> result = new ArrayList<>();
         if (context == null) {
             return result;
@@ -223,20 +248,9 @@ public final class TaskManager {
             Log.w(TAG, "getRunningAppProcesses failed: " + t);
         }
         if (processes != null) {
-            int[] pids = new int[processes.size()];
-            for (int i = 0; i < processes.size(); i++) {
-                ActivityManager.RunningAppProcessInfo info = processes.get(i);
-                pids[i] = info == null ? 0 : info.pid;
-            }
-            android.os.Debug.MemoryInfo[] memInfos = null;
-            try {
-                if (pids.length > 0) {
-                    memInfos = am.getProcessMemoryInfo(pids);
-                }
-            } catch (Throwable t) {
-                Log.w(TAG, "getProcessMemoryInfo failed: " + t);
-            }
-
+            // 先按 importance 过滤，只对最终保留的 PID 读内存（/proc/<pid>/smaps 很贵）
+            List<ActivityManager.RunningAppProcessInfo> kept = new ArrayList<>();
+            List<String> keptPkgs = new ArrayList<>();
             for (int i = 0; i < processes.size(); i++) {
                 ActivityManager.RunningAppProcessInfo info = processes.get(i);
                 if (info == null || info.processName == null || info.processName.isEmpty()) {
@@ -250,13 +264,30 @@ public final class TaskManager {
                 if (pkg.isEmpty()) {
                     continue;
                 }
+                kept.add(info);
+                keptPkgs.add(pkg);
+            }
+            android.os.Debug.MemoryInfo[] memInfos = null;
+            if (withDetails && !kept.isEmpty()) {
+                int[] pids = new int[kept.size()];
+                for (int i = 0; i < kept.size(); i++) {
+                    pids[i] = kept.get(i).pid;
+                }
+                try {
+                    memInfos = am.getProcessMemoryInfo(pids);
+                } catch (Throwable t) {
+                    Log.w(TAG, "getProcessMemoryInfo failed: " + t);
+                }
+            }
+            for (int i = 0; i < kept.size(); i++) {
+                ActivityManager.RunningAppProcessInfo info = kept.get(i);
                 long memoryKb = 0;
                 if (memInfos != null && i < memInfos.length && memInfos[i] != null) {
                     android.os.Debug.MemoryInfo m = memInfos[i];
                     memoryKb = (long) m.dalvikPss + m.nativePss + m.otherPss;
                 }
-                putMerged(merged, pm, myUid, pkg, info.processName, info.uid, info.pid,
-                        info.importance, memoryKb);
+                putMerged(merged, pm, myUid, keptPkgs.get(i), info.processName, info.uid, info.pid,
+                        info.importance, memoryKb, withDetails);
             }
         }
 
@@ -280,7 +311,7 @@ public final class TaskManager {
                             uid = pm.getApplicationInfo(pkg, PackageManager.MATCH_DISABLED_COMPONENTS).uid;
                         } catch (Exception ignored) { }
                         putMerged(merged, pm, myUid, pkg, pkg, uid, 0,
-                                ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND, 0);
+                                ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND, 0, withDetails);
                     } else if (existing.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
                         // 保持最靠前的状态；RunningApp.importance 为 final，这里只记录日志
                         Log.d(TAG, "task suggests foreground app: " + pkg);
@@ -308,12 +339,13 @@ public final class TaskManager {
 
     private static void putMerged(Map<String, RunningApp> merged, PackageManager pm, int myUid,
                                   String pkg, String processName, int uid, int pid,
-                                  int importance, long memoryKb) {
+                                  int importance, long memoryKb, boolean withDetails) {
         boolean protectedApp = isWhitelisted(pkg) || uid <= 0
                 || (uid % 100000) < 10000 || uid == myUid;
         RunningApp old = merged.get(pkg);
         if (old == null) {
-            merged.put(pkg, new RunningApp(pkg, processName, labelOf(pm, pkg),
+            merged.put(pkg, new RunningApp(pkg, processName,
+                    withDetails ? labelOf(pm, pkg) : pkg,
                     uid, pid, importance, memoryKb, protectedApp));
             return;
         }

@@ -199,6 +199,16 @@ public class WallpaperActivity extends ImmersiveBaseActivity {
     }
 
     static void confirmTakeover(android.app.Activity owner, Runnable onConfirm) {
+        if (owner instanceof ImmersiveBaseActivity) {
+            ((ImmersiveBaseActivity) owner).appCompatImmersiveBuilder()
+                    .setTitle("启用车机壁纸")
+                    .setMessage("仅在桌面「车模模式」显示。关闭接管后会尝试恢复先前的动态壁纸；"
+                            + "若原来是静态壁纸，只能恢复系统默认，不能找回原图。不想替换当前壁纸，请取消。")
+                    .setPositiveButton("启用", (dialog, which) -> onConfirm.run())
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
         new android.app.AlertDialog.Builder(owner)
                 .setTitle("启用车机壁纸")
                 .setMessage("仅在桌面「车模模式」显示。关闭接管后会尝试恢复先前的动态壁纸；"

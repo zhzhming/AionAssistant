@@ -40,6 +40,8 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
     private AppAdapter adapter;
     private TaskRunManager mRuns;
     private String mShownCleanup="";
+    /** 上一次已弹过的清理作业（跨 Activity 实例保留，避免退出重进重复弹窗）。 */
+    private static String sLastShownCleanup = "";
     private final android.os.Handler cleanupHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable cleanupPoll=new Runnable() {
         public void run() { renderCleanup(); cleanupHandler.postDelayed(this,500); }
@@ -51,6 +53,7 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
         setContentView(R.layout.activity_taskmgr);
         mRuns=TaskRunManager.get(this);
         if (savedInstanceState!=null) mShownCleanup=savedInstanceState.getString("shown_cleanup", "");
+        if (mShownCleanup.isEmpty()) mShownCleanup = sLastShownCleanup;
 
         findViewById(R.id.tv_back).setOnClickListener(v -> finish());
         findViewById(R.id.btn_clean).setOnClickListener(v -> onCleanClicked());
@@ -81,6 +84,7 @@ public class TaskMgrActivity extends ImmersiveBaseActivity {
         TaskRunManager.Snapshot job=mRuns.snapshot("cleanup");
         if (job!=null && !job.active && !job.runId.equals(mShownCleanup)) {
             mShownCleanup=job.runId;
+            sLastShownCleanup=job.runId;
             String title = "FINISHED".equals(job.state) ? "清理完成"
                     : "CANCELLED".equals(job.state) ? "清理已取消"
                     : "清理状态异常";

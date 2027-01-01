@@ -314,8 +314,7 @@ public class BootTaskActivity extends ImmersiveBaseActivity {
             builder.setNeutralButton("删除", null);
         }
         final AlertDialog dialog = builder.create();
-        dialog.show();
-        applyImmersiveToWindow(dialog.getWindow());
+        showDialogImmersive(dialog);
 
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
             @Override

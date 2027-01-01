@@ -2582,7 +2582,7 @@ public class MainActivity extends ImmersiveBaseActivity {
             try {
                 int count = 0;
                 List<com.aion.assistant.taskmgr.TaskManager.RunningApp> running =
-                        com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
+                        com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx, false);
                 if (running != null) count = running.size();
                 boolean processes = count == 0;
                 if (processes) {
@@ -2727,13 +2727,30 @@ public class MainActivity extends ImmersiveBaseActivity {
         } else if ("车机壁纸".equals(title)) {
             text = on ? "已开启" : "未开启";
         } else if ("文件管理".equals(title)) {
-            text = on ? "开关已打开" : "开关已关闭";
+            text = !on ? "开关已关闭"
+                    : "FAILED".equals(FileShareService.getRuntimeState()) ? "启动失败" : "开关已打开";
         } else {
             text = on ? "已开启" : "已关闭";
         }
         status.setText(text);
-        status.setTextColor(on ? gxGreen() : gxSub());
-        if (card != null) card.setBackground(swMiniBg(color, on));
+        if ("启动失败".equals(text)) {
+            status.setTextColor(gxSub());
+            if (card != null) card.setBackground(swMiniBg(color, false));
+        } else {
+            status.setTextColor(on ? gxGreen() : gxSub());
+            if (card != null) card.setBackground(swMiniBg(color, on));
+        }
+        if (on && "STARTING".equals(FileShareService.getRuntimeState())) {
+            // 刚开启、服务还在 STARTING：1s / 3s 后按卡片上挂的刷新 Runnable 重读一次最终状态
+            final Runnable retry = () -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (card != null && card.getTag() instanceof Runnable) {
+                    ((Runnable) card.getTag()).run();
+                }
+            };
+            status.postDelayed(retry, 1000L);
+            status.postDelayed(retry, 3000L);
+        }
     }
 
     // ---------------- 系统控制页 ----------------
@@ -3245,7 +3262,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                         if (pm != null) icon = pm.getApplicationIcon(app.packageName);
                     } catch (Throwable ignored) { }
                     seen.add(app.packageName);
-                    out.add(new Object[]{icon, app.label == null ? app.packageName : app.label, app.packageName, "任务列表"});
+                    out.add(new Object[]{icon, com.aion.assistant.taskmgr.TaskManager.resolveLabel(ctx, app), app.packageName, "任务列表"});
                 }
             }
         } catch (Throwable ignored) { }
@@ -3324,7 +3341,7 @@ public class MainActivity extends ImmersiveBaseActivity {
                 if (localApps != null) local = localApps.size();
             } catch (Throwable ignored) { }
             try {
-                running = com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx);
+                running = com.aion.assistant.taskmgr.TaskManager.listRunningApps(ctx, false);
             } catch (Throwable ignored) { }
             // 目录与任务源可能把读取错误折叠为空列表，只报告本次读到的条目。
             final String installedText = installed < 0 ? "读取失败" : "已安装 " + installed + " 个";
@@ -3546,7 +3563,7 @@ public class MainActivity extends ImmersiveBaseActivity {
         if (f != null && f.toggle != null) {
             pill = buildPill(f, accent, (state, busy) -> {
                 if (busy) val.setText("处理中…");
-                else if (state == ToggleState.ON) val.setText("开关已打开");
+                else if (state == ToggleState.ON) val.setText("FAILED".equals(FileShareService.getRuntimeState()) ? "启动失败" : "开关已打开");
                 else if (state == ToggleState.OFF) val.setText("开关已关闭");
                 else val.setText("无法读取");
             });

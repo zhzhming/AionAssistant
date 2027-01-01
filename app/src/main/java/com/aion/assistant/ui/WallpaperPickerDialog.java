@@ -57,19 +57,27 @@ final class WallpaperPickerDialog {
 
         ArrayAdapter<String> adapter = new ArrayAdapter<>(context,
                 android.R.layout.simple_list_item_1, labels);
-        AlertDialog.Builder builder = (context instanceof ImmersiveBaseActivity
-                ? ((ImmersiveBaseActivity) context).immersiveBuilder()
-                : new AlertDialog.Builder(context))
-                .setTitle(day ? "选择日间壁纸" : "选择夜间壁纸")
-                .setAdapter(adapter, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        if (which >= 0 && which < paths.size()) {
-                            listener.onPicked(paths.get(which));
-                        }
-                    }
-                })
-                .setNegativeButton("取消", null);
-        builder.show();
+        final String title = day ? "选择日间壁纸" : "选择夜间壁纸";
+        DialogInterface.OnClickListener pick = new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                if (which >= 0 && which < paths.size()) {
+                    listener.onPicked(paths.get(which));
+                }
+            }
+        };
+        if (context instanceof ImmersiveBaseActivity) {
+            ((ImmersiveBaseActivity) context).appCompatImmersiveBuilder()
+                    .setTitle(title)
+                    .setAdapter(adapter, pick)
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        new AlertDialog.Builder(context)
+                .setTitle(title)
+                .setAdapter(adapter, pick)
+                .setNegativeButton("取消", null)
+                .show();
     }
 }

@@ -266,39 +266,63 @@ public class ImmersiveBaseActivity extends AppCompatActivity {
         window.getDecorView().setSystemUiVisibility(immersive ? IMMERSIVE_FLAGS : View.SYSTEM_UI_FLAG_VISIBLE);
     }
 
-    /** 弹窗也全屏的 android.app.AlertDialog.Builder（create() 时先套 flags，避免弹窗瞬间闪出系统栏）。 */
+    /**
+     * 弹窗期间保持沉浸（T12① 修复）：show() 之前先给弹窗窗口加 FLAG_NOT_FOCUSABLE + FLAG_FULLSCREEN，
+     * 避免弹窗抢焦点触发系统栏闪出；show() 后立刻套 flags，并等首帧 attached 把 IMMERSIVE_FLAGS
+     * 同步给 WindowManagerService 之后再清掉 FLAG_NOT_FOCUSABLE，接回返回键与输入焦点。
+     * 注意：show() 之前不要调 getDecorView()，以免干扰 AlertDialog.onCreate 里的 requestFeature。
+     */
+    protected void showDialogImmersive(android.app.Dialog dialog) {
+        if (dialog == null) {
+            return;
+        }
+        Window window = dialog.getWindow();
+        boolean immersive = DisplayController.isAppImmersiveEnabled(this);
+        if (immersive && window != null) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    | android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        }
+        dialog.show();
+        applyImmersiveToWindow(window);
+        if (immersive && window != null) {
+            window.getDecorView().post(() -> {
+                if (window.getDecorView().isAttachedToWindow()) {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+                    applyImmersiveToWindow(window);
+                }
+            });
+        }
+    }
+
+    /** 弹窗也全屏的 android.app.AlertDialog.Builder（show() 统一走 showDialogImmersive，避免弹窗瞬间闪出系统栏）。 */
     protected android.app.AlertDialog.Builder immersiveBuilder() {
         return new android.app.AlertDialog.Builder(this) {
             @Override
             public android.app.AlertDialog create() {
-                android.app.AlertDialog dialog = super.create();
-                applyImmersiveToWindow(dialog.getWindow());
-                return dialog;
+                return super.create();
             }
 
             @Override
             public android.app.AlertDialog show() {
-                android.app.AlertDialog dialog = super.show();
-                applyImmersiveToWindow(dialog.getWindow());
+                android.app.AlertDialog dialog = create();
+                showDialogImmersive(dialog);
                 return dialog;
             }
         };
     }
 
-    /** 弹窗也全屏的 androidx.appcompat.app.AlertDialog.Builder（create() 时先套 flags，避免弹窗瞬间闪出系统栏）。 */
+    /** 弹窗也全屏的 androidx.appcompat.app.AlertDialog.Builder（show() 统一走 showDialogImmersive，避免弹窗瞬间闪出系统栏）。 */
     protected androidx.appcompat.app.AlertDialog.Builder appCompatImmersiveBuilder() {
         return new androidx.appcompat.app.AlertDialog.Builder(this) {
             @Override
             public androidx.appcompat.app.AlertDialog create() {
-                androidx.appcompat.app.AlertDialog dialog = super.create();
-                applyImmersiveToWindow(dialog.getWindow());
-                return dialog;
+                return super.create();
             }
 
             @Override
             public androidx.appcompat.app.AlertDialog show() {
-                androidx.appcompat.app.AlertDialog dialog = super.show();
-                applyImmersiveToWindow(dialog.getWindow());
+                androidx.appcompat.app.AlertDialog dialog = create();
+                showDialogImmersive(dialog);
                 return dialog;
             }
         };

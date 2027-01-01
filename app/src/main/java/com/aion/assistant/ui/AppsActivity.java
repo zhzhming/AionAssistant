@@ -238,8 +238,7 @@ public class AppsActivity extends ImmersiveBaseActivity {
         content.addView(buttonRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        dialog.show();
-        applyImmersiveToWindow(dialog.getWindow());
+        showDialogImmersive(dialog);
     }
 
     /**

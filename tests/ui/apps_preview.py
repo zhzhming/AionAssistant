@@ -34,6 +34,8 @@ class Panel {
    if(mode==4) for(String p:new String[]{"c","d","e"}) rows.add(new RunningApp(p));
    return rows;
   }
+  static List<RunningApp> listRunningApps(Context c, boolean d){ return listRunningApps(c); }
+  static String resolveLabel(Context c, RunningApp a){ return a.label == null ? a.packageName : a.label; }
  }
  static class ActivityManager {
   static class RunningAppProcessInfo {}
